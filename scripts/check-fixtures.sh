@@ -1,0 +1,40 @@
+#!/bin/sh
+# Asserts the fixtures in DIR (default testdata) have the shape tests rely on.
+set -eu
+DIR=${1:-testdata}
+fail() { echo "check-fixtures: $*" >&2; exit 1; }
+
+for f in nairobi_wards_sample.geoparquet stages_sample.geoparquet wards_sample.pmtiles rainfall_sample.tif projection_sample.parquet; do
+  [ -f "$DIR/$f" ] || fail "missing $f"
+  [ "$(wc -c < "$DIR/$f")" -lt 2097152 ] || fail "$f is 2 MB or more"
+done
+
+gdalinfo "$DIR/rainfall_sample.tif" | grep -q 'LAYOUT=COG' || fail "rainfall_sample.tif is not a COG"
+ogrinfo "$DIR/wards_sample.pmtiles" | grep -q '^1: ' || fail "wards_sample.pmtiles has no layer"
+
+uv run --no-project --with pyarrow python -I - "$DIR" <<'PY'
+import sys
+import pyarrow.parquet as pq
+d = sys.argv[1]
+def fail(m): sys.exit("check-fixtures: " + m)
+
+w = pq.read_table(f"{d}/nairobi_wards_sample.geoparquet")
+if w.num_rows != 12: fail("wards: expected 12 rows")
+for c in ("pcode", "ward_name", "parent_pcode", "geometry"):
+    if c not in w.column_names: fail("wards: missing " + c)
+if b"geo" not in (w.schema.metadata or {}): fail("wards: no geo metadata")
+
+s = pq.read_table(f"{d}/stages_sample.geoparquet")
+if not 480 <= s.num_rows <= 520: fail("stages: expected about 500 rows")
+if "registrations" not in s.column_names: fail("stages: missing registrations")
+
+p = pq.read_table(f"{d}/projection_sample.parquet").to_pylist()
+ids = {r["pcode"] for r in w.to_pylist()}
+if {r["feature_id"] for r in p} != ids: fail("projection: feature ids differ from wards")
+for fid in ids:
+    for sc in ("baseline", "low", "high"):
+        got = {r["period"]: r["is_projected"] for r in p if r["feature_id"] == fid and r["scenario"] == sc}
+        want = {str(y): y >= 2025 for y in range(2019, 2031)}
+        if got != want: fail(f"projection: {fid}/{sc} periods or is_projected wrong")
+print("check-fixtures: ok")
+PY
