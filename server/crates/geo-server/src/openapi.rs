@@ -1,0 +1,33 @@
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+
+struct BearerAuth;
+
+impl Modify for BearerAuth {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "geo-server", description = "openui-geo server: one base URL for datasets, queries, tiles and briefs."),
+    paths(
+        crate::app::health,
+        crate::app::version,
+        crate::app::openapi_json,
+        crate::app::docs,
+    ),
+    components(schemas(
+        crate::error::ErrorEnvelope,
+        crate::error::ErrorBody,
+        crate::app::HealthResponse,
+        crate::app::VersionResponse,
+    )),
+    modifiers(&BearerAuth)
+)]
+pub struct ApiDoc;

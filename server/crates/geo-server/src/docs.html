@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>geo-server API</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }
+code { background: #f2f2f2; padding: 0.1em 0.3em; border-radius: 3px; }
+li { margin: 0.5rem 0; }
+.method { font-weight: 600; text-transform: uppercase; display: inline-block; min-width: 4rem; }
+</style>
+</head>
+<body>
+<h1>geo-server API</h1>
+<p>Routes under <code>/v1</code> need an <code>Authorization: Bearer</code> token. The machine-readable description is at <a href="/openapi.json">/openapi.json</a>.</p>
+<ul id="routes"><li>Loading routes</li></ul>
+<script>
+fetch("/openapi.json").then(function (r) { return r.json(); }).then(function (doc) {
+  var list = document.getElementById("routes");
+  list.textContent = "";
+  Object.keys(doc.paths).sort().forEach(function (path) {
+    Object.keys(doc.paths[path]).forEach(function (method) {
+      var op = doc.paths[path][method];
+      var li = document.createElement("li");
+      var m = document.createElement("span");
+      m.className = "method";
+      m.textContent = method;
+      var c = document.createElement("code");
+      c.textContent = path;
+      li.appendChild(m);
+      li.appendChild(c);
+      li.appendChild(document.createTextNode(" " + (op.summary || "")));
+      list.appendChild(li);
+    });
+  });
+}).catch(function () {
+  document.getElementById("routes").textContent = "Could not load /openapi.json.";
+});
+</script>
+</body>
+</html>

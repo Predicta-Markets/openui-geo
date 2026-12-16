@@ -1,0 +1,360 @@
+//! Configuration read from environment variables.
+//!
+//! `Config::from_lookup` takes a lookup function so tests never touch the process env.
+
+use std::fmt;
+use std::net::SocketAddr;
+
+/// One configured host token. Tokens are secrets: `Debug` never prints them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TokenEntry {
+    pub host: String,
+    pub token: String,
+}
+
+impl fmt::Debug for TokenEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenEntry")
+            .field("host", &self.host)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct S3Config {
+    pub endpoint_url: Option<String>,
+    pub bucket: Option<String>,
+    pub region: Option<String>,
+    pub access_key_id: Option<String>,
+    pub secret_access_key: Option<String>,
+}
+
+impl fmt::Debug for S3Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3Config")
+            .field("endpoint_url", &self.endpoint_url)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field(
+                "access_key_id",
+                &self.access_key_id.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "secret_access_key",
+                &self.secret_access_key.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub bind: SocketAddr,
+    pub tokens: Vec<TokenEntry>,
+    pub database_url: String,
+    pub s3: S3Config,
+    pub raster_url: Option<String>,
+    pub query_max_rows: u32,
+    pub query_timeout_ms: u64,
+    pub projection_ttl_days: u32,
+    pub allowed_source_prefixes: Vec<String>,
+    /// Exact origins allowed to call geo-server from a browser. Empty means none.
+    pub cors_origins: Vec<String>,
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("bind", &self.bind)
+            .field("tokens", &self.tokens)
+            .field("database_url", &redact_url(&self.database_url))
+            .field("s3", &self.s3)
+            .field("raster_url", &self.raster_url)
+            .field("query_max_rows", &self.query_max_rows)
+            .field("query_timeout_ms", &self.query_timeout_ms)
+            .field("projection_ttl_days", &self.projection_ttl_days)
+            .field("allowed_source_prefixes", &self.allowed_source_prefixes)
+            .field("cors_origins", &self.cors_origins)
+            .finish()
+    }
+}
+
+/// Replace the password in `scheme://user:password@host/db` with `<redacted>`.
+fn redact_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return "<redacted>".to_string();
+    };
+    let Some((auth, host)) = rest.rsplit_once('@') else {
+        return url.to_string();
+    };
+    match auth.split_once(':') {
+        Some((user, _)) => format!("{scheme}://{user}:<redacted>@{host}"),
+        None => url.to_string(),
+    }
+}
+
+/// Every problem found in the environment, reported together.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid configuration:\n{}", .problems.iter().map(|p| format!("  - {p}")).collect::<Vec<_>>().join("\n"))]
+pub struct ConfigError {
+    pub problems: Vec<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let mut problems = Vec::new();
+        let get = |k: &str| {
+            get(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+
+        let mut required = |name: &str| {
+            let v = get(name);
+            if v.is_none() {
+                problems.push(format!("{name} is required but not set"));
+            }
+            v
+        };
+        let bind_raw = required("GEO_SERVER_BIND");
+        let token_raw = required("GEO_SERVER_TOKEN");
+        let database_url = required("GEO_DATABASE_URL");
+
+        let bind = bind_raw.and_then(|v| match v.parse::<SocketAddr>() {
+            Ok(a) => Some(a),
+            Err(_) => {
+                problems.push(format!(
+                    "GEO_SERVER_BIND must look like 0.0.0.0:8080, got {v:?}"
+                ));
+                None
+            }
+        });
+        let tokens = token_raw
+            .map(|v| match parse_tokens(&v) {
+                Ok(t) => t,
+                Err(e) => {
+                    problems.push(format!("GEO_SERVER_TOKEN: {e}"));
+                    Vec::new()
+                }
+            })
+            .unwrap_or_default();
+
+        let mut number = |name: &str, default: u64| -> u64 {
+            match get(name) {
+                None => default,
+                Some(v) => match v.parse::<u64>() {
+                    Ok(n) if n > 0 => n,
+                    _ => {
+                        problems.push(format!("{name} must be a positive whole number, got {v:?}"));
+                        default
+                    }
+                },
+            }
+        };
+        let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
+        let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
+        let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+
+        let list = |name: &str| -> Vec<String> {
+            get(name)
+                .map(|v| {
+                    v.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let allowed_source_prefixes = list("GEO_ALLOWED_SOURCE_PREFIXES");
+        let cors_origins = list("GEO_CORS_ORIGINS");
+        for o in &cors_origins {
+            if let Err(e) = validate_origin(o) {
+                problems.push(format!("GEO_CORS_ORIGINS: {e}"));
+            }
+        }
+
+        if !problems.is_empty() {
+            return Err(ConfigError { problems });
+        }
+        Ok(Config {
+            bind: bind.expect("checked above"),
+            tokens,
+            database_url: database_url.expect("checked above"),
+            s3: S3Config {
+                endpoint_url: get("GEO_S3_ENDPOINT_URL"),
+                bucket: get("GEO_S3_BUCKET"),
+                region: get("GEO_S3_REGION"),
+                access_key_id: get("AWS_ACCESS_KEY_ID"),
+                secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
+            },
+            raster_url: get("GEO_RASTER_URL"),
+            query_max_rows,
+            query_timeout_ms,
+            projection_ttl_days,
+            allowed_source_prefixes,
+            cors_origins,
+        })
+    }
+}
+
+fn validate_origin(o: &str) -> Result<(), String> {
+    if o == "*" {
+        return Err(
+            "'*' is not allowed; list exact origins such as https://app.example.com".into(),
+        );
+    }
+    let ok = (o.starts_with("http://") || o.starts_with("https://"))
+        && !o.ends_with('/')
+        && o.split_once("://")
+            .is_some_and(|(_, h)| !h.is_empty() && !h.contains('/'));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{o:?} is not an origin (expected scheme://host[:port] without a path)"
+        ))
+    }
+}
+
+/// Parse `host=token,other=token2` or a bare token (host `default`).
+/// Splits on the first `=` only; tokens must not contain commas.
+pub fn parse_tokens(raw: &str) -> Result<Vec<TokenEntry>, String> {
+    let mut out: Vec<TokenEntry> = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return Err("empty entry (check for a stray comma)".into());
+        }
+        let (host, token) = match part.split_once('=') {
+            Some((h, t)) => (h.trim(), t.trim()),
+            None => ("default", part),
+        };
+        if host.is_empty() {
+            return Err("an entry has an empty host name before '='".into());
+        }
+        if token.is_empty() {
+            return Err(format!("host {host:?} has an empty token"));
+        }
+        if out.iter().any(|e| e.host == host) {
+            return Err(format!("host {host:?} appears twice"));
+        }
+        if out.iter().any(|e| e.token == token) {
+            return Err("the same token is used for two hosts".into());
+        }
+        out.push(TokenEntry {
+            host: host.to_string(),
+            token: token.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let m: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |k| m.get(k).cloned()
+    }
+
+    const BASE: &[(&str, &str)] = &[
+        ("GEO_SERVER_BIND", "127.0.0.1:8080"),
+        ("GEO_SERVER_TOKEN", "secret-one"),
+        ("GEO_DATABASE_URL", "postgres://geo:hunter2@db:5432/geo"),
+    ];
+
+    #[test]
+    fn config_lists_every_missing_value() {
+        let err = Config::from_lookup(lookup(&[])).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("GEO_SERVER_BIND"));
+        assert!(msg.contains("GEO_SERVER_TOKEN"));
+        assert!(msg.contains("GEO_DATABASE_URL"));
+        assert_eq!(err.problems.len(), 3);
+    }
+
+    #[test]
+    fn config_applies_defaults() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.query_max_rows, 5000);
+        assert_eq!(c.query_timeout_ms, 10_000);
+        assert_eq!(c.projection_ttl_days, 7);
+        assert!(c.allowed_source_prefixes.is_empty());
+        assert!(c.cors_origins.is_empty());
+        assert_eq!(c.tokens[0].host, "default");
+    }
+
+    #[test]
+    fn config_rejects_bad_values() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_QUERY_MAX_ROWS", "lots"));
+        pairs.push(("GEO_CORS_ORIGINS", "*"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert_eq!(err.problems.len(), 2, "{err}");
+    }
+
+    #[test]
+    fn config_parses_cors_and_prefixes() {
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_CORS_ORIGINS",
+            "https://a.example, http://localhost:5173",
+        ));
+        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,http://x/"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(
+            c.cors_origins,
+            ["https://a.example", "http://localhost:5173"]
+        );
+        assert_eq!(c.allowed_source_prefixes.len(), 2);
+    }
+
+    #[test]
+    fn tokens_bare_and_named() {
+        let t = parse_tokens("abc").unwrap();
+        assert_eq!(
+            (t[0].host.as_str(), t[0].token.as_str()),
+            ("default", "abc")
+        );
+        let t = parse_tokens("levdex=abc, other=def").unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[1].host, "other");
+    }
+
+    #[test]
+    fn tokens_split_on_first_equals() {
+        let t = parse_tokens("levdex=ab=cd==").unwrap();
+        assert_eq!(t[0].token, "ab=cd==");
+    }
+
+    #[test]
+    fn tokens_reject_duplicates_and_empties() {
+        assert!(parse_tokens("a=x,a=y").is_err());
+        assert!(parse_tokens("a=x,b=x").is_err());
+        assert!(parse_tokens("a=").is_err());
+        assert!(parse_tokens("=x").is_err());
+        assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("AWS_SECRET_ACCESS_KEY", "s3-secret-value"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        let d = format!("{c:?}");
+        assert!(!d.contains("secret-one"));
+        assert!(!d.contains("hunter2"));
+        assert!(!d.contains("s3-secret-value"));
+        assert!(d.contains("redacted"));
+    }
+}
