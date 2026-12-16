@@ -1,7 +1,7 @@
-import { defineComponent } from "@openuidev/react-lang";
-import { createElement, Fragment } from "react";
+import { defineComponent, useTriggerAction } from "@openuidev/react-lang";
+import { createElement, Fragment, type ReactNode } from "react";
 import { z } from "zod";
-import { BASEMAP_NAMES, GeoMap } from "../core";
+import { BASEMAP_NAMES, GeoMap, type GeoMapProps, type RetryInfo } from "../core";
 import { checkChildren, GeoChildPlaceholder, geoChildren, MAX_LAYERS } from "./children";
 
 function childUnion(): z.ZodType {
@@ -30,6 +30,18 @@ function viewProblems(props: Record<string, unknown>): string[] {
   return parsed.success
     ? []
     : parsed.error.issues.map((i) => `${i.path.join(".") || "map"}: ${i.message}`);
+}
+
+/** Wires "Ask again" to an OpenUI action the host can send to its agent. */
+function GeoMapWithActions(props: GeoMapProps & { children?: ReactNode }) {
+  const triggerAction = useTriggerAction();
+  const onRetry = (info: RetryInfo) => {
+    void triggerAction(`Ask again: ${info.component}`, undefined, {
+      type: "geo.retry",
+      params: { component: info.component, dataset: info.dataset },
+    });
+  };
+  return createElement(GeoMap, { ...props, onRetry });
 }
 
 /**
@@ -74,7 +86,7 @@ export function defineGeoMap() {
         );
       }
       return createElement(
-        GeoMap,
+        GeoMapWithActions,
         { center: props.center, zoom: props.zoom, basemap: props.basemap },
         props.children?.map((child, i) => createElement(Fragment, { key: i }, renderNode(child))),
       );

@@ -12,6 +12,7 @@ vi.mock("maplibre-gl", () => ({
     addControl = vi.fn();
     remove = vi.fn();
     getLayer = vi.fn();
+    once = vi.fn();
   },
 }));
 vi.mock("@deck.gl/mapbox", () => ({ MapboxOverlay: class { setProps = vi.fn(); } }));
