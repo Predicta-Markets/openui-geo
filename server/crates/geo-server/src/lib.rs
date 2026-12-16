@@ -2,8 +2,10 @@ pub mod app;
 pub mod auth;
 pub mod cli;
 pub mod config;
+pub mod datasets;
 pub mod db;
 pub mod error;
+pub mod expiry;
 pub mod openapi;
 pub mod telemetry;
 
@@ -18,18 +20,35 @@ pub async fn serve(config: Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("cannot connect to the database: {e}"))?;
     let bind = config.bind;
+    let interval = config.expiry_interval_secs;
+    let store: Arc<dyn geo_registry::FileStore> = Arc::new(geo_registry::LoggingFileStore);
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let expiry = (interval > 0).then(|| {
+        expiry::spawn(
+            pool.clone(),
+            store.clone(),
+            std::time::Duration::from_secs(interval),
+            stopped,
+        )
+    });
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
+        store,
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|e| format!("cannot bind {bind}: {e}"))?;
     tracing::info!(%bind, "geo-server listening");
-    axum::serve(listener, app)
+    let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .map_err(|e| format!("server error: {e}"))
+        .map_err(|e| format!("server error: {e}"));
+    let _ = stop.send(true);
+    if let Some(handle) = expiry {
+        let _ = handle.await;
+    }
+    served
 }
 
 async fn shutdown_signal() {

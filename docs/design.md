@@ -117,6 +117,8 @@ Dataset registry record:
 | `schema` | JSON | Columns, types, units |
 | `provenance` | JSON | Who or what produced it: upload, SQL, projection run ID |
 | `created_at` | timestamp |  |
+| `name`, `owner_host`, `expires_at`, `pinned`, `managed` | | Added in migration 0002: display name, owning host, optional expiry, pin flag, and whether geo-server owns the stored file (only managed files are removed on expiry) |
+| `row_count`, `extent`, `stats` | optional | Brief inputs written at registration: row count, `[west, south, east, north]`, and sample rows plus min, max and mean per numeric column. `kind` also allows `boundary` (ID prefix `bnd_`). Another host's read access comes from the `dataset_grants` table. |
 
 Projection results use one long-format contract so every projection component can read any projection:
 
