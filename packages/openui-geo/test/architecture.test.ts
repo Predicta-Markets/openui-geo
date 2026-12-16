@@ -23,6 +23,19 @@ describe("architecture", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("only src/openui imports @openuidev/*", () => {
+    const offenders = files(src)
+      .filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"))
+      .filter((f) => openuiImport.test(readFileSync(f, "utf8")))
+      .filter((f) => !f.startsWith(join(src, "openui") + "/"));
+    expect(offenders).toEqual([]);
+  });
+
+  it("src/index.ts re-exports openui only through ./openui", () => {
+    const index = readFileSync(join(src, "index.ts"), "utf8");
+    expect(openuiImport.test(index)).toBe(false);
+  });
+
   it("the detector catches every import form", () => {
     for (const line of [
       `import { x } from "@openuidev/react-lang";`,
