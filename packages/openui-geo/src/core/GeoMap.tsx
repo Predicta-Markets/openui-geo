@@ -8,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type ErrorInfo,
   type ReactNode,
 } from "react";
 import * as maplibregl from "maplibre-gl";
@@ -27,7 +26,7 @@ class LayerBoundary extends Component<
   static getDerivedStateFromError() {
     return { failed: true };
   }
-  componentDidCatch(error: Error, _info: ErrorInfo) {
+  componentDidCatch(error: Error) {
     this.props.registry.setStatus(this.props.id, {
       status: "error",
       component: this.props.name,
