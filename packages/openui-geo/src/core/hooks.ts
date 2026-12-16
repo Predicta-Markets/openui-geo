@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+import type { DatasetRecord, QueryResult } from "./api-types";
+import { GeoError } from "./errors";
+import { useGeoClient } from "./provider";
+import { queryKey } from "./sql";
+
+export type Status = "idle" | "loading" | "success" | "error";
+export interface AsyncState<T> {
+  data: T | undefined;
+  error: GeoError | undefined;
+  status: Status;
+}
+
+function useAsync<T>(enabled: boolean, key: string, load: () => Promise<T>): AsyncState<T> {
+  const [state, setState] = useState<AsyncState<T> & { key: string }>({
+    data: undefined,
+    error: undefined,
+    status: "idle",
+    key,
+  });
+  useEffect(() => {
+    if (!enabled) {
+      setState({ data: undefined, error: undefined, status: "idle", key });
+      return;
+    }
+    let live = true;
+    setState({ data: undefined, error: undefined, status: "loading", key });
+    load().then(
+      (data) => live && setState({ data, error: undefined, status: "success", key }),
+      (e) =>
+        live &&
+        setState({
+          data: undefined,
+          error: e instanceof GeoError ? e : new GeoError("network", String(e?.message ?? e)),
+          status: "error",
+          key,
+        }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [enabled, key]);
+  // Never show the previous key's result for a new key.
+  return state.key === key ? state : { data: undefined, error: undefined, status: enabled ? "loading" : "idle" };
+}
+
+export function useDataset(id: string | null | undefined): AsyncState<DatasetRecord> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|${id}`, () => client.getDataset(id as string));
+}
+
+export function useQuery(
+  sql: string | null | undefined,
+  datasets: readonly string[],
+): AsyncState<QueryResult> {
+  const client = useGeoClient();
+  return useAsync(!!sql, `${client.endpoint}|${queryKey(sql ?? "", datasets)}`, () =>
+    client.query(sql as string, [...datasets]),
+  );
+}
