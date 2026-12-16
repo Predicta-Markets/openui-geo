@@ -92,7 +92,7 @@ jobs:
         with:
           workspaces: server
       - name: Start S3 store (rustfs) and create the bucket
-
+        if: steps.paths.outputs.run == 'true'
         run: |
           dir="$(mktemp -d)"
           chmod 777 "$dir"
