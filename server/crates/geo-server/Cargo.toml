@@ -1,0 +1,11 @@
+[package]
+name = "geo-server"
+description = "openui-geo server: one base URL for datasets, queries, tiles and briefs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "geo-server"
+path = "src/main.rs"
