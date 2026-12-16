@@ -1,0 +1,90 @@
+# Local dev stack: `cp .env.example .env && docker compose up`.
+# PostGIS, S3 (rustfs) and the bucket always start. geo-server, raster and host-app are in the
+# `app` profile (`docker compose --profile app up`) because their Dockerfiles and commands come
+# from later cards; drop the profile once they exist.
+# S3 is ready when `rustfs-init` has exited 0 (`docker compose ps -a`).
+# Arya runs use .arya/compose.yml instead; do not edit that file for local dev.
+name: openui-geo
+
+services:
+  postgis:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: ${GEO_PG_USER:-geo}
+      POSTGRES_PASSWORD: ${GEO_PG_PASSWORD:-geo}
+      POSTGRES_DB: ${GEO_PG_DB:-geo}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GEO_PG_USER:-geo} -d ${GEO_PG_DB:-geo}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rustfs-perms:  # the rustfs image runs as uid 10001; a new named volume is root-owned
+    image: busybox:1.37
+    command: chown -R 10001:10001 /data
+    volumes: [rustfsdata:/data]
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID:-openui-geo}
+      RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:-openui-geo-secret}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes: [rustfsdata:/data]
+    ports: ["127.0.0.1:9000:9000"]
+    depends_on:
+      rustfs-perms: { condition: service_completed_successfully }
+
+  rustfs-init:  # creates the bucket, then exits
+    image: amazon/aws-cli:2.44.0
+    depends_on: [rustfs]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-openui-geo}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-openui-geo-secret}
+      AWS_DEFAULT_REGION: ${GEO_S3_REGION:-us-east-1}
+      BUCKET: ${GEO_S3_BUCKET:-openui-geo}
+    entrypoint: >
+      /bin/sh -c 'until aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket "$$BUCKET" 2>/dev/null
+      || aws --endpoint-url http://rustfs:9000 s3 mb "s3://$$BUCKET"; do sleep 1; done'
+    restart: "no"
+
+  # Needs server/Dockerfile and the migrate and serve subcommands (later cards).
+  geo-server:
+    profiles: [app]
+    build: { context: server }
+    command: sh -c "geo-server migrate && geo-server serve"
+    env_file: .env
+    environment:
+      GEO_SERVER_BIND: 0.0.0.0:8080
+      GEO_DATABASE_URL: postgres://${GEO_PG_USER:-geo}:${GEO_PG_PASSWORD:-geo}@postgis:5432/${GEO_PG_DB:-geo}
+      GEO_S3_ENDPOINT_URL: http://rustfs:9000
+      GEO_RASTER_URL: http://raster:8081
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgis: { condition: service_healthy }
+      rustfs-init: { condition: service_completed_successfully }
+
+  # Needs server/raster/Dockerfile (later card).
+  raster:
+    profiles: [app]
+    build: { context: server/raster }
+    env_file: .env
+    environment:
+      GEO_S3_ENDPOINT_URL: http://rustfs:9000
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on: [rustfs]
+
+  # Needs examples/host-app/Dockerfile (later card).
+  host-app:
+    profiles: [app]
+    build: { context: examples/host-app }
+    env_file: .env
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [geo-server]
+
+volumes:
+  pgdata: {}
+  rustfsdata: {}
