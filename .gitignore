@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+test-results/
+playwright-report/
+server/target/
+server/raster/.venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store

@@ -1,0 +1,157 @@
+# yaml-language-server: $schema=https://arya.levdex.io/api/setup/factory-schema
+# AryaFactory factory config for Predicta-Markets/openui-geo (Open UI Geo, Arya project OUG).
+# Committed to the default branch, AryaFactory applies it on push. Edit pickup rules here, not in the UI.
+version: 1
+
+environment:
+  compose: .arya/compose.yml
+  # Setup, checks and QA run inside this service (built from .arya/Dockerfile); Claude reaches it with `ws <cmd>`.
+  service: workspace
+  start:
+  - postgis
+  - rustfs
+  - rustfs-init
+  # The sum of the caps in .arya/compose.yml: workspace 3.5 / 5g, postgis 1 / 768m, rustfs 0.125 / 192m,
+  # rustfs-init 0.125 / 64m. Arya refuses caps that add up to more. Rust builds need the disk.
+  resources:
+    cpus: 4.75
+    memory: 6144m
+    disk: 25g
+
+playbook:
+  # Installs only what exists yet, so setup passes on a nearly empty repo.
+  setup: (if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi)
+    && (if [ -f server/Cargo.lock ]; then cargo fetch --locked --manifest-path server/Cargo.toml; fi)
+    && (if [ -f server/raster/uv.lock ]; then cd server/raster && uv sync --locked --extra dev; fi)
+    && true
+  # Kept between runs while the lockfiles and setup are unchanged; then only `check` runs instead of setup.
+  deps:
+    paths:
+    - node_modules
+    - packages/openui-geo/node_modules
+    - examples/host-app/node_modules
+    - server/raster/.venv
+    lockfiles:
+    - pnpm-lock.yaml
+    - server/Cargo.lock
+    - server/raster/uv.lock
+    check: (if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --offline; fi) && true
+  checks:
+  - sh .arya/checks.sh ts
+  - sh .arya/checks.sh contract
+  - sh .arya/checks.sh rust
+  - sh .arya/checks.sh python
+  - sh .arya/checks.sh docs
+  # Changes here need a person: the run setup, the decisions record, the public component contract,
+  # applied database migrations, licences and secrets.
+  protected:
+  - .arya/**
+  - .github/workflows/release*.yml
+  - docs/decisions.md
+  - docs/design.md
+  - docs/design/**
+  - packages/openui-geo/contract/**
+  - server/migrations/**
+  - LICENSE
+  - .env*
+  max_phases: 3
+  timeout_minutes: 120
+  instructions: |-
+    This is openui-geo (Arya project OUG): an npm package that extends OpenUI with map components, and one
+    geo-server that holds all server logic behind one base URL. Host tools (first host: Levdex) keep their own
+    LLM, RAG and prompting. Read CLAUDE.md first, then docs/decisions.md (wins over the design), then
+    docs/design.md and docs/implementation-plan.md. The card you are working on is the spec; CLAUDE.md wins
+    over anything here.
+
+    The project's tools (pnpm, node, cargo, uv, ogr2ogr, psql) are in the run's workspace container, not on this
+    machine. Run every project command through `ws`, from the repository root, for example
+    `ws pnpm -C packages/openui-geo test --run` or `ws cargo test --manifest-path server/Cargo.toml -p geo-server`.
+    Reading and editing files needs no `ws`. Inside the workspace PostGIS is host `postgis` (user, password and
+    db `geo`) and S3 is http://rustfs:9000 (bucket `openui-geo`, keys openui-geo / openui-geo-secret), never
+    localhost.
+
+    The rules are tests, not intentions:
+    1. The model never emits geometry or raw rows. Component data props are a dataset ID or a SQL string,
+       never coordinates; the Zod schemas reject arrays of numbers where a dataset is expected.
+    2. geo-server never computes projections. Hosts compute them; POST /v1/projections validates a file
+       against the projection contract and registers it.
+    3. Model-written SQL runs read-only: SELECT only, a row limit and a timeout on every query, through one
+       guarded function (server/crates/geo-query). Nothing else executes SQL from a request.
+    4. The map core (packages/openui-geo/src/core) never imports @openuidev/*. OpenUI registration lives only
+       in packages/openui-geo/src/openui. An architecture test enforces both directions.
+    5. Component Zod schemas are a public contract. `pnpm -C packages/openui-geo schema:check` must pass;
+       contract/ changes need a changeset, and a breaking change is a major version.
+    6. Controls (TimeSlider, ScenarioCompare, LayerControl, filters) never call the LLM.
+
+    Working rules:
+    - Layout: packages/openui-geo (TypeScript, React 18, MapLibre GL JS, deck.gl, zod 4,
+      @openuidev/react-lang pinned as a peer). server/ is a Cargo workspace (axum, sqlx, martin-core, duckdb)
+      with crates under server/crates/. server/raster is the Python TiTiler sidecar (uv). examples/host-app
+      is a Vite React host. Mockups for every component are in docs/design/mockups/.
+    - Schema changes are a new sqlx migration in server/migrations, never an edit of an old one.
+    - Tests never call the network or a model. Use fixtures in testdata/ (small GeoParquet, PMTiles, COG and
+      a sample boundary set); the server tests use the run's PostGIS and S3.
+    - Licences: MIT, BSD, Apache-2.0 or ISC dependencies only. Never add GADM data.
+    - UI copy: sentence case, plain words, no emoji. Projected values always look different from observed.
+    - Commits are conventional with the card id, e.g. "feat(layers): hex layer [OUG-16]".
+    - Keep the PR to the card. Put anything found for later under "Follow-ups" in the PR.
+    - Test only what you change, in the foreground: `ws sh .arya/checks.sh ts` (and contract, rust, python,
+      docs) runs the checks for what your branch touches. Never run a long suite in the background or wait
+      on it with sleep loops. A full Rust build can take several minutes; run it once, in the foreground.
+  qa: |-
+    Every command below runs in the run's workspace through `ws`.
+
+    Services: start them in the run's own stack with plain `docker compose up -d --wait postgis rustfs` and then
+    `docker compose up rustfs-init` (creates the bucket, then exits). Pass no -p or -f: the run already sets
+    COMPOSE_PROJECT_NAME and COMPOSE_FILE.
+
+    geo-server (once server/ exists): `ws cp .env.example .env`, then
+    `ws cargo run --manifest-path server/Cargo.toml -p geo-server -- migrate` and
+    `ws cargo run --manifest-path server/Cargo.toml -p geo-server -- serve` (http://localhost:8080 inside the
+    workspace, token GEO_SERVER_TOKEN). Raster sidecar (once server/raster exists):
+    `ws uv run --directory server/raster uvicorn geo_raster.app:app --host 0.0.0.0 --port 8081`.
+    Load fixtures with `ws sh scripts/seed.sh` once it exists. Exercise endpoints with
+    `ws curl -H "Authorization: Bearer $GEO_SERVER_TOKEN" http://localhost:8080/v1/...` (OpenAPI at /docs).
+
+    Components (once packages/openui-geo exists): `ws pnpm -C examples/host-app dev --host 0.0.0.0`
+    (http://localhost:5173, VITE_GEO_SERVER_URL=http://localhost:8080). It renders canned OpenUI Lang responses
+    from examples/host-app/fixtures, so no model is needed. For a component without the server, write a
+    scratch Playwright spec that answers page.route("**/v1/**") with fixtures, run
+    `ws pnpm -C examples/host-app exec playwright install chromium` once, run the spec and compare the
+    screenshots with docs/design/mockups/. Delete the scratch spec before committing.
+
+    Publishing to npm or GHCR is manual and cannot be run here: say so and leave it for a person.
+  reviewers:
+  - adams-okode
+  ship:
+    command: ''
+    method: squash
+    delete_branch: true
+    require_ci: true
+
+rules:
+- name: 'OUG: cards labeled arya-ready'
+  project: OUG
+  labels:
+  - arya-ready
+  interval_minutes: 5
+  stop_after: pr
+  workflow: auto
+  review: true
+  feedback_attempts: 3
+  respect_blocked_by: true
+  # The package's schemas are a public contract: a person merges.
+  auto_merge: false
+  merge_method: squash
+  manual_labels:
+  - manual
+  - release
+  statuses:
+    merged: Done
+    rejected: Canceled
+    in_review: In review
+    picked_up: In progress
+    needs_info: Needs info
+    plan_approved: In progress
+  triggers:
+    plan: agent

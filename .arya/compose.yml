@@ -1,0 +1,79 @@
+# The environment Arya's runs use for this repository (.arya/factory.yaml `environment`).
+# Arya starts it once per run as its own compose project, runs setup, checks and QA in `workspace`
+# (Claude reaches it with `ws <command>`), and takes it down with its volumes when the run ends.
+# Rules: no host ports (several runs share a runner) and no data kept between runs except `arya-cache`.
+# CPU and memory caps add up to environment.resources in factory.yaml (4.75 CPUs, 6144m); Arya refuses more.
+# Inside the workspace: PostGIS host `postgis`, S3 at http://rustfs:9000, geo-server (when QA starts it)
+# at http://localhost:8080 inside the workspace container.
+# No model service: hosts bring their own LLM. Tests never call a model or the network.
+name: openui-geo-arya
+
+services:
+  workspace:
+    build: { context: ., dockerfile: Dockerfile }
+    # The runner's uid, so files written into the clone (node_modules, target, .venv) can be removed at cleanup.
+    user: "${ARYA_UID:-1000}:${ARYA_GID:-1000}"
+    working_dir: /work
+    volumes:
+      - ..:/work
+      - arya-cache:/cache
+    environment:
+      # Names as in .env.example.
+      GEO_DATABASE_URL: postgres://geo:geo@postgis:5432/geo
+      GEO_S3_ENDPOINT_URL: http://rustfs:9000
+      GEO_S3_BUCKET: openui-geo
+      GEO_S3_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: openui-geo
+      AWS_SECRET_ACCESS_KEY: openui-geo-secret
+      GEO_SERVER_TOKEN: arya-dev-only-token-not-for-production
+      GEO_SERVER_BIND: 0.0.0.0:8080
+      GEO_RASTER_URL: http://localhost:8081
+      NODE_OPTIONS: --max-old-space-size=3072
+      # Rust builds share the workspace CPU cap; keep parallel jobs inside it.
+      CARGO_BUILD_JOBS: "3"
+    depends_on:
+      postgis: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "3.5", memory: 5g, pids: 4096 }
+
+  postgis:
+    image: postgis/postgis:17-3.5
+    environment: { POSTGRES_USER: geo, POSTGRES_PASSWORD: geo, POSTGRES_DB: geo }
+    # On a volume of the run, not tmpfs (which would count against the memory cap); teardown removes it.
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geo -d geo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768m }
+
+  rustfs:
+    # S3-compatible object storage (Apache-2.0); stands in for the host's bucket.
+    image: rustfs/rustfs:1.0.7
+    command: /data
+    environment: { RUSTFS_ACCESS_KEY: openui-geo, RUSTFS_SECRET_KEY: openui-geo-secret, RUSTFS_CONSOLE_ENABLE: "false" }
+    tmpfs: ["/data:uid=10001,gid=10001"]  # the image runs as uid 10001
+    deploy:
+      resources:
+        limits: { cpus: "0.125", memory: 192m }
+
+  rustfs-init:  # creates the bucket, then exits
+    image: amazon/aws-cli:2.44.0
+    depends_on: [rustfs]
+    environment: { AWS_ACCESS_KEY_ID: openui-geo, AWS_SECRET_ACCESS_KEY: openui-geo-secret, AWS_DEFAULT_REGION: us-east-1 }
+    entrypoint: >
+      /bin/sh -c "until aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket openui-geo 2>/dev/null
+      || aws --endpoint-url http://rustfs:9000 s3 mb s3://openui-geo; do sleep 1; done"
+    deploy:
+      resources:
+        limits: { cpus: "0.125", memory: 64m }
+
+volumes:
+  pgdata: {}  # the run's database, removed at teardown
+  # Package caches (cargo registry, uv, pnpm store) shared by every run of this repository on a runner.
+  arya-cache:
+    name: arya-openui-geo-cache
