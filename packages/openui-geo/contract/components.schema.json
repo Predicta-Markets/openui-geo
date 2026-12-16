@@ -1,0 +1,58 @@
+{
+  "components": [
+    {
+      "description": "A map card that holds layers and controls (never tables or charts). Takes at most 8 layers; controls are not counted.",
+      "name": "GeoMap",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "basemap": {
+            "default": "light",
+            "description": "Named basemap style",
+            "enum": [
+              "light",
+              "dark",
+              "streets",
+              "minimal"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "description": "View centre as [longitude, latitude]",
+            "items": false,
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 180,
+                "minimum": -180,
+                "type": "number"
+              },
+              {
+                "maximum": 90,
+                "minimum": -90,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "children": {
+            "description": "Layers and controls only",
+            "items": {
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "zoom": {
+            "description": "Initial zoom, 0 to 22",
+            "maximum": 22,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

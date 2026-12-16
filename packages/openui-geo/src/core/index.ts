@@ -4,3 +4,13 @@ export { GeoError } from "./errors";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
 export { useDataset, useQuery, type AsyncState, type Status } from "./hooks";
+export { GeoMap, type GeoMapProps } from "./GeoMap";
+export { BASEMAP_NAMES, BASEMAP_STYLES, resolveBasemap, type BasemapName } from "./basemaps";
+export { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
+export {
+  LayerRegistry,
+  useGeoMap,
+  useGeoMapLayers,
+  useRegisterLayer,
+  type LayerRegistration,
+} from "./layer-registry";
