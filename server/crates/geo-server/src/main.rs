@@ -35,6 +35,9 @@ async fn run(command: Command, config: Config) -> Result<(), String> {
             println!("migrations applied");
             Ok(())
         }
-        Command::Serve => Err("serve is not implemented yet".into()),
+        Command::Serve => {
+            geo_server::telemetry::init();
+            geo_server::serve(config).await
+        }
     }
 }
