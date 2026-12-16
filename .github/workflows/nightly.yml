@@ -1,0 +1,95 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GEO_DATABASE_URL: postgres://geo:geo@localhost:5432/geo
+  GEO_S3_ENDPOINT_URL: http://localhost:9000
+  GEO_S3_BUCKET: openui-geo
+  GEO_S3_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: openui-geo
+  AWS_SECRET_ACCESS_KEY: openui-geo-secret
+  AWS_DEFAULT_REGION: us-east-1
+  GEO_SERVER_TOKEN: ci-only-token-not-for-production
+
+# A failed job fails the run; GitHub notifies the people watching the workflow.
+jobs:
+  ts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --if-present test -- --run
+
+  rust:
+    runs-on: ubuntu-latest
+    services:
+      postgis:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_USER: geo
+          POSTGRES_PASSWORD: geo
+          POSTGRES_DB: geo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U geo -d geo"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev clang protobuf-compiler gdal-bin libgdal-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: Start S3 store (rustfs) and create the bucket
+        
+        run: |
+          dir="$(mktemp -d)"
+          chmod 777 "$dir"
+          docker run -d --name rustfs -p 9000:9000 -v "$dir:/data" \
+            -e RUSTFS_ACCESS_KEY=openui-geo -e RUSTFS_SECRET_KEY=openui-geo-secret \
+            -e RUSTFS_CONSOLE_ENABLE=false rustfs/rustfs:1.0.7 /data
+          for i in $(seq 1 60); do
+            if aws --endpoint-url http://localhost:9000 s3api head-bucket --bucket openui-geo 2>/dev/null \
+              || aws --endpoint-url http://localhost:9000 s3 mb s3://openui-geo 2>/dev/null; then
+              echo "bucket ready"; exit 0
+            fi
+            sleep 1
+          done
+          docker logs rustfs
+          echo "S3 store did not become ready" >&2
+          exit 1
+      - name: Test
+        working-directory: server
+        run: cargo test --workspace --locked
+
+  python:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.14"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - working-directory: server/raster
+        run: uv sync --locked --extra dev
+      - working-directory: server/raster
+        env:
+          UV_NO_SYNC: "1"
+        run: uv run pytest -q
