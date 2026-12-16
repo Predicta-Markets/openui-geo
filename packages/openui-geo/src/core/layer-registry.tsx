@@ -14,6 +14,17 @@ export interface LayerRegistration {
   create: (ctx: { beforeId: string | undefined }) => unknown;
 }
 
+export type LayerStatusValue = "loading" | "ready" | "error";
+
+export interface LayerStatus {
+  status: LayerStatusValue;
+  /** Component name shown in the error card, for example `VectorLayer`. */
+  component?: string;
+  /** Dataset ID the layer reads, passed to the retry action. */
+  dataset?: string;
+  error?: { code: string; message: string; httpStatus?: number };
+}
+
 interface Stored extends StackEntry {
   create: LayerRegistration["create"];
 }
@@ -23,6 +34,8 @@ export class LayerRegistry {
   private listeners = new Set<() => void>();
   private seq = 0;
   private snapshot: readonly StackItem[] = [];
+  private statusMap = new Map<string, LayerStatus>();
+  private statusSnapshot: ReadonlyMap<string, LayerStatus> = new Map();
 
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
@@ -32,10 +45,31 @@ export class LayerRegistry {
     return () => {
       if (this.entries.get(reg.id) === stored) {
         this.entries.delete(reg.id);
+        this.statusMap.delete(reg.id);
+        this.statusSnapshot = new Map(this.statusMap);
         this.changed();
       }
     };
   }
+
+  /** Report a layer's status. Same-valued reports are ignored so subscribers don't loop. */
+  setStatus(id: string, next: LayerStatus): void {
+    const prev = this.statusMap.get(id);
+    if (
+      prev &&
+      prev.status === next.status &&
+      prev.component === next.component &&
+      prev.dataset === next.dataset &&
+      prev.error?.code === next.error?.code &&
+      prev.error?.message === next.error?.message
+    )
+      return;
+    this.statusMap.set(id, next);
+    this.statusSnapshot = new Map(this.statusMap);
+    this.listeners.forEach((fn) => fn());
+  }
+
+  statuses = (): ReadonlyMap<string, LayerStatus> => this.statusSnapshot;
 
   stack(): readonly StackItem[] {
     return this.snapshot;
@@ -81,6 +115,20 @@ export function useGeoMap(): maplibregl.Map | null {
 export function useGeoMapLayers(): readonly StackItem[] {
   const { registry } = useGeoMapContext();
   return useSyncExternalStore(registry.subscribe, registry.getSnapshot);
+}
+
+/** Layer statuses by layer id. */
+export function useLayerStatuses(): ReadonlyMap<string, LayerStatus> {
+  const { registry } = useGeoMapContext();
+  return useSyncExternalStore(registry.subscribe, registry.statuses);
+}
+
+/** Report this layer's status to the enclosing GeoMap (drives loading and error cards). */
+export function useReportLayerStatus(id: string, status: LayerStatus | undefined): void {
+  const { registry } = useGeoMapContext();
+  useEffect(() => {
+    if (status) registry.setStatus(id, status);
+  }, [registry, id, status?.status, status?.component, status?.dataset, status?.error?.code, status?.error?.message]);
 }
 
 /** Register a layer with the enclosing GeoMap for as long as the caller is mounted. */
