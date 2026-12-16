@@ -54,14 +54,14 @@ Inside geo-server, a Rust service runs the API, registry, vector tiles (Martin's
 import { createLibrary } from "@openuidev/react-lang";
 import { geoComponents, GeoProvider } from "@yourorg/openui-geo";
 
-export const library = createLibrary([...hostComponents, ...geoComponents]);
+export const library = createLibrary({ components: [...hostComponents, ...geoComponents], root: "GeoMap" });
 
 <GeoProvider endpoint="https://geo.example.com" token={geoToken}>
   <HostChat library={library} />
 </GeoProvider>
 ```
 
-(Confirm the exact library-merge call against OpenUI's docs.)
+(Checked against `@openuidev/react-lang` 1.3.0: `createLibrary` takes `{ components, root }`. `geoLibrary({ components })` does the merge for you, and `hostLibrary.extend({ components: { add: geoComponents } })` also works.)
 
 ### geo-server API (v1)
 
