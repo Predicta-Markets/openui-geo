@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 sqlparser = { version = "0.55", features = ["visitor"] }
 thiserror.workspace = true
+sqlx.workspace = true
 # Pinned: the arrow types come from the duckdb crate's own re-export (duckdb::arrow), so versions always match.
 duckdb = { version = "=1.20001.0", features = ["bundled", "parquet"] }
 serde_json.workspace = true
@@ -17,4 +18,5 @@ tokio = { workspace = true, features = ["time"] }
 arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 
 [dev-dependencies]
+uuid.workspace = true
 proptest = "1"

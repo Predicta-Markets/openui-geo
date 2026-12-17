@@ -1056,9 +1056,10 @@ dependencies = [
  "proptest",
  "serde_json",
  "sqlparser",
+ "sqlx",
  "thiserror",
  "tokio",
- "tracing",
+ "uuid",
 ]
 
 [[package]]
