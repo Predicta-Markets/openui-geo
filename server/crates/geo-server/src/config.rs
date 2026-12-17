@@ -63,6 +63,12 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// Uploads larger than this are converted as a background job (`202`).
+    pub async_threshold_bytes: u64,
+    /// Largest upload, and largest remote object read for registration by URL.
+    pub max_upload_bytes: u64,
+    /// Each GDAL process is killed after this many seconds.
+    pub gdal_timeout_secs: u64,
 }
 
 impl fmt::Debug for Config {
@@ -79,6 +85,9 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("async_threshold_bytes", &self.async_threshold_bytes)
+            .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("gdal_timeout_secs", &self.gdal_timeout_secs)
             .finish()
     }
 }
@@ -162,6 +171,14 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
+        let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
+        let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
+        if async_threshold_bytes > max_upload_bytes {
+            problems.push(format!(
+                "GEO_ASYNC_THRESHOLD_BYTES ({async_threshold_bytes}) must not be greater than GEO_MAX_UPLOAD_BYTES ({max_upload_bytes})"
+            ));
+        }
 
         let expiry_interval_secs = match get("GEO_EXPIRY_INTERVAL_SECS") {
             None => 300,
@@ -183,7 +200,24 @@ impl Config {
                 })
                 .unwrap_or_default()
         };
-        let allowed_source_prefixes = list("GEO_ALLOWED_SOURCE_PREFIXES");
+        let allowed_source_prefixes: Vec<String> = list("GEO_ALLOWED_SOURCE_PREFIXES")
+            .into_iter()
+            .filter_map(|p| match validate_prefix(&p) {
+                Ok(normalised) => Some(normalised),
+                Err(e) => {
+                    problems.push(format!("GEO_ALLOWED_SOURCE_PREFIXES: {e}"));
+                    None
+                }
+            })
+            .collect();
+        let s3_bucket = get("GEO_S3_BUCKET");
+        let s3_keys = (get("AWS_ACCESS_KEY_ID"), get("AWS_SECRET_ACCESS_KEY"));
+        if s3_bucket.is_some() && (s3_keys.0.is_none() || s3_keys.1.is_none()) {
+            problems.push(
+                "GEO_S3_BUCKET is set, so AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required"
+                    .into(),
+            );
+        }
         let cors_origins = list("GEO_CORS_ORIGINS");
         for o in &cors_origins {
             if let Err(e) = validate_origin(o) {
@@ -200,10 +234,10 @@ impl Config {
             database_url: database_url.expect("checked above"),
             s3: S3Config {
                 endpoint_url: get("GEO_S3_ENDPOINT_URL"),
-                bucket: get("GEO_S3_BUCKET"),
+                bucket: s3_bucket,
                 region: get("GEO_S3_REGION"),
-                access_key_id: get("AWS_ACCESS_KEY_ID"),
-                secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
+                access_key_id: s3_keys.0,
+                secret_access_key: s3_keys.1,
             },
             raster_url: get("GEO_RASTER_URL"),
             query_max_rows,
@@ -212,8 +246,43 @@ impl Config {
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            async_threshold_bytes,
+            max_upload_bytes,
+            gdal_timeout_secs,
         })
     }
+}
+
+/// Check one `GEO_ALLOWED_SOURCE_PREFIXES` entry and return it normalised to end in `/`.
+/// Only `s3://` and `https://` are accepted. The host (or bucket) must be exact and may not carry
+/// userinfo; the prefix may not carry a query, a fragment or dot segments.
+pub fn validate_prefix(raw: &str) -> Result<String, String> {
+    let (scheme, rest) = if let Some(r) = raw.strip_prefix("s3://") {
+        ("s3", r)
+    } else if let Some(r) = raw.strip_prefix("https://") {
+        ("https", r)
+    } else {
+        return Err(format!(
+            "{raw:?} must start with s3:// or https:// (http:// is refused)"
+        ));
+    };
+    if raw.contains('?') || raw.contains('#') {
+        return Err(format!("{raw:?} may not contain a query or a fragment"));
+    }
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if authority.is_empty() {
+        return Err(format!("{raw:?} has no host or bucket"));
+    }
+    if authority.contains('@') {
+        return Err(format!("{raw:?} may not contain userinfo"));
+    }
+    if path.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(format!("{raw:?} may not contain dot segments"));
+    }
+    Ok(format!("{scheme}://{authority}/{path}")
+        .trim_end_matches('/')
+        .to_string()
+        + "/")
 }
 
 fn validate_origin(o: &str) -> Result<(), String> {
@@ -340,13 +409,13 @@ mod tests {
             "GEO_CORS_ORIGINS",
             "https://a.example, http://localhost:5173",
         ));
-        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,http://x/"));
+        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,https://x/"));
         let c = Config::from_lookup(lookup(&pairs)).unwrap();
         assert_eq!(
             c.cors_origins,
             ["https://a.example", "http://localhost:5173"]
         );
-        assert_eq!(c.allowed_source_prefixes.len(), 2);
+        assert_eq!(c.allowed_source_prefixes, ["s3://b/", "https://x/"]);
     }
 
     #[test]
@@ -374,6 +443,68 @@ mod tests {
         assert!(parse_tokens("a=").is_err());
         assert!(parse_tokens("=x").is_err());
         assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn prefixes_must_be_s3_or_https_without_userinfo() {
+        for bad in [
+            "http://x/",
+            "ftp://x/",
+            "https://u:p@host/data/",
+            "https://host/data/?x=1",
+            "https://host/data/#frag",
+            "https://host/../etc/",
+            "https:///nohost/",
+        ] {
+            let mut pairs = BASE.to_vec();
+            pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", bad));
+            let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+            assert!(
+                err.to_string().contains("GEO_ALLOWED_SOURCE_PREFIXES"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn prefixes_are_normalised_to_a_segment_boundary() {
+        assert_eq!(validate_prefix("https://x").unwrap(), "https://x/");
+        assert_eq!(
+            validate_prefix("https://x/data").unwrap(),
+            "https://x/data/"
+        );
+        assert_eq!(
+            validate_prefix("https://x/data/").unwrap(),
+            "https://x/data/"
+        );
+        assert_eq!(
+            validate_prefix("s3://openui-geo/tests/").unwrap(),
+            "s3://openui-geo/tests/"
+        );
+    }
+
+    #[test]
+    fn upload_threshold_may_not_exceed_upload_limit() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ASYNC_THRESHOLD_BYTES", "600"));
+        pairs.push(("GEO_MAX_UPLOAD_BYTES", "500"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_ASYNC_THRESHOLD_BYTES"));
+    }
+
+    #[test]
+    fn upload_and_gdal_limits_have_defaults() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.async_threshold_bytes, 52_428_800);
+        assert_eq!(c.max_upload_bytes, 524_288_000);
+        assert_eq!(c.gdal_timeout_secs, 300);
+    }
+
+    #[test]
+    fn s3_bucket_needs_credentials() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_S3_BUCKET", "openui-geo"));
+        assert!(Config::from_lookup(lookup(&pairs)).is_err());
     }
 
     #[test]

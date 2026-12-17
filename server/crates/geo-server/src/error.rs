@@ -70,6 +70,24 @@ impl ApiError {
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
+    pub fn job_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "No such job.")
+    }
+    /// 422: the request is well formed but cannot be used (wrong kind, format or source).
+    pub fn unprocessable(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+    }
+    /// 422 `conversion_failed`, with GDAL's own message in `detail`.
+    pub fn conversion_failed(gdal_message: impl Into<String>) -> Self {
+        Self::unprocessable(
+            "conversion_failed",
+            "The file could not be converted. See detail for GDAL's message.",
+        )
+        .with_detail(serde_json::Value::String(gdal_message.into()))
+    }
+    pub fn payload_too_large(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", message)
+    }
     pub fn unavailable() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,

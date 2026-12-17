@@ -9,6 +9,9 @@ for f in nairobi_wards_sample.geoparquet stages_sample.geoparquet wards_sample.p
   [ "$(wc -c < "$DIR/$f")" -lt 2097152 ] || fail "$f is 2 MB or more"
 done
 
+for f in parcels_utm37s.zip parcels_sample.geojson parcels_sample.gpkg clinics_latlon.csv parcels_wkt.csv rainfall_plain.tif; do
+  [ -f "$DIR/$f" ] || fail "missing $f"
+done
 gdalinfo "$DIR/rainfall_sample.tif" | grep -q 'LAYOUT=COG' || fail "rainfall_sample.tif is not a COG"
 ogrinfo "$DIR/wards_sample.pmtiles" | grep -q '^1: ' || fail "wards_sample.pmtiles has no layer"
 

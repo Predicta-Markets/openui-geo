@@ -19,6 +19,18 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
         ),
         ("GEO_DATABASE_URL".into(), db),
     ];
+    // The S3 settings of this run (rustfs), so registration tests can store objects.
+    for key in [
+        "GEO_S3_ENDPOINT_URL",
+        "GEO_S3_BUCKET",
+        "GEO_S3_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+    ] {
+        if let Ok(v) = std::env::var(key) {
+            pairs.push((key.into(), v));
+        }
+    }
     for (k, v) in extra {
         pairs.retain(|(pk, _)| pk != k);
         pairs.push((k.to_string(), v.to_string()));
@@ -50,6 +62,18 @@ pub fn router_with_pool(
         pool,
         store,
     })
+}
+
+/// The S3 store of this run, as the server builds it from its config.
+pub fn s3_store(config: &Config) -> geo_registry::S3FileStore {
+    let s3 = &config.s3;
+    geo_registry::S3FileStore::new(
+        s3.bucket.as_deref().expect("GEO_S3_BUCKET is set"),
+        s3.endpoint_url.as_deref(),
+        s3.region.as_deref().unwrap_or("us-east-1"),
+        s3.access_key_id.as_deref().unwrap_or_default(),
+        s3.secret_access_key.as_deref().unwrap_or_default(),
+    )
 }
 
 pub fn router() -> Router {

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -18,6 +19,7 @@ use crate::auth::{self, Authenticator};
 use crate::config::Config;
 use crate::datasets;
 use crate::error::ApiError;
+use crate::jobs;
 use crate::openapi::ApiDoc;
 use crate::telemetry;
 
@@ -107,11 +109,18 @@ async fn not_found() -> ApiError {
 }
 
 /// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
+fn route_table(max_upload_bytes: usize) -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
-        ("/v1/datasets", get(datasets::list)),
+        // Only this route takes uploads: axum's default 2 MB limit stays everywhere else.
+        (
+            "/v1/datasets",
+            get(datasets::list)
+                .post(datasets::create)
+                .layer(DefaultBodyLimit::max(max_upload_bytes)),
+        ),
+        ("/v1/jobs/{id}", get(jobs::get_one)),
         (
             "/v1/datasets/{id}",
             get(datasets::get_one).delete(datasets::delete_one),
@@ -124,7 +133,10 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
 }
 
 pub fn route_paths() -> Vec<&'static str> {
-    route_table().into_iter().map(|(p, _)| p).collect()
+    route_table(usize::MAX)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
 }
 
 fn valid_request_id(s: &str) -> bool {
@@ -181,7 +193,7 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table() {
+    for (path, handler) in route_table(state.config.max_upload_bytes as usize) {
         router = router.route(path, handler);
     }
     router

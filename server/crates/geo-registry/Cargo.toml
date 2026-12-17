@@ -13,7 +13,9 @@ sqlx.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 async-trait = "0.1"
+aws-sdk-s3.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
 uuid.workspace = true
+tokio.workspace = true
