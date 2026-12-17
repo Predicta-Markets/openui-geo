@@ -97,6 +97,36 @@ impl FileStore for S3FileStore {
         Ok(format!("s3://{}/{key}", self.settings.bucket))
     }
 
+    async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
+        use futures::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let (bucket, key) = split_s3_url(location)
+            .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;
+        let client = if bucket == self.settings.bucket {
+            self.client.clone()
+        } else {
+            client(&self.settings, bucket)?
+        };
+        let got = client
+            .get(&ObjectPath::from(key))
+            .await
+            .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+        let mut stream = got.into_stream();
+        let mut out = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| RegistryError::Store(format!("creating {}: {e}", dest.display())))?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        }
+        out.flush()
+            .await
+            .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        Ok(())
+    }
+
     async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
         let (bucket, key) = split_s3_url(location)
             .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;

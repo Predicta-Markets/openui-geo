@@ -83,6 +83,8 @@ pub struct Config {
     pub boundary_max_bytes: u64,
     /// Seconds allowed for one boundary fetch, GDAL run or upload.
     pub ingest_timeout_secs: u64,
+    /// The GDAL program that reads and writes boundary files (`GEO_OGR2OGR`).
+    pub ogr2ogr: String,
 }
 
 impl fmt::Debug for Config {
@@ -259,6 +261,7 @@ impl Config {
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,
+            ogr2ogr: get("GEO_OGR2OGR").unwrap_or_else(|| "ogr2ogr".into()),
         })
     }
 
@@ -282,7 +285,7 @@ impl Config {
         geo_registry::boundary_register::RegisterConfig {
             ingest: IngestConfig {
                 database_url: self.database_url.clone(),
-                ogr2ogr: "ogr2ogr".into(),
+                ogr2ogr: self.ogr2ogr.clone(),
                 timeout,
             },
             fetch: FetchConfig {

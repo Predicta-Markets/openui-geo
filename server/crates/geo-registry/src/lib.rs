@@ -10,6 +10,7 @@ pub mod boundary_ingest;
 pub mod boundary_register;
 pub mod brief;
 pub mod crosswalk;
+pub mod crosswalk_area;
 pub mod s3;
 
 pub use s3::{S3FileStore, S3Settings};
@@ -345,6 +346,11 @@ pub trait FileStore: Send + Sync {
 
     /// Stores the local file at `path` under `key` and returns its `s3://` location.
     async fn put(&self, _key: &str, _path: &std::path::Path) -> Result<String, RegistryError> {
+        Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
+    }
+
+    /// Copies the object named by an `s3://` location to `dest`.
+    async fn fetch(&self, _location: &str, _dest: &std::path::Path) -> Result<(), RegistryError> {
         Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
     }
 

@@ -8,9 +8,10 @@
 use axum::Json;
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
 use geo_registry::crosswalk::{self, Crosswalk, NewCrosswalk, WeightRow};
 use geo_registry::boundary::{self, Boundary};
+use geo_registry::boundary_ingest::WorkDir;
+use geo_registry::crosswalk_area;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -196,7 +197,7 @@ pub fn parse_weight_csv(bytes: &[u8]) -> Result<Vec<WeightRow>, ApiError> {
     security(("bearer" = [])),
     responses(
         (status = 201, description = "The registered crosswalk", body = CrosswalkResponse),
-        (status = 400, description = "Invalid weights, codes or file", body = crate::error::ErrorEnvelope),
+        (status = 400, description = "Invalid weights, codes, file or boundary size", body = crate::error::ErrorEnvelope),
         (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
         (status = 404, description = "No such boundary (not visible to the host)", body = crate::error::ErrorEnvelope),
         (status = 413, description = "The file is larger than the limit", body = crate::error::ErrorEnvelope),
@@ -207,14 +208,14 @@ pub async fn register(
     State(state): State<AppState>,
     axum::Extension(Host(host)): axum::Extension<Host>,
     req: Request,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<(StatusCode, Json<CrosswalkResponse>), ApiError> {
     let content_type = req
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let (from, to, weights, rows) = if content_type.starts_with("multipart/form-data") {
+    let (from, to, weights, rows, approximate, zoom) = if content_type.starts_with("multipart/form-data") {
         let form = read_form(req, &state).await?;
         let from = form
             .from
@@ -235,7 +236,7 @@ pub async fn register(
             .file
             .ok_or_else(|| ApiError::bad_request("give a file part named file"))?;
         let rows = parse_weight_csv(&file)?;
-        (from, to, weights, rows)
+        (from, to, weights, rows, false, None)
     } else if content_type.starts_with("application/json") {
         let Json(body) = Json::<AreaRequest>::from_request(req, &state)
             .await
@@ -251,9 +252,8 @@ pub async fn register(
                 "JSON crosswalks compute area weights: send weights \"area\"; send population or custom weights as a multipart file",
             ));
         }
-        return Err(ApiError::bad_request(
-            "area crosswalks are not available yet",
-        ));
+        let area = area_weights(&state, &host, &body.from, &body.to).await?;
+        (body.from, body.to, "area".to_string(), area.rows, true, Some(area.zoom))
     } else {
         return Err(ApiError::bad_request(
             "send application/json for an area crosswalk, or multipart/form-data with a file",
@@ -267,8 +267,8 @@ pub async fn register(
         from_boundary: from,
         to_boundary: to,
         weights,
-        approximate: false,
-        zoom: None,
+        approximate,
+        zoom,
         rows,
     };
     let count = nc.rows.len();
@@ -276,4 +276,48 @@ pub async fn register(
         .await
         .map_err(api_error)?;
     Ok((StatusCode::CREATED, Json(response(&cw, count))))
+}
+
+/// Area weights for a pair the host can read. The tiles are downloaded into a work directory that
+/// is removed on every path, when the guard drops.
+async fn area_weights(
+    state: &AppState,
+    host: &str,
+    from: &str,
+    to: &str,
+) -> Result<crosswalk_area::Area, ApiError> {
+    let from_b = visible_boundary(state, from, host).await?;
+    let to_b = visible_boundary(state, to, host).await?;
+    let work = WorkDir::create(&state.config.scratch_dir).map_err(api_error)?;
+    let from_tiles = crosswalk_area::fetch_tiles(
+        state.store.as_ref(),
+        &from_b.dataset.location,
+        &work.path().join("from.pmtiles"),
+    )
+    .await
+    .map_err(api_error)?;
+    let to_tiles = crosswalk_area::fetch_tiles(
+        state.store.as_ref(),
+        &to_b.dataset.location,
+        &work.path().join("to.pmtiles"),
+    )
+    .await
+    .map_err(api_error)?;
+    let cfg = state.config.register_config().ingest;
+    let area = crosswalk_area::build(
+        &state.pool,
+        &cfg,
+        crosswalk_area::Side {
+            boundary: &from_b,
+            tiles: &from_tiles,
+        },
+        crosswalk_area::Side {
+            boundary: &to_b,
+            tiles: &to_tiles,
+        },
+    )
+    .await
+    .map_err(api_error)?;
+    drop(work);
+    Ok(area)
 }
