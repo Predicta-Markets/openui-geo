@@ -8,6 +8,9 @@
 FROM node:26-slim AS node
 FROM ghcr.io/astral-sh/uv:0.12 AS uv
 FROM rust:1-slim-trixie AS rust
+# Docker CLI with the buildx and compose plugins (static binaries), for cards that build or run images.
+# The daemon is the `docker` service in .arya/compose.yml (Docker-in-Docker), reached through DOCKER_HOST.
+FROM docker:29-cli AS docker
 
 FROM ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
 
@@ -16,6 +19,9 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo-dist/bin
+COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+RUN docker --version && docker buildx version && docker compose version
 
 # System packages: libatomic1 for Node 26; build tools, pkg-config, OpenSSL, clang and protobuf for Rust crates
 # (DuckDB bundles C++); psql for PostGIS. GDAL (ogr2ogr / gdal_translate) comes with the base image.

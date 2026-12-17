@@ -2,9 +2,11 @@
 # Arya starts it once per run as its own compose project, runs setup, checks and QA in `workspace`
 # (Claude reaches it with `ws <command>`), and takes it down with its volumes when the run ends.
 # Rules: no host ports (several runs share a runner) and no data kept between runs except `arya-cache`.
-# CPU and memory caps add up to environment.resources in factory.yaml (4.75 CPUs, 6144m); Arya refuses more.
+# CPU and memory caps add up to environment.resources in factory.yaml (6 CPUs, 9280m); Arya refuses more.
 # Inside the workspace: PostGIS host `postgis`, S3 at http://rustfs:9000, geo-server (when QA starts it)
-# at http://localhost:8080 inside the workspace container.
+# at http://localhost:8080 inside the workspace container. Docker: the workspace's `docker` CLI talks to the
+# run's own daemon (service `docker`, DOCKER_HOST), so images and containers a run makes go away with the run.
+# A port published there (`docker run -p 8080:8080`) is reached from the workspace at http://docker:8080.
 # No model service: hosts bring their own LLM. Tests never call a model or the network.
 name: openui-geo-arya
 
@@ -38,8 +40,12 @@ services:
       NODE_OPTIONS: --max-old-space-size=3072
       # Rust builds share the workspace CPU cap; keep parallel jobs inside it.
       CARGO_BUILD_JOBS: "3"
+      DOCKER_HOST: tcp://docker:2375
+      # Per container, not under HOME (the shared cache volume), so buildx builders never leak between runs.
+      DOCKER_CONFIG: /tmp/docker-config
     depends_on:
       postgis: { condition: service_healthy }
+      docker: { condition: service_healthy }
     deploy:
       resources:
         limits: { cpus: "3.5", memory: 5g, pids: 4096 }
@@ -77,10 +83,30 @@ services:
       || aws --endpoint-url http://rustfs:9000 s3 mb s3://openui-geo; do sleep 1; done"
     deploy:
       resources:
-        limits: { cpus: "0.125", memory: 64m }
+        limits: { cpus: "0.125", memory: 128m }  # aws-cli was killed at 64m
+
+  docker:
+    # Docker-in-Docker (Apache-2.0): the run's own daemon for building and running images (geo-server image,
+    # buildx, Trivy). Privileged is what dockerd needs; it is reachable only on the run's network, no TLS and
+    # no host port. Its data is on a volume of the run, so teardown removes every image and container.
+    image: docker:29-dind
+    privileged: true
+    environment: { DOCKER_TLS_CERTDIR: "" }
+    command: ["--host=tcp://0.0.0.0:2375", "--tls=false"]
+    volumes: [dind:/var/lib/docker]
+    healthcheck:
+      test: ["CMD", "docker", "-H", "tcp://127.0.0.1:2375", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    deploy:
+      resources:
+        # Builds run here (a release Rust build of geo-server), so it gets the memory; CPU fills the runner's 6.
+        limits: { cpus: "1.25", memory: 3g, pids: 4096 }
 
 volumes:
   pgdata: {}  # the run's database, removed at teardown
+  dind: {}  # the run's Docker images and containers, removed at teardown
   # Package caches (cargo registry, uv, pnpm store) shared by every run of this repository on a runner.
   arya-cache:
     name: arya-openui-geo-cache
