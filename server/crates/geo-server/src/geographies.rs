@@ -24,7 +24,7 @@ use crate::datasets::readable;
 use crate::error::ApiError;
 use crate::query::{internal, rfc3339_in_days, to_api};
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct SpatialJoinRequest {
     /// Points dataset ID: a file dataset with point geometry in EPSG:4326.
     pub points: String,
@@ -36,7 +36,7 @@ pub struct SpatialJoinRequest {
     pub aggregates: Vec<AggregateRequest>,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct AggregateRequest {
     /// A column of the points dataset.
     pub column: String,
@@ -70,6 +70,19 @@ pub struct JoinSummary {
 
 fn unprocessable(code: &'static str, message: &str) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+}
+
+/// The DuckDB name of an Arrow type, as the registry stores column types. Text is `varchar`.
+fn duck_type_name(arrow: &str) -> String {
+    match arrow {
+        "Utf8" | "LargeUtf8" | "Utf8View" => "varchar".into(),
+        "Int64" => "bigint".into(),
+        "Int32" => "integer".into(),
+        "Float64" => "double".into(),
+        "Float32" => "float".into(),
+        "Boolean" => "boolean".into(),
+        other => other.to_ascii_lowercase(),
+    }
 }
 
 fn view_name(prefix: &str) -> String {
@@ -276,6 +289,25 @@ pub async fn spatial_join(
     )
     .await
     .map_err(api)?;
+    // The written file's own column types (materialize records geometry only), so the key's type
+    // is known to the registry.
+    let out_view = view_name("ds_out");
+    let written = duck::run(
+        &opts,
+        vec![DuckDataset {
+            id: out_view.clone(),
+            location: m.path.to_string_lossy().to_string(),
+        }],
+        columns_sql(&out_view).map_err(api)?.sql(),
+    )
+    .await
+    .map_err(api)?;
+    let columns: Vec<serde_json::Value> = written
+        .schema
+        .fields()
+        .iter()
+        .map(|f| json!({"name": f.name(), "type": duck_type_name(&f.data_type().to_string())}))
+        .collect();
     let expires_at = rfc3339_in_days(cfg.query_derived_ttl_days);
     let new = NewDataset {
         id: id.clone(),
@@ -285,7 +317,7 @@ pub async fn spatial_join(
         location: m.path.to_string_lossy().to_string(),
         geometry_ref: Some(json!({"boundary": boundary.id, "join_key": spec.code_field})),
         crs_source: None,
-        schema: json!({ "columns": m.columns.iter().map(|(n, t)| json!({"name": n, "type": t.to_ascii_lowercase()})).collect::<Vec<_>>() }),
+        schema: json!({ "columns": columns }),
         provenance: json!({ "derived_from": [points.id, boundary.id], "join": "spatial_join" }),
         owner_host: host.clone(),
         expires_at: Some(expires_at.clone()),

@@ -37,6 +37,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+geo-llm = { path = "../geo-llm" }
 arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 http-body-util = "0.1"
 async-trait = "0.1"

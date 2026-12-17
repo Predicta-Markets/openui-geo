@@ -261,6 +261,14 @@ async fn the_output_is_a_table_keyed_by_the_boundary_code_with_geometry_ref() {
     let d = geo_registry::get(&e.db.pool, &id).await.unwrap().unwrap();
     assert_eq!(d.kind, Kind::Table);
     assert_eq!(d.geometry_ref.unwrap(), json!({"boundary": e.ward_boundary, "join_key": "pcode"}));
+    // The join key holds exactly the boundary's codes, zero-count areas included, as text.
+    let key_type = d.schema["columns"].as_array().unwrap().iter().find(|c| c["name"] == "pcode").unwrap()["type"].clone();
+    assert_eq!(key_type, "varchar");
+    let codes = geo_registry::boundary::codes_of(&e.db.pool, &e.ward_boundary).await.unwrap();
+    let mut keys: Vec<String> = table_rows(&e.app, &id).await.iter().map(|r| r["pcode"].as_str().unwrap().to_string()).collect();
+    keys.sort();
+    assert_eq!(keys, codes);
+    assert_eq!(codes.len(), 12);
     let mut conn = e.db.pool.acquire().await.unwrap();
     geo_registry::boundary::validate_join(
         &mut conn,
