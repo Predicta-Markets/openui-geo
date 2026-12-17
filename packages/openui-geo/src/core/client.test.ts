@@ -7,6 +7,26 @@ const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("geo client", () => {
+  it("fetches the TileJSON with the bearer token and passes its tiles through unchanged", async () => {
+    const tiles = ["https://tiles.example.test/v1/tiles/ds_wards/{z}/{x}/{y}?exp=1&host=h&sig=s"];
+    const f = vi.fn(async () => jsonRes({ tiles, vector_layers: [{ id: "wards", fields: {} }] }));
+    const c = createGeoClient({ endpoint: "http://x/", token: "t1", fetch: f as never });
+    const tj = await c.getTileJson("ds_wards");
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/v1/tiles/ds_wards.json");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer t1");
+    expect(tj.tiles).toEqual(tiles);
+    expect(tj.tiles[0]).toBe(tiles[0]);
+  });
+
+  it("caches the TileJSON per dataset", async () => {
+    const f = vi.fn(async () => jsonRes({ tiles: ["t"] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.getTileJson("ds_a");
+    await c.getTileJson("ds_a");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the bearer token and trims the endpoint slash", async () => {
     const f = vi.fn(async () => jsonRes({ id: "d1" }));
     const c = createGeoClient({ endpoint: "http://x/", token: "t1", fetch: f as never });

@@ -10,6 +10,7 @@ import { decodeArrow } from "./arrow";
 import { RequestCache } from "./cache";
 import { GeoError } from "./errors";
 import { queryKey } from "./sql";
+import type { TileJson } from "./tilejson";
 
 export interface GeoClientOptions {
   endpoint: string;
@@ -24,6 +25,8 @@ export interface GeoClient {
   getDataset(id: string): Promise<DatasetRecord>;
   getBrief(id: string, detail?: BriefDetail): Promise<DatasetBrief>;
   query(sql: string, datasets: string[], opts?: QueryOptions): Promise<QueryResult>;
+  /** The TileJSON for a vector dataset. Its `tiles` are passed to MapLibre unchanged. */
+  getTileJson(id: string): Promise<TileJson>;
   tileJsonUrl(id: string): string;
   clearCache(): void;
 }
@@ -87,6 +90,10 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
         }
         return { json: await json<unknown>(res) };
       }),
+    getTileJson: (id) =>
+      cache.get("tilejson", id, async () =>
+        json<TileJson>(await request(`/v1/tiles/${encodeURIComponent(id)}.json`)),
+      ),
     tileJsonUrl: (id) => `${endpoint}/v1/tiles/${encodeURIComponent(id)}.json`,
     clearCache: () => cache.clear(),
   };

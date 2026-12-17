@@ -19,3 +19,38 @@ describe("LayerRegistry status", () => {
     expect(r.statuses().has("a")).toBe(false);
   });
 });
+
+describe("LayerRegistry version and meta", () => {
+  it("updates a layer's version and meta in place, keeping its place in the stack", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    r.register({ id: "b", kind: "maplibre", create: () => null });
+    const ids = () => r.stack().map((s) => s.id);
+    expect(ids()).toEqual(["a", "b"]);
+    r.update("a", { version: "v2", meta: { scale: "sequential" } });
+    expect(r.entry("a")).toEqual({ kind: "maplibre", version: "v2" });
+    expect(ids()).toEqual(["a", "b"]);
+    expect(r.metas().get("a")).toEqual({ scale: "sequential" });
+  });
+
+  it("notifies subscribers on meta change and clears meta when unregistered", () => {
+    const r = new LayerRegistry();
+    const fn = vi.fn();
+    const off = r.register({ id: "a", kind: "deck", meta: { n: 1 }, create: () => null });
+    r.subscribe(fn);
+    r.update("a", { meta: { n: 2 } });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(r.metas().get("a")).toEqual({ n: 2 });
+    off();
+    expect(r.metas().has("a")).toBe(false);
+  });
+
+  it("refresh notifies subscribers without changing the stack", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null });
+    const fn = vi.fn();
+    r.subscribe(fn);
+    r.refresh();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+});

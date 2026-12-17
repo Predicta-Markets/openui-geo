@@ -12,6 +12,14 @@ export interface LayerRegistration {
    * for `deck` it returns a deck.gl layer (given its `beforeId` so it sits under labels).
    */
   create: (ctx: { beforeId: string | undefined }) => unknown;
+  /**
+   * Changes whenever the layer's drawn content changes. GeoMap rebuilds the layer's sources and
+   * layers only when this value changes; a stack move alone only reorders them. Layers without
+   * it are rebuilt on every notification, as before.
+   */
+  version?: string;
+  /** Legend metadata (for example a scale). Read with `useLayerMeta`; it never rebuilds the layer. */
+  meta?: unknown;
 }
 
 export type LayerStatusValue = "loading" | "ready" | "error";
@@ -27,6 +35,7 @@ export interface LayerStatus {
 
 interface Stored extends StackEntry {
   create: LayerRegistration["create"];
+  version?: string;
 }
 
 export class LayerRegistry {
@@ -36,20 +45,54 @@ export class LayerRegistry {
   private snapshot: readonly StackItem[] = [];
   private statusMap = new Map<string, LayerStatus>();
   private statusSnapshot: ReadonlyMap<string, LayerStatus> = new Map();
+  private metaMap = new Map<string, unknown>();
+  private metaSnapshot: ReadonlyMap<string, unknown> = new Map();
 
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
     const stored: Stored = { ...reg, seq: prev?.seq ?? this.seq++ };
     this.entries.set(reg.id, stored);
+    if (reg.meta === undefined) this.metaMap.delete(reg.id);
+    else this.metaMap.set(reg.id, reg.meta);
+    this.metaSnapshot = new Map(this.metaMap);
     this.changed();
     return () => {
       if (this.entries.get(reg.id) === stored) {
         this.entries.delete(reg.id);
         this.statusMap.delete(reg.id);
         this.statusSnapshot = new Map(this.statusMap);
+        this.metaMap.delete(reg.id);
+        this.metaSnapshot = new Map(this.metaMap);
         this.changed();
       }
     };
+  }
+
+  /** Tells subscribers that something outside the registry changed (for example a new map style). */
+  refresh(): void {
+    this.changed();
+  }
+
+  /** The stored registration for an ID, or undefined when it is not registered. */
+  entry(id: string): { kind: LayerKind; version: string | undefined } | undefined {
+    const e = this.entries.get(id);
+    return e && { kind: e.kind, version: e.version };
+  }
+
+  metas = (): ReadonlyMap<string, unknown> => this.metaSnapshot;
+
+  /**
+   * Changes a registered layer's version or meta in place. Unlike re-registering, this keeps the
+   * layer's place in the stack, so a version change does not move it to the top.
+   */
+  update(id: string, patch: { version?: string; meta?: unknown }): void {
+    const e = this.entries.get(id);
+    if (!e) return;
+    e.version = patch.version;
+    if (patch.meta === undefined) this.metaMap.delete(id);
+    else this.metaMap.set(id, patch.meta);
+    this.metaSnapshot = new Map(this.metaMap);
+    this.changed();
   }
 
   /** Report a layer's status. Same-valued reports are ignored so subscribers don't loop. */
@@ -75,6 +118,7 @@ export class LayerRegistry {
     return this.snapshot;
   }
 
+  /** Builds the layer: a MapLibre layer spec, a `{sources, layers}` bundle, or a deck layer. */
   create(id: string, beforeId: string | undefined): unknown {
     return this.entries.get(id)?.create({ beforeId });
   }
@@ -131,19 +175,33 @@ export function useReportLayerStatus(id: string, status: LayerStatus | undefined
   }, [registry, id, status?.status, status?.component, status?.dataset, status?.error?.code, status?.error?.message]);
 }
 
+/** The legend metadata a layer registered, or undefined. Updates when the layer re-registers. */
+export function useLayerMeta<T = unknown>(id: string): T | undefined {
+  const { registry } = useGeoMapContext();
+  return useSyncExternalStore(registry.subscribe, () => registry.metas().get(id) as T | undefined);
+}
+
 /** Register a layer with the enclosing GeoMap for as long as the caller is mounted. */
 export function useRegisterLayer(reg: LayerRegistration): void {
   const { registry } = useGeoMapContext();
   const latest = useRef(reg);
   latest.current = reg;
+  // Meta is compared by value, so a new object with the same content changes nothing.
+  const metaKey = reg.meta === undefined ? "" : JSON.stringify(reg.meta);
   useEffect(
     () =>
       registry.register({
         id: reg.id,
         kind: reg.kind,
         order: reg.order,
+        version: latest.current.version,
+        meta: latest.current.meta,
         create: (ctx) => latest.current.create(ctx),
       }),
     [registry, reg.id, reg.kind, reg.order],
   );
+  // Version and meta update in place (see `update`); the registration above is not torn down.
+  useEffect(() => {
+    registry.update(reg.id, { version: reg.version, meta: metaKey === "" ? undefined : latest.current.meta });
+  }, [registry, reg.id, reg.version, metaKey]);
 }
