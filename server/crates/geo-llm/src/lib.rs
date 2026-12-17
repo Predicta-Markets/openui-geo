@@ -108,7 +108,10 @@ mod tests {
     fn the_schema_takes_ids_only() {
         let p = spatial_join_parameters();
         let props = p["properties"].as_object().unwrap();
-        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["aggregates", "points", "target"]);
+        assert_eq!(
+            props.keys().collect::<Vec<_>>(),
+            vec!["aggregates", "points", "target"]
+        );
         assert_eq!(p["required"], json!(["points", "target"]));
         assert_eq!(p["properties"]["points"]["type"], "string");
         assert_eq!(p["properties"]["target"]["type"], "string");

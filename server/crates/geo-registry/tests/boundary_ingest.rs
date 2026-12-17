@@ -734,7 +734,12 @@ async fn failed_commit_leaves_no_geometry_copy_behind() {
         geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
         "a failed registration must not leave its geometry copy"
     );
-    let winner = store.winner.lock().unwrap().clone().expect("winner uploaded");
+    let winner = store
+        .winner
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("winner uploaded");
     inner.remove_location(&winner).await.unwrap();
     db.drop().await;
 }
