@@ -1,12 +1,13 @@
-//! Vector tile routes: TileJSON and gzip MVT for a dataset the host may read.
+//! Tile routes: TileJSON and tiles for a dataset the host may read. Raster datasets are proxied
+//! to the TiTiler sidecar (see `raster`); every other dataset is served as gzip MVT.
 //! Auth is the bearer token, or a short-lived signed URL (see `sign`); either way the host
 //! goes through the registry permission check on every request.
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use geo_registry::{Dataset, Source};
+use geo_registry::{Dataset, Kind, Source};
 use geo_tiles::postgis::{self, PostgisTable};
 use geo_tiles::{SourceSettings, TileError, TileSource};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use crate::access::readable;
 use crate::app::AppState;
 use crate::auth::{Host, Signed};
 use crate::error::ApiError;
+use crate::raster;
 use crate::sign;
 
 const TILE_CACHE_CONTROL: &str = "private, max-age=3600";
@@ -116,18 +118,29 @@ fn base_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
     Some(format!("{proto}://{host}"))
 }
 
-/// TileJSON for a vector dataset, with signed tile URLs.
+/// TileJSON for a dataset. Vector datasets get signed tile URLs; raster datasets get a template
+/// carrying the validated `colormap`, `rescale` and `expression`, fetched with the bearer token.
+/// axum 0.8 does not allow a parameter followed by a literal in one segment, so `{id}` here is
+/// `ds_x.json` and the suffix is read in the handler.
 #[utoipa::path(
     get,
     path = "/v1/tiles/{id}",
     summary = "TileJSON",
-    params(("id" = String, Path, description = "Dataset ID followed by .json, for example ds_wards.json")),
+    params(
+        ("id" = String, Path, description = "Dataset ID followed by .json, for example ds_wards.json"),
+        ("colormap" = Option<String>, Query, description = "Raster only: blues, viridis, rdbu or openui"),
+        ("rescale" = Option<String>, Query, description = "Raster only: value range as min,max"),
+        ("expression" = Option<String>, Query, description = "Raster only: band maths, as for tiles"),
+    ),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "TileJSON 3.0 with bounds, zoom range, vector_layers and signed tile URLs", body = Object),
+        (status = 200, description = "TileJSON. Vector: bounds, zoom range, vector_layers and signed tile URLs. Raster: bounds, zoom range and a tile template on geo-server", body = Object),
+        (status = 400, description = "Bad raster parameter", body = crate::error::ErrorEnvelope),
         (status = 401, description = "Missing or invalid token or signature", body = crate::error::ErrorEnvelope),
-        (status = 403, description = "Dataset belongs to another host", body = crate::error::ErrorEnvelope),
-        (status = 404, description = "No such dataset, or it has no vector tiles", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset, or it has no tiles", body = crate::error::ErrorEnvelope),
+        (status = 502, description = "Raster tile service failed", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "Raster only: GEO_PUBLIC_URL or GEO_RASTER_URL is not set, or the tile service is not reachable", body = crate::error::ErrorEnvelope),
     )
 )]
 pub async fn tilejson(
@@ -136,12 +149,16 @@ pub async fn tilejson(
     signed: Option<Extension<Signed>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Response, ApiError> {
     let id = id
         .strip_suffix(".json")
         .ok_or_else(ApiError::dataset_not_found)?
         .to_string();
     let d = readable(&state, &id, &host).await?;
+    if d.kind == Kind::Raster {
+        return raster::tilejson(&state, &d, raw).await;
+    }
     let src = source_for(&state, &d).await?;
     let base = base_url(&state, &headers).ok_or_else(|| {
         ApiError::bad_request("Send a Host header or set GEO_PUBLIC_URL to build tile URLs.")
@@ -195,26 +212,31 @@ fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
         })
 }
 
-/// One vector tile (gzip MVT).
+/// One tile: gzip MVT for a vector dataset, a PNG from the sidecar for a raster dataset.
 #[utoipa::path(
     get,
     path = "/v1/tiles/{id}/{z}/{x}/{y}",
-    summary = "Vector tile",
+    summary = "Tile",
     params(
         ("id" = String, Path, description = "Dataset ID"),
-        ("z" = u8, Path, description = "Zoom"),
+        ("z" = u8, Path, description = "Zoom (raster: 0 to 24)"),
         ("x" = u32, Path, description = "Column"),
         ("y" = u32, Path, description = "Row"),
+        ("colormap" = Option<String>, Query, description = "Raster only: blues, viridis, rdbu or openui"),
+        ("rescale" = Option<String>, Query, description = "Raster only: value range as min,max"),
+        ("expression" = Option<String>, Query, description = "Raster only: band maths over b1, b2, ... with + - * / and parentheses"),
     ),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "Gzip-compressed Mapbox vector tile", content_type = "application/vnd.mapbox-vector-tile"),
-        (status = 204, description = "No tile at these coordinates"),
+        (status = 200, description = "Gzip-compressed Mapbox vector tile; for a raster dataset an image/png tile", content_type = "application/vnd.mapbox-vector-tile"),
+        (status = 204, description = "No vector tile at these coordinates"),
         (status = 304, description = "Not modified"),
-        (status = 400, description = "Bad tile coordinates", body = crate::error::ErrorEnvelope),
+        (status = 400, description = "Bad tile coordinates or raster parameter", body = crate::error::ErrorEnvelope),
         (status = 401, description = "Missing or invalid token or signature", body = crate::error::ErrorEnvelope),
-        (status = 403, description = "Dataset belongs to another host", body = crate::error::ErrorEnvelope),
-        (status = 404, description = "No such dataset, or it has no vector tiles", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset, or it has no tiles", body = crate::error::ErrorEnvelope),
+        (status = 502, description = "Raster tile service failed", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "Raster tile service is not reachable or not configured", body = crate::error::ErrorEnvelope),
     )
 )]
 pub async fn tile(
@@ -222,7 +244,12 @@ pub async fn tile(
     Extension(Host(host)): Extension<Host>,
     headers: HeaderMap,
     Path((id, z, x, y)): Path<(String, String, String, String)>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Response, ApiError> {
+    let d = readable(&state, &id, &host).await?;
+    if d.kind == Kind::Raster {
+        return raster::tile(&state, &d, (&z, &x, &y), raw).await;
+    }
     let bad = || ApiError::bad_request("Tile coordinates must be whole numbers.");
     let y = y
         .strip_suffix(".mvt")
@@ -233,7 +260,6 @@ pub async fn tile(
         x.parse().map_err(|_| bad())?,
         y.parse().map_err(|_| bad())?,
     );
-    let d = readable(&state, &id, &host).await?;
     let src = source_for(&state, &d).await?;
     let data = src.tile(&state, z, x, y).await.map_err(|e| {
         tracing::error!(id = %id, error = %e, "cannot read tile");

@@ -9,7 +9,7 @@ geo-server serves vector tiles for registered datasets under `/v1/tiles/`. Tiles
 | `GET /v1/tiles/{id}.json` | TileJSON 3.0: `bounds`, `minzoom`, `maxzoom`, `vector_layers` and signed `tiles` URLs. |
 | `GET /v1/tiles/{id}/{z}/{x}/{y}` | One gzip Mapbox vector tile. `204` when the tile is empty, `304` when `If-None-Match` matches. |
 
-Tile responses carry `Content-Type: application/vnd.mapbox-vector-tile`, `Content-Encoding: gzip`, `ETag` and `Cache-Control: private, max-age=3600`. An unknown dataset is `404`, a dataset the host may not read is `403`. A dataset with no vector tiles (for example DuckDB or raster) is `404`. The `/v1/tiles/` route space is shared with the raster tiles added later.
+Tile responses carry `Content-Type: application/vnd.mapbox-vector-tile`, `Content-Encoding: gzip`, `ETag` and `Cache-Control: private, max-age=3600`. An unknown dataset is `404`, a dataset the host may not read is `403`. A dataset with no vector tiles (for example DuckDB) is `404`. Raster datasets share these routes and are proxied to the TiTiler sidecar instead (see `server/README.md`, Raster tiles).
 
 ## Sources
 

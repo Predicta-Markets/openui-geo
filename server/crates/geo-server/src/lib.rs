@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod expiry;
 pub mod openapi;
+pub mod raster;
 pub mod sign;
 pub mod telemetry;
 pub mod tiles;
