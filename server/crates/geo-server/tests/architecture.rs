@@ -13,11 +13,18 @@ use std::path::{Path, PathBuf};
 const NON_LITERAL_SQLX_ALLOW: &[&str] = &[
     // Registry queries built from fixed column lists.
     "crates/geo-registry/src/lib.rs",
+    "crates/geo-registry/src/boundary.rs",
+    // Boundary ingest checks on a generated scratch table: fixed templates; the table name is
+    // generated and the code, name and parent fields are checked against the file's columns
+    // and quoted with `ident`. No SQL text comes from the request.
+    "crates/geo-registry/src/boundary_ingest.rs",
     // PostGIS tile SQL: a fixed ST_AsMVT template; schema, table and column names come from the
     // registered dataset and the catalog, are validated and quoted, and tile coordinates are bound.
     "crates/geo-tiles/src/postgis.rs",
     // Test harnesses: CREATE/DROP DATABASE with a generated name.
     "crates/geo-registry/tests/common.rs",
+    // Test harness: CREATE TABLE in the boundary scratch schema with a generated name.
+    "crates/geo-registry/tests/boundary_ingest.rs",
     "crates/geo-server/tests/common/mod.rs",
     "crates/geo-server/tests/migrate.rs",
 ];
