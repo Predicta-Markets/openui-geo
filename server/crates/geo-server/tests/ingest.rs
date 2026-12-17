@@ -317,7 +317,6 @@ async fn url_inside_an_allowed_prefix_is_registered_without_copying() {
     let (db, app, config) = app(&[]).await;
     let key = "tests/nairobi_wards_sample.geoparquet";
     put_test_object(&config, key, &testdata("nairobi_wards_sample.geoparquet")).await;
-    let before = keys(&config, "datasets/").await;
     let url = format!("s3://{}/{key}", config.s3.bucket.as_deref().unwrap());
     let (res, body) = send(
         &app,
@@ -340,9 +339,9 @@ async fn url_inside_an_allowed_prefix_is_registered_without_copying() {
     assert_eq!(d["managed"], false);
     assert_eq!(d["location"], url);
     assert_eq!(d["name"], "Wards from host");
-    assert_eq!(
-        keys(&config, "datasets/").await,
-        before,
+    // Scoped to this dataset: other tests upload to the shared bucket concurrently.
+    assert!(
+        keys(&config, &format!("datasets/{id}/")).await.is_empty(),
         "no object may appear under the managed prefix"
     );
 
@@ -378,7 +377,6 @@ async fn url_in_another_allowlisted_bucket_is_read_from_that_bucket() {
         &testdata("nairobi_wards_sample.geoparquet"),
     )
     .await;
-    let before = keys(&config, "datasets/").await;
 
     let url = format!("{host_prefix}nairobi_wards_sample.geoparquet");
     let (res, body) = send(&app, post_url(&url, "vector", json!({}))).await;
@@ -393,7 +391,10 @@ async fn url_in_another_allowlisted_bucket_is_read_from_that_bucket() {
     let d = json(&body);
     assert_eq!(d["managed"], false);
     assert_eq!(d["location"], url);
-    assert_eq!(keys(&config, "datasets/").await, before);
+    assert!(
+        keys(&config, &format!("datasets/{id}/")).await.is_empty(),
+        "no object may appear under the managed prefix"
+    );
 
     // Deleting the registration leaves the host's object alone.
     let (res, _) = send(
