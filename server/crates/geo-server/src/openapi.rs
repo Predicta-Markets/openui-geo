@@ -28,6 +28,8 @@ impl Modify for BearerAuth {
         crate::datasets::brief,
         crate::boundaries::register,
         crate::boundaries::list,
+        crate::raster::tile,
+        crate::raster::tilejson,
     ),
     components(schemas(
         crate::error::ErrorEnvelope,

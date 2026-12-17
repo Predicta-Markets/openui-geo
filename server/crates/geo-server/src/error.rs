@@ -79,14 +79,23 @@ impl ApiError {
     pub fn payload_too_large(message: impl Into<String>) -> Self {
         Self::new(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", message)
     }
-    pub fn unavailable_with(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
-    }
     pub fn unavailable() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
             "The service is not ready.",
+        )
+    }
+    /// 503 with a message chosen by the caller. Use it only for text that is safe to show.
+    pub fn unavailable_with(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
+    }
+    /// The tile service answered, but not with a usable result. Its body is never shown.
+    pub fn upstream_error() -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            "upstream_error",
+            "The tile service returned an error.",
         )
     }
     pub fn internal() -> Self {
