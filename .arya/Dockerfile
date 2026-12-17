@@ -62,6 +62,25 @@ RUN mkdir -p /cache/cargo /cache/uv /cache/home /cache/pnpm-store /cache/npm-glo
  && rustup component add clippy rustfmt \
  && rustc --version && cargo --version && ogr2ogr --version
 
+# sccache, so AryaFactory's runners can cache compiles between runs: the runner points RUSTC_WRAPPER at a
+# shim that uses this binary when it's here (and runs rustc as is when it isn't), with SCCACHE_DIR on a
+# per-runner volume. The cc crate sends C/C++ through it too, so bundled DuckDB, about 20 minutes of
+# cold compile, is built once per runner instead of once per run. Static musl build, checksum pinned.
+ARG SCCACHE_VERSION=0.21.0
+RUN set -e; arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) sum=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80 ;; \
+      aarch64) sum=3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918 ;; \
+      *) echo "no sccache build for $arch" >&2; exit 1 ;; \
+    esac; \
+    name="sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl"; \
+    curl -fsSL -o /tmp/sccache.tgz "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/${name}.tar.gz"; \
+    echo "$sum  /tmp/sccache.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/sccache.tgz -C /tmp; \
+    install -m 755 "/tmp/${name}/sccache" /usr/local/bin/sccache; \
+    rm -rf /tmp/sccache.tgz "/tmp/${name}"; \
+    sccache --version
+
 # Inside the workspace, `ws <command>` just runs the command, so commands and probes written for the
 # host's `ws` wrapper (e.g. `ws psql ...`) also work when they run in this container directly.
 RUN printf '#!/bin/sh\n[ "$#" -gt 0 ] || set -- bash\nexec "$@"\n' > /usr/local/bin/ws \
