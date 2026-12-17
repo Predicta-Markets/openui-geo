@@ -8,6 +8,7 @@ pub mod error;
 pub mod expiry;
 pub mod openapi;
 pub mod query;
+pub mod raster;
 pub mod telemetry;
 
 use std::sync::Arc;
