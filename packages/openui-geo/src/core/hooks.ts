@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DatasetRecord, QueryResult } from "./api-types";
 import { GeoError } from "./errors";
+import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
 import { queryKey } from "./sql";
 
@@ -57,4 +58,29 @@ export function useQuery(
   return useAsync(!!sql, `${client.endpoint}|${queryKey(sql ?? "", datasets)}`, () =>
     client.query(sql as string, [...datasets]),
   );
+}
+
+/**
+ * Load a layer's dataset (by ID) and report loading, ready or error to the enclosing GeoMap,
+ * which shows the loading card and the inline error card. Layers call this once.
+ */
+export function useLayerData(
+  layerId: string,
+  component: string,
+  dataset: string | null | undefined,
+): AsyncState<DatasetRecord> {
+  const state = useDataset(dataset);
+  const status =
+    state.status === "error"
+      ? ({
+          status: "error",
+          component,
+          dataset: dataset ?? undefined,
+          error: { code: state.error!.code, message: state.error!.message, httpStatus: state.error!.status },
+        } as const)
+      : state.status === "success"
+        ? ({ status: "ready", component, dataset: dataset ?? undefined } as const)
+        : ({ status: "loading", component, dataset: dataset ?? undefined } as const);
+  useReportLayerStatus(layerId, status);
+  return state;
 }

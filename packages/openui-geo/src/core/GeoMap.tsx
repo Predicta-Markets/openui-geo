@@ -1,8 +1,50 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  Children,
+  Component,
+  isValidElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import * as maplibregl from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { resolveBasemap } from "./basemaps";
+import { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
+import { MapLoading } from "./MapLoading";
 import { GeoMapContext, LayerRegistry } from "./layer-registry";
+
+/** Turns a thrown render error in one layer into that layer's error status. */
+class LayerBoundary extends Component<
+  { registry: LayerRegistry; id: string; name: string; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error) {
+    this.props.registry.setStatus(this.props.id, {
+      status: "error",
+      component: this.props.name,
+      error: { code: "invalid_props", message: error.message },
+    });
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+function childName(child: ReactNode): string {
+  if (isValidElement(child) && typeof child.type !== "string") {
+    const t = child.type as { displayName?: string; name?: string };
+    return t.displayName ?? t.name ?? "Layer";
+  }
+  return "Layer";
+}
 
 export interface GeoMapProps {
   /** `[longitude, latitude]` of the view centre. */
@@ -13,6 +55,8 @@ export interface GeoMapProps {
   /** Card height in pixels. */
   height?: number;
   children?: ReactNode;
+  /** Called when someone presses "Ask again" on a layer error card. */
+  onRetry?: (info: RetryInfo) => void;
 }
 
 const card: CSSProperties = {
@@ -48,11 +92,14 @@ export function GeoMap({
   basemap = "light",
   height = 420,
   children,
+  onRetry,
 }: GeoMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const registry = useMemo(() => new LayerRegistry(), []);
+  const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
+  const [idle, setIdle] = useState(false);
   const initial = useRef({ center, zoom, style: resolveBasemap(basemap) });
   const style = resolveBasemap(basemap);
 
@@ -69,6 +116,7 @@ export function GeoMap({
     const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;
+    m.once("idle", () => setIdle(true));
     setMap(m);
     return () => {
       overlayRef.current = null;
@@ -100,7 +148,18 @@ export function GeoMap({
     const apply = () => {
       const deckLayers: unknown[] = [];
       for (const item of registry.stack()) {
-        const made = registry.create(item.id, item.beforeId);
+        if (registry.statuses().get(item.id)?.status === "error") continue;
+        let made: unknown;
+        try {
+          made = registry.create(item.id, item.beforeId);
+        } catch (e) {
+          registry.setStatus(item.id, {
+            status: "error",
+            component: item.id,
+            error: { code: "layer_failed", message: e instanceof Error ? e.message : String(e) },
+          });
+          continue;
+        }
         if (item.kind === "deck") {
           deckLayers.push(made);
         } else if (made) {
@@ -118,6 +177,15 @@ export function GeoMap({
   }, [map, registry]);
 
   const ctx = useMemo(() => ({ registry, map }), [registry, map]);
+
+  const all = [...statuses.entries()];
+  const errors = all.filter(([, v]) => v.status === "error");
+  const loaded = idle || all.some(([, v]) => v.status !== "loading");
+  const wrapped = Children.toArray(children).map((child, i) => (
+    <LayerBoundary key={i} registry={registry} id={`child:${i}`} name={childName(child)}>
+      {child}
+    </LayerBoundary>
+  ));
 
   return (
     <div style={{ ...card, height }}>
@@ -140,7 +208,15 @@ export function GeoMap({
           −
         </button>
       </div>
-      <GeoMapContext.Provider value={ctx}>{children}</GeoMapContext.Provider>
+      <GeoMapContext.Provider value={ctx}>{wrapped}</GeoMapContext.Provider>
+      {errors.length > 0 && (
+        <div style={{ position: "absolute", left: 16, bottom: 16, zIndex: 3, display: "flex", flexDirection: "column", gap: 8 }}>
+          {errors.map(([id, layer]) => (
+            <LayerErrorCard key={id} layer={layer} onRetry={onRetry} />
+          ))}
+        </div>
+      )}
+      {!loaded && <MapLoading />}
     </div>
   );
 }

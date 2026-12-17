@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 const maps: { zoomIn: ReturnType<typeof vi.fn> }[] = [];
+const idleFns: (() => void)[] = [];
 vi.mock("maplibre-gl", () => ({
   Map: class {
     zoomIn = vi.fn();
@@ -15,6 +16,9 @@ vi.mock("maplibre-gl", () => ({
     jumpTo = vi.fn();
     setStyle = vi.fn();
     getLayer = vi.fn();
+    once = vi.fn((ev: string, fn: () => void) => {
+      if (ev === "idle") idleFns.push(fn);
+    });
     constructor() {
       maps.push(this);
     }
