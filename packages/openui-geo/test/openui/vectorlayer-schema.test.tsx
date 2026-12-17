@@ -2,19 +2,41 @@ import { describe, expect, it } from "vitest";
 import { DATASET_ID } from "../../src/openui/ids";
 import { vectorLayerProps } from "../../src/openui/VectorLayer.schema";
 
-const valid = {
+const sequential = {
+  id: "density",
+  dataset: "ds_wards",
+  colorBy: "pop",
+  scale: "sequential",
+  breaks: [0, 500, 1000, 1500],
+};
+const diverging = {
   id: "change",
   dataset: "ds_wards",
   colorBy: "change_pct",
   scale: "diverging",
   breaks: [-5, 0, 10],
 };
+const categorical = {
+  id: "landuse",
+  dataset: "ds_wards",
+  colorBy: "landuse",
+  scale: "categorical",
+  categories: ["Farmland", "Water"],
+};
 
-const parse = (overrides: Record<string, unknown>) => vectorLayerProps.safeParse({ ...valid, ...overrides });
+const parse = (base: Record<string, unknown>, overrides: Record<string, unknown> = {}) =>
+  vectorLayerProps.safeParse({ ...base, ...overrides });
 
 describe("VectorLayer schema", () => {
-  it("accepts a valid layer", () => {
-    expect(parse({}).success).toBe(true);
+  it("accepts a valid layer of each scale", () => {
+    expect(parse(sequential).success).toBe(true);
+    expect(parse(diverging).success).toBe(true);
+    expect(parse(categorical).success).toBe(true);
+  });
+
+  it("requires a scale, and rejects an unknown one", () => {
+    expect(vectorLayerProps.safeParse({ ...sequential, scale: undefined }).success).toBe(false);
+    expect(parse(sequential, { scale: "rainbow" }).success).toBe(false);
   });
 
   describe("dataset is a dataset ID only (rule 1)", () => {
@@ -27,60 +49,95 @@ describe("VectorLayer schema", () => {
       ["an ID without a prefix", "wards"],
       ["a SQL string", "SELECT * FROM wards"],
     ])("rejects %s", (_, dataset) => {
-      expect(parse({ dataset }).success).toBe(false);
+      expect(parse(sequential, { dataset }).success).toBe(false);
     });
 
     it.each(["ds_wards", "proj_x", "bnd_z"])("accepts %s", (dataset) => {
       expect(DATASET_ID.test(dataset)).toBe(true);
-      expect(parse({ dataset }).success).toBe(true);
+      expect(parse(sequential, { dataset }).success).toBe(true);
     });
   });
 
   it("rejects unknown keys", () => {
-    expect(parse({ units: "%" }).success).toBe(false);
-    expect(parse({ projected: true }).success).toBe(false);
+    expect(parse(diverging, { units: "%" }).success).toBe(false);
+    expect(parse(diverging, { projected: true }).success).toBe(false);
   });
 
   it("requires an id that matches the identifier pattern", () => {
-    expect(vectorLayerProps.safeParse({ ...valid, id: undefined }).success).toBe(false);
-    expect(parse({ id: "Change Layer" }).success).toBe(false);
-    expect(parse({ id: "1change" }).success).toBe(false);
+    expect(parse(diverging, { id: undefined }).success).toBe(false);
+    expect(parse(diverging, { id: "Change Layer" }).success).toBe(false);
+    expect(parse(diverging, { id: "1change" }).success).toBe(false);
   });
 
-  it("takes breaks or classes, not both and not neither", () => {
-    expect(parse({ breaks: undefined }).success).toBe(false);
-    expect(parse({ classes: { count: 4, min: -20, max: 20 } }).success).toBe(false);
-    expect(parse({ breaks: undefined, classes: { count: 4, min: -20, max: 20 } }).success).toBe(true);
+  describe("numeric scales take breaks or classes, exactly one", () => {
+    it("rejects both and neither", () => {
+      expect(parse(sequential, { breaks: undefined, classes: undefined }).success).toBe(false);
+      expect(parse(sequential, { classes: { count: 3, min: 0, max: 9 } }).success).toBe(false);
+      expect(parse(sequential, { breaks: undefined, classes: { count: 3, min: 0, max: 9 } }).success).toBe(true);
+    });
+
+    it("takes 3 to 6 breaks, including both outer ends, strictly ascending", () => {
+      expect(parse(sequential, { breaks: [0, 1] }).success).toBe(false);
+      expect(parse(sequential, { breaks: [0, 1, 2, 3, 4, 5, 6] }).success).toBe(false);
+      expect(parse(sequential, { breaks: [0, 2, 2] }).success).toBe(false);
+      expect(parse(sequential, { breaks: [0, 1, 2, 3, 4, 5] }).success).toBe(true);
+    });
+
+    it("takes 2 to 5 equal-width classes with min below max", () => {
+      expect(parse(sequential, { breaks: undefined, classes: { count: 6, min: 0, max: 9 } }).success).toBe(false);
+      expect(parse(sequential, { breaks: undefined, classes: { count: 5, min: 9, max: 9 } }).success).toBe(false);
+      expect(parse(sequential, { breaks: undefined, classes: { count: 5, min: 0, max: 9 } }).success).toBe(true);
+    });
+
+    it("rejects a non-finite break", () => {
+      expect(parse(sequential, { breaks: [0, 1, Number.POSITIVE_INFINITY] }).success).toBe(false);
+    });
   });
 
-  it("checks breaks: 2 to 8 finite ascending numbers", () => {
-    expect(parse({ breaks: [0] }).success).toBe(false);
-    expect(parse({ breaks: [0, 0, 5] }).success).toBe(false);
-    expect(parse({ breaks: [-5, 0, Number.POSITIVE_INFINITY] }).success).toBe(false);
-  });
+  describe("a diverging scale is centred on 0", () => {
+    it("accepts the mockup's breaks: one class below 0, three above", () => {
+      expect(parse(diverging, { breaks: [-5, 0, 10, 20, 30] }).success).toBe(true);
+    });
 
-  it("checks classes: count 2 to 7, min below max", () => {
-    expect(parse({ breaks: undefined, classes: { count: 8, min: -20, max: 20 } }).success).toBe(false);
-    expect(parse({ breaks: undefined, classes: { count: 4, min: 20, max: 20 } }).success).toBe(false);
-  });
+    it("requires 0 among the breaks", () => {
+      expect(parse(diverging, { breaks: [-5, 5, 10] }).success).toBe(false);
+    });
 
-  it("requires a diverging scale to have 0 among its breaks, and min = -max with an even count for classes", () => {
-    expect(parse({ breaks: [-5, 5] }).success).toBe(false);
-    expect(parse({ breaks: undefined, classes: { count: 4, min: -20, max: 10 } }).success).toBe(false);
-    expect(parse({ breaks: undefined, classes: { count: 3, min: -20, max: 20 } }).success).toBe(false);
+    it("takes 1 or 2 classes below 0 and 1 to 4 above", () => {
+      expect(parse(diverging, { breaks: [-10, -5, 0, 10] }).success).toBe(true); // 2 below, 1 above
+      expect(parse(diverging, { breaks: [-15, -10, -5, 0, 10] }).success).toBe(false); // 3 below
+      expect(parse(diverging, { breaks: [-5, 0, 10, 20, 30, 40] }).success).toBe(true); // 1 below, 4 above
+      expect(parse(diverging, { breaks: [-5, 0, 10, 20, 30, 40, 50] }).success).toBe(false); // 5 above
+      expect(parse(diverging, { breaks: [0, 10, 20, 30] }).success).toBe(false); // none below 0
+      expect(parse(diverging, { breaks: [0, 10] }).success).toBe(false); // too few breaks
+    });
+
+    it("takes equal classes with min = -max and a count of 2 or 4", () => {
+      expect(parse(diverging, { breaks: undefined, classes: { count: 4, min: -20, max: 20 } }).success).toBe(true);
+      expect(parse(diverging, { breaks: undefined, classes: { count: 4, min: -20, max: 10 } }).success).toBe(false);
+      expect(parse(diverging, { breaks: undefined, classes: { count: 3, min: -20, max: 20 } }).success).toBe(false);
+      expect(parse(diverging, { breaks: undefined, classes: { count: 6, min: -20, max: 20 } }).success).toBe(false);
+    });
   });
 
   describe("categorical", () => {
-    const categorical = { scale: "categorical", breaks: undefined, categories: ["Farmland", "Water"] };
-    it("takes categories and no breaks or classes", () => {
+    it("takes 1 to 4 unique categories, and no breaks or classes", () => {
       expect(parse(categorical).success).toBe(true);
-      expect(parse({ ...categorical, breaks: [1, 2] }).success).toBe(false);
-      expect(parse({ ...categorical, categories: undefined }).success).toBe(false);
-      expect(parse({ ...categorical, categories: ["a", "a"] }).success).toBe(false);
+      expect(parse(categorical, { categories: ["a"] }).success).toBe(true);
+      expect(parse(categorical, { categories: [] }).success).toBe(false);
+      expect(parse(categorical, { categories: ["a", "b", "c", "d", "e"] }).success).toBe(false);
+      expect(parse(categorical, { categories: ["a", "a"] }).success).toBe(false);
+      expect(parse(categorical, { breaks: [1, 2] }).success).toBe(false);
+      expect(parse(categorical, { categories: undefined }).success).toBe(false);
+    });
+
+    it("accepts numeric categories, but not a mix of text and numbers", () => {
+      expect(parse(categorical, { categories: [1, 2, 3] }).success).toBe(true);
+      expect(parse(categorical, { categories: ["1", 2] }).success).toBe(false);
     });
 
     it("rejects categories on a numeric scale", () => {
-      expect(parse({ categories: ["a"] }).success).toBe(false);
+      expect(parse(sequential, { categories: ["a"] }).success).toBe(false);
     });
   });
 
@@ -96,43 +153,43 @@ describe("VectorLayer schema", () => {
         { column: "active", op: "eq", value: true },
         { column: "pcode", op: "in", value: ["KE001", "KE002"] },
       ]) {
-        expect(parse({ filter: f }).success, JSON.stringify(f)).toBe(true);
+        expect(parse(sequential, { filter: f }).success, JSON.stringify(f)).toBe(true);
       }
     });
 
-    it("rejects an array value for any op but in", () => {
-      expect(parse({ filter: { column: "pcode", op: "eq", value: ["KE001"] } }).success).toBe(false);
-    });
-
-    it("rejects a single value for in", () => {
-      expect(parse({ filter: { column: "pcode", op: "in", value: "KE001" } }).success).toBe(false);
+    it("rejects an array value for any op but in, and a single value for in", () => {
+      expect(parse(sequential, { filter: { column: "pcode", op: "eq", value: ["KE001"] } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pcode", op: "in", value: "KE001" } }).success).toBe(false);
     });
 
     it("rejects an unknown op, an unknown key and an empty or oversize list", () => {
-      expect(parse({ filter: { column: "pop", op: "like", value: "x" } }).success).toBe(false);
-      expect(parse({ filter: { column: "pop", op: "eq", value: 1, sql: "1=1" } }).success).toBe(false);
-      expect(parse({ filter: { column: "pcode", op: "in", value: [] } }).success).toBe(false);
-      expect(parse({ filter: { column: "pcode", op: "in", value: Array.from({ length: 51 }, (_, i) => `K${i}`) } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pop", op: "like", value: "x" } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pop", op: "eq", value: 1, sql: "1=1" } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pcode", op: "in", value: [] } }).success).toBe(false);
+      expect(
+        parse(sequential, { filter: { column: "pcode", op: "in", value: Array.from({ length: 51 }, (_, i) => `K${i}`) } })
+          .success,
+      ).toBe(false);
     });
 
     it("rejects a mixed list and a boolean compared with lt", () => {
-      expect(parse({ filter: { column: "pcode", op: "in", value: ["a", 1] } }).success).toBe(false);
-      expect(parse({ filter: { column: "pop", op: "lt", value: true } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pcode", op: "in", value: ["a", 1] } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pop", op: "lt", value: true } }).success).toBe(false);
     });
 
     it("keeps a string that looks like an expression as a plain literal", () => {
-      const out = parse({ filter: { column: "pcode", op: "eq", value: "['get','x']" } });
+      const out = parse(sequential, { filter: { column: "pcode", op: "eq", value: "['get','x']" } });
       expect(out.success).toBe(true);
       expect(out.success && out.data.filter?.value).toBe("['get','x']");
     });
 
     it("rejects a string over 200 characters", () => {
-      expect(parse({ filter: { column: "pcode", op: "eq", value: "x".repeat(201) } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pcode", op: "eq", value: "x".repeat(201) } }).success).toBe(false);
     });
   });
 
   it("rejects a bad column name for colorBy and label", () => {
-    expect(parse({ colorBy: "Change Pct" }).success).toBe(false);
-    expect(parse({ label: "ward name" }).success).toBe(false);
+    expect(parse(sequential, { colorBy: "Change Pct" }).success).toBe(false);
+    expect(parse(sequential, { label: "ward name" }).success).toBe(false);
   });
 });
