@@ -27,6 +27,8 @@ impl Modify for BearerAuth {
         crate::datasets::pin,
         crate::datasets::brief,
         crate::query::query,
+        crate::boundaries::register,
+        crate::boundaries::list,
         crate::raster::tile,
         crate::raster::tilejson,
     ),
@@ -38,6 +40,8 @@ impl Modify for BearerAuth {
         crate::query::QueryRequest,
         crate::query::JsonResult,
         crate::query::Materialized,
+        crate::boundaries::BoundaryLines,
+        crate::boundaries::BoundaryLine,
     )),
     modifiers(&BearerAuth)
 )]
