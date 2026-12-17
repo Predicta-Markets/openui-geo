@@ -7,7 +7,7 @@ use geo_query::duck::{Dataset, Options};
 /// image built before that step fall back to the shared cache directory the same step fills.
 pub fn extension_dir() -> PathBuf {
     match std::env::var("GEO_DUCKDB_EXTENSION_DIR") {
-        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        Ok(v) if !v.is_empty() && PathBuf::from(&v).is_dir() => PathBuf::from(v),
         _ => PathBuf::from("/cache/duckdb-extensions"),
     }
 }
