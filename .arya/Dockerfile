@@ -56,5 +56,11 @@ RUN mkdir -p /cache/cargo /cache/uv /cache/home /cache/pnpm-store /cache/npm-glo
  && rustup component add clippy rustfmt \
  && rustc --version && cargo --version && ogr2ogr --version
 
+# Inside the workspace, `ws <command>` just runs the command, so commands and probes written for the
+# host's `ws` wrapper (e.g. `ws psql ...`) also work when they run in this container directly.
+RUN printf '#!/bin/sh\n[ "$#" -gt 0 ] || set -- bash\nexec "$@"\n' > /usr/local/bin/ws \
+ && chmod 755 /usr/local/bin/ws \
+ && ws true
+
 WORKDIR /work
 CMD ["sleep", "infinity"]
