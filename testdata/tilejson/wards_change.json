@@ -1,0 +1,24 @@
+{
+  "tilejson": "3.0.0",
+  "name": "wards_change",
+  "description": "Synthetic TileJSON for unit tests. Not a real tile service.",
+  "tiles": [
+    "https://tiles.example.test/v1/tiles/ds_wards/{z}/{x}/{y}?exp=1700000000&host=example.test&sig=test"
+  ],
+  "minzoom": 8,
+  "maxzoom": 12,
+  "bounds": [36.6, -1.45, 37.1, -1.1],
+  "vector_layers": [
+    {
+      "id": "wards",
+      "minzoom": 8,
+      "maxzoom": 12,
+      "fields": {
+        "pcode": "String",
+        "ward_name": "String",
+        "change_pct": "Number",
+        "pop": "Number"
+      }
+    }
+  ]
+}

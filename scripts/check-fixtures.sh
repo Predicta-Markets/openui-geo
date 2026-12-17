@@ -4,7 +4,7 @@ set -eu
 DIR=${1:-testdata}
 fail() { echo "check-fixtures: $*" >&2; exit 1; }
 
-for f in nairobi_wards_sample.geoparquet nairobi_counties_sample.geoparquet stages_sample.geoparquet wards_sample.pmtiles rainfall_sample.tif projection_sample.parquet; do
+for f in nairobi_wards_sample.geoparquet nairobi_counties_sample.geoparquet stages_sample.geoparquet stages_sample.arrow stages_sample_where_registrations_gt_100.arrow wards_sample.pmtiles rainfall_sample.tif projection_sample.parquet; do
   [ -f "$DIR/$f" ] || fail "missing $f"
   [ "$(wc -c < "$DIR/$f")" -lt 2097152 ] || fail "$f is 2 MB or more"
 done
@@ -43,5 +43,18 @@ for fid in ids:
         got = {r["period"]: r["is_projected"] for r in p if r["feature_id"] == fid and r["scenario"] == sc}
         want = {str(y): y >= 2025 for y in range(2019, 2031)}
         if got != want: fail(f"projection: {fid}/{sc} periods or is_projected wrong")
+import pyarrow.ipc as ipc
+a = ipc.open_stream(f"{d}/stages_sample.arrow")
+a_batches = list(a)
+if sum(b.num_rows for b in a_batches) != 500: fail("stages_sample.arrow: expected 500 rows")
+if len(a_batches) < 2: fail("stages_sample.arrow: expected several record batches")
+if a.schema.field("geometry").metadata.get(b"ARROW:extension:name") != b"geoarrow.wkb":
+    fail("stages_sample.arrow: geometry lacks geoarrow.wkb metadata")
+w = ipc.open_stream(f"{d}/stages_sample_where_registrations_gt_100.arrow")
+w_batches = list(w)
+want = sum(1 for r in s.column("registrations").to_pylist() if r > 100)
+got = sum(b.num_rows for b in w_batches)
+if got != want: fail(f"where fixture: {got} rows, expected {want} (registrations > 100)")
+if len(w_batches) < 2: fail("where fixture: expected several record batches")
 print("check-fixtures: ok")
 PY
