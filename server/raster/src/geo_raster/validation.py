@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 MAX_EXPRESSION_LENGTH = 200
 
-_TOKEN = re.compile(r"\s*(?:(?P<band>b\d+)|(?P<number>\d+(?:\.\d+)?)|(?P<op>[-+*/()]))\s*")
+_TOKEN = re.compile(r"\s*(?:(?P<band>b[0-9]+)|(?P<number>[0-9]+(?:\.[0-9]+)?)|(?P<op>[-+*/()]))\s*")
 
 S3_PREFIX = "s3://"
 
