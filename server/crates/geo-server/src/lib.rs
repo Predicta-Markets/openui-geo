@@ -9,6 +9,7 @@ pub mod expiry;
 pub mod openapi;
 pub mod projection_source;
 pub mod projections;
+pub mod raster;
 pub mod telemetry;
 
 use std::sync::Arc;

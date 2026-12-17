@@ -21,11 +21,12 @@ axum.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 geo-projection = { path = "../geo-projection" }
 geo-registry = { path = "../geo-registry" }
+reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
 clap.workspace = true
+form_urlencoded.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 sqlx.workspace = true
 subtle.workspace = true
 thiserror.workspace = true

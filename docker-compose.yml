@@ -62,6 +62,7 @@ services:
       GEO_DATABASE_URL: postgres://${GEO_PG_USER:-geo}:${GEO_PG_PASSWORD:-geo}@postgis:5432/${GEO_PG_DB:-geo}
       GEO_S3_ENDPOINT_URL: http://rustfs:9000
       GEO_RASTER_URL: http://raster:8081
+      GEO_PUBLIC_URL: http://localhost:8080
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgis: { condition: service_healthy }
