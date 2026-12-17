@@ -26,6 +26,9 @@ impl Modify for BearerAuth {
         crate::datasets::delete_one,
         crate::datasets::pin,
         crate::datasets::brief,
+        crate::query::query,
+        crate::boundaries::register,
+        crate::boundaries::list,
         crate::raster::tile,
         crate::raster::tilejson,
     ),
@@ -34,6 +37,11 @@ impl Modify for BearerAuth {
         crate::error::ErrorBody,
         crate::app::HealthResponse,
         crate::app::VersionResponse,
+        crate::query::QueryRequest,
+        crate::query::JsonResult,
+        crate::query::Materialized,
+        crate::boundaries::BoundaryLines,
+        crate::boundaries::BoundaryLine,
     )),
     modifiers(&BearerAuth)
 )]

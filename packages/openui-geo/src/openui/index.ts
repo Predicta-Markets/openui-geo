@@ -5,13 +5,17 @@ import { createLibrary, type DefinedComponent, type Library } from "@openuidev/r
 import { MapLegend } from "./MapLegend";
 import { VectorLayer } from "./VectorLayer";
 import { defineGeoMap } from "./GeoMap";
+import { PointLayerDefinition } from "./PointLayer";
+import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
 export { MAX_LAYERS } from "./children";
 
+registerGeoChild(PointLayerDefinition, "layer");
+
 /** Every geo component, ready to merge into a host's OpenUI library. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const geoComponents: DefinedComponent<any>[] = [defineGeoMap(), VectorLayer, MapLegend];
+export const geoComponents: DefinedComponent<any>[] = [defineGeoMap(), VectorLayer, PointLayerDefinition, MapLegend];
 
 export interface GeoLibraryOptions {
   /** The host's own components, merged with the geo ones. */

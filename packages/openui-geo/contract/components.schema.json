@@ -227,6 +227,107 @@
                     "scale"
                   ],
                   "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "colorBy": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Column that sets each point's colour: numbers use a ramp, text uses categories"
+                    },
+                    "dataset": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Dataset ID to draw, for example ds_stages_sample. Use this or query, not both."
+                    },
+                    "id": {
+                      "description": "Layer ID, unique within the map",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "query": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Read-only SQL SELECT over dataset tables, for example to filter rows. Use this or dataset, not both."
+                    },
+                    "radiusBy": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Numeric column that sets each point's size"
+                    },
+                    "radiusRange": {
+                      "anyOf": [
+                        {
+                          "items": false,
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "prefixItems": [
+                            {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          ],
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Smallest and largest point radius in pixels, [min, max]"
+                    },
+                    "tooltip": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Columns to show when a point is hovered; the first is the heading"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -269,6 +370,112 @@
         "required": [
           "title",
           "layer"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Points from a dataset (dataset ID) or a SQL query (query), sized by radiusBy and coloured by colorBy. Give exactly one of dataset or query. Never pass coordinates.",
+      "name": "PointLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "colorBy": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column that sets each point's colour: numbers use a ramp, text uses categories"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dataset ID to draw, for example ds_stages_sample. Use this or query, not both."
+          },
+          "id": {
+            "description": "Layer ID, unique within the map",
+            "minLength": 1,
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read-only SQL SELECT over dataset tables, for example to filter rows. Use this or dataset, not both."
+          },
+          "radiusBy": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Numeric column that sets each point's size"
+          },
+          "radiusRange": {
+            "anyOf": [
+              {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Smallest and largest point radius in pixels, [min, max]"
+          },
+          "tooltip": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns to show when a point is hovered; the first is the heading"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       }

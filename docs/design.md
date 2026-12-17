@@ -315,3 +315,12 @@ Each milestone ends with something usable in the data management tool; dates to 
 - [deck.gl v9, OpenJS Foundation](https://openjsf.org/blog/deckgl-v9)
 - [Martin tile server](https://docs.rs/crate/martin/1.14.0)
 - [TiTiler](https://github.com/developmentseed/titiler)
+
+## Query API notes (`POST /v1/query`)
+
+Body `{ sql, datasets?, format: "arrow" | "json", materialize? }`. The SQL is one `SELECT` (CTEs allowed) over datasets named by ID (`FROM ds_wards_2022`); `geo-query` is the only crate that runs it. Arrow IPC (`application/vnd.apache.arrow.stream`) is the default; geometry columns are WKB with `ARROW:extension:name = geoarrow.wkb`. `json` returns `{columns, geometry_columns, rows, row_count}` with geometry as WKB hex.
+
+- Over the row limit (`GEO_QUERY_MAX_ROWS`) the result is written as a derived dataset and `{dataset_id, row_count, expires_at}` is returned. `materialize: true` always does this; `materialize: false` fails with `row_limit` (413) instead.
+- Error codes: `query_rejected` (400), `not_found` (404), `forbidden` (403), `row_limit` (413), `dataset_unsupported_location` (422), `query_timeout` (504, `GEO_QUERY_TIMEOUT_MS`).
+- File datasets must be local paths for now; PostGIS datasets use `location = geo_data.<table>` and run as the read-only role `geo_query_ro`. A query cannot mix the two.
+- Derived datasets are written under `GEO_QUERY_DERIVED_DIR` (default `./data/derived`), `managed=true`, expiring after `GEO_QUERY_DERIVED_TTL_DAYS`. The DuckDB spatial extension is loaded from `GEO_DUCKDB_EXTENSION_DIR` (see `.arya/Dockerfile`); `serve` fails at start-up if it is missing.

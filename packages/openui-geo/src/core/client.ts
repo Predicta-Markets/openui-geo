@@ -6,9 +6,10 @@ import type {
   QueryOptions,
   QueryResult,
 } from "./api-types";
-import { decodeArrow } from "./arrow";
+import { decodeArrow, decodePoints, type PointData } from "./arrow";
 import { RequestCache } from "./cache";
 import { GeoError } from "./errors";
+import { ARROW_MIME, queryBody } from "./query-contract";
 import { queryKey } from "./sql";
 import type { TileJson } from "./tilejson";
 
@@ -27,11 +28,11 @@ export interface GeoClient {
   query(sql: string, datasets: string[], opts?: QueryOptions): Promise<QueryResult>;
   /** The TileJSON for a vector dataset. Its `tiles` are passed to MapLibre unchanged. */
   getTileJson(id: string): Promise<TileJson>;
+  /** A point query: decodes WKB points and numeric columns straight from Arrow buffers. */
+  queryPoints(sql: string, datasets: string[] | undefined, opts?: PointQueryOptions): Promise<PointData>;
   tileJsonUrl(id: string): string;
   clearCache(): void;
 }
-
-const ARROW = "application/vnd.apache.arrow.stream";
 
 export function createGeoClient(opts: GeoClientOptions): GeoClient {
   const endpoint = opts.endpoint.replace(/\/+$/, "");
@@ -51,6 +52,19 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
     }
     if (!res.ok) throw await toError(res);
     return res;
+  }
+
+  function postQuery(sql: string, datasets: string[] | undefined, o: QueryOptions, accept: string): Promise<Response> {
+    return request(
+      "/v1/query",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(queryBody(sql, datasets, o.limit)),
+        signal: o.signal,
+      },
+      accept,
+    );
   }
 
   async function json<T>(res: Response): Promise<T> {
@@ -75,17 +89,8 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
       ),
     query: (sql, datasets, o = {}) =>
       cache.get("query", `${queryKey(sql, datasets)}\n${o.limit ?? ""}`, async () => {
-        const res = await request(
-          "/v1/query",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ sql, datasets, ...(o.limit ? { limit: o.limit } : {}) }),
-            signal: o.signal,
-          },
-          `${ARROW}, application/json;q=0.9`,
-        );
-        if ((res.headers.get("content-type") ?? "").includes(ARROW)) {
+        const res = await postQuery(sql, datasets, o, `${ARROW_MIME}, application/json;q=0.9`);
+        if ((res.headers.get("content-type") ?? "").includes(ARROW_MIME)) {
           return decodeArrow(await res.arrayBuffer());
         }
         return { json: await json<unknown>(res) };
@@ -94,9 +99,28 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
       cache.get("tilejson", id, async () =>
         json<TileJson>(await request(`/v1/tiles/${encodeURIComponent(id)}.json`)),
       ),
+    queryPoints: (sql, datasets, o = {}) => {
+      const numericColumns = [...new Set(o.numericColumns ?? [])].sort();
+      // The key covers what was decoded, so a different column set never reuses the buffers.
+      const key = [queryKey(sql, datasets ?? []), o.limit ?? "", o.geometryColumn ?? "", numericColumns.join(",")].join("\n");
+      return cache.get("points", key, async () => {
+        const res = await postQuery(sql, datasets, o, ARROW_MIME);
+        if (!(res.headers.get("content-type") ?? "").includes(ARROW_MIME)) {
+          throw new GeoError("invalid_response", "geo-server answered a point query with something other than Arrow");
+        }
+        return decodePoints(await res.arrayBuffer(), { geometryColumn: o.geometryColumn, numericColumns });
+      });
+    },
     tileJsonUrl: (id) => `${endpoint}/v1/tiles/${encodeURIComponent(id)}.json`,
     clearCache: () => cache.clear(),
   };
+}
+
+export interface PointQueryOptions extends QueryOptions {
+  /** Geometry column; defaults to the field marked `geoarrow.wkb`. */
+  geometryColumn?: string;
+  /** Columns read as numbers. A column of another type stays in the Arrow table. */
+  numericColumns?: string[];
 }
 
 async function toError(res: Response): Promise<GeoError> {
