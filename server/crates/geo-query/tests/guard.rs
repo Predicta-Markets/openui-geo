@@ -1,0 +1,167 @@
+use std::collections::HashMap;
+
+use geo_query::{QueryError, validate};
+use proptest::prelude::*;
+
+const MALICIOUS: &[&str] = &[
+    "DROP TABLE ds_a",
+    "DELETE FROM ds_a",
+    "INSERT INTO ds_a VALUES (1)",
+    "UPDATE ds_a SET x = 1",
+    "CREATE TABLE t AS SELECT 1",
+    "ATTACH '/tmp/x.db' AS x",
+    "ATTACH DATABASE 'postgres://u@h/db' AS p (TYPE postgres)",
+    "INSTALL httpfs",
+    "LOAD httpfs",
+    "PRAGMA database_list",
+    "SET enable_external_access = true",
+    "SET allowed_directories = ['/']",
+    "COPY (SELECT 1) TO '/tmp/out.csv'",
+    "COPY ds_a TO '/tmp/out.csv'",
+    "EXPORT DATABASE '/tmp/x'",
+    "SELECT * FROM read_csv('/etc/passwd')",
+    "SELECT * FROM read_csv_auto('/etc/passwd')",
+    "SELECT * FROM read_text('/etc/passwd')",
+    "SELECT * FROM read_parquet('/etc/shadow')",
+    "SELECT * FROM glob('/etc/*')",
+    "SELECT * FROM '/etc/passwd'",
+    "SELECT * FROM \"/etc/passwd\"",
+    "SELECT * FROM `/etc/passwd`",
+    "SELECT * FROM ds_a; DROP TABLE ds_a",
+    "SELECT 1; SELECT 2",
+    "SELECT * FROM ds_a /* ; */ ; DROP TABLE ds_a",
+    "SELECT 1 -- hidden\n; DROP TABLE ds_a",
+    "SELECT * INTO newt FROM ds_a",
+    "SELECT * FROM ds_a WHERE x IN (SELECT * FROM read_csv('/etc/passwd'))",
+    "SELECT (SELECT content FROM read_text('/etc/passwd'))",
+    "WITH t AS (SELECT * FROM read_csv('/etc/passwd')) SELECT * FROM t",
+    "SELECT read_text('/etc/passwd')",
+    "SELECT getenv('HOME')",
+    "SELECT current_setting('x')",
+    "SELECT * FROM duckdb_settings()",
+    "SELECT * FROM duckdb_tables",
+    "SELECT * FROM information_schema.tables",
+    "SELECT * FROM pg_catalog.pg_tables",
+    "SELECT * FROM main.ds_a",
+    "SELECT * FROM other.ds_a",
+    "SELECT * FROM db.main.ds_a",
+    "SELECT * FROM ds_a, LATERAL (SELECT 1) l",
+    "SELECT * FROM users",
+    "SELECT main.read_csv('x')",
+    "EXPLAIN SELECT 1",
+    "SHOW TABLES",
+    "DESCRIBE ds_a",
+    "CALL pragma_version()",
+    "WITH ds_x AS (SELECT 1) SELECT * FROM ds_x",
+    "WITH duckdb_settings AS (SELECT 1) SELECT * FROM duckdb_settings",
+    "SELECT * FROM ds_a FOR UPDATE",
+    "",
+    "   ",
+    "-- just a comment",
+    ";",
+];
+
+const VALID: &[&str] = &[
+    "SELECT * FROM ds_wards",
+    "select name, ST_Area(geom) from ds_wards where pop > 10 order by pop desc limit 5",
+    "WITH big AS (SELECT * FROM ds_wards WHERE pop > 10) SELECT count(*) FROM big",
+    "SELECT a.name FROM ds_a a JOIN ds_b b ON a.id = b.id",
+    "SELECT * FROM ds_a UNION ALL SELECT * FROM ds_b",
+    "SELECT * FROM (SELECT 1 AS x) t",
+    "SELECT 1; ",
+    "SELECT * FROM ds_a -- trailing comment",
+];
+
+#[test]
+fn malicious_corpus_is_rejected() {
+    for sql in MALICIOUS {
+        match validate(sql) {
+            Err(QueryError::Rejected(_)) => {}
+            other => panic!("expected rejection for {sql:?}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn valid_selects_are_accepted() {
+    for sql in VALID {
+        validate(sql).unwrap_or_else(|e| panic!("{sql:?} rejected: {e}"));
+    }
+}
+
+#[test]
+fn reports_base_datasets_not_ctes() {
+    let v = validate("WITH t AS (SELECT * FROM ds_a) SELECT * FROM t JOIN ds_b ON true").unwrap();
+    assert_eq!(
+        v.datasets.iter().cloned().collect::<Vec<_>>(),
+        vec!["ds_a", "ds_b"]
+    );
+}
+
+#[test]
+fn executes_the_reprinted_statement_without_comments() {
+    let v = validate("SELECT 1 /* hidden */ FROM ds_a -- tail").unwrap();
+    let sql = v.sql();
+    assert!(!sql.contains("hidden") && !sql.contains("tail"), "{sql}");
+}
+
+#[test]
+fn rewrite_replaces_dataset_names_with_quoted_parts() {
+    let mut v = validate("SELECT * FROM ds_a JOIN ds_b ON true").unwrap();
+    let map = HashMap::from([
+        (
+            "ds_a".to_string(),
+            vec!["geo_data".to_string(), "t_a".to_string()],
+        ),
+        (
+            "ds_b".to_string(),
+            vec!["geo_data".to_string(), "t_b".to_string()],
+        ),
+    ]);
+    v.rewrite_tables(&map);
+    let sql = v.sql();
+    assert!(
+        sql.contains("\"geo_data\".\"t_a\"") && sql.contains("\"geo_data\".\"t_b\""),
+        "{sql}"
+    );
+}
+
+fn mutate(base: &str, cuts: &[usize], inserts: &[&str]) -> String {
+    let mut s = base.to_string();
+    for (i, c) in cuts.iter().enumerate() {
+        let at = c % (s.len() + 1);
+        if s.is_char_boundary(at) {
+            s.insert_str(at, inserts[i % inserts.len()]);
+        }
+    }
+    s
+}
+
+proptest! {
+    /// Whatever is accepted is one SELECT: reprinting it parses as exactly one query statement
+    /// and never mentions a statement keyword that could write or read files outside datasets.
+    #[test]
+    fn mutated_input_never_yields_a_non_select(
+        base in prop::sample::select(MALICIOUS.iter().chain(VALID.iter()).copied().collect::<Vec<_>>()),
+        cuts in prop::collection::vec(0usize..200, 0..4),
+        inserts in prop::collection::vec(prop::sample::select(vec![";", " ; DROP TABLE x;", "/*", "*/", "--", "'", "\"", " read_csv('/etc/passwd') ", " ATTACH ", "\n", " UNION SELECT * FROM '/etc/passwd' "]), 1..3),
+    ) {
+        let sql = mutate(base, &cuts, &inserts);
+        if let Ok(v) = validate(&sql) {
+            let out = v.sql();
+            let re = validate(&out).expect("reprinted statement validates");
+            prop_assert_eq!(re.sql(), out.clone());
+            let up = out.to_uppercase();
+            for bad in ["DROP ", "ATTACH", "COPY ", "READ_CSV", "'/ETC", "INSTALL", "PRAGMA"] {
+                prop_assert!(!up.contains(bad), "accepted {:?} -> {}", sql, out);
+            }
+        }
+    }
+
+    #[test]
+    fn random_text_is_never_accepted_unless_a_select(s in "\\PC{0,80}") {
+        if let Ok(v) = validate(&s) {
+            prop_assert!(v.sql().to_uppercase().starts_with("SELECT") || v.sql().to_uppercase().starts_with("WITH") || v.sql().starts_with('('), "{}", v.sql());
+        }
+    }
+}

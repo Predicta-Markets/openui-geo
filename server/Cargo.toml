@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/geo-server", "crates/geo-registry"]
+members = ["crates/geo-server", "crates/geo-registry", "crates/geo-query"]
 
 [workspace.package]
 version = "0.0.0"

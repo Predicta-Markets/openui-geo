@@ -1,0 +1,7 @@
+//! The guarded read-only SQL path. This is the only crate that runs SQL derived from a request.
+
+pub mod error;
+pub mod guard;
+
+pub use error::QueryError;
+pub use guard::{Validated, validate};
