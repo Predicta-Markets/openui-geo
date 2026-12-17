@@ -19,6 +19,7 @@ path = "src/lib.rs"
 axum.workspace = true
 geo-registry = { path = "../geo-registry" }
 clap.workspace = true
+form_urlencoded.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

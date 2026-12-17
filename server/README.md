@@ -28,7 +28,8 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SERVER_TOKEN` | required | Comma-separated tokens, see below. |
 | `GEO_DATABASE_URL` | required | Postgres with PostGIS. |
 | `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed dataset files live in `GEO_S3_BUCKET`. Setting the bucket requires both keys. |
-| `GEO_RASTER_URL` | unset | Parsed only for now. |
+| `GEO_RASTER_URL` | unset | Base URL of the TiTiler sidecar used by the tile proxy, for example `http://localhost:8081`. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
+| `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; TileJSON answers 503 naming this setting while it is unset. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
 | `GEO_PROJECTION_TTL_DAYS` | `7` | |
@@ -61,7 +62,9 @@ Every route returns this shape:
 { "error": { "code": "unauthorized", "message": "Missing or invalid token.", "detail": null } }
 ```
 
-Codes: `unauthorized`, `not_found`, `method_not_allowed`, `bad_request`, `unavailable`, `internal`.
+Codes: `unauthorized`, `forbidden`, `not_found`, `method_not_allowed`, `bad_request`, `unavailable`, `upstream_error`, `internal`.
+
+`upstream_error` (502) means the tile service answered with an error or a redirect. Its body is never passed on. `unavailable` (503) on a tile route means the service is not reachable.
 
 ## Registering datasets
 
@@ -93,3 +96,11 @@ failed (`interrupted`), and the host can upload the file again.
 
 `GET /openapi.json` is the OpenAPI document; `GET /docs` is a small page that lists the routes
 without loading anything from the network.
+
+## Raster tiles
+
+`GET /v1/tiles/{id}/{z}/{x}/{y}` returns a PNG tile of a raster dataset. `GET /v1/tiles/{id}.json` returns its TileJSON, whose `tiles` points back at geo-server. Both need a bearer token and check dataset access on every request (404 for an unknown dataset, 403 for one the host may not read).
+
+The client may send only `colormap` (`blues`, `viridis`, `rdbu` or `openui`), `rescale` (`min,max`) and `expression` (band references such as `b1`, numbers, `+ - * /` and parentheses, at most 200 characters). Any other key, including `url`, and any repeated key gets 400. The dataset's location is read from the registry and is never accepted from a client.
+
+Only raster datasets have tiles for now. Other kinds get 400 until vector tiles arrive. `/v1/tiles/{tile}` reads `.json` from its segment, because axum does not allow a parameter followed by a literal in one segment.

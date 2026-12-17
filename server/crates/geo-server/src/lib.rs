@@ -9,6 +9,7 @@ pub mod expiry;
 pub mod ingest;
 pub mod jobs;
 pub mod openapi;
+pub mod raster;
 pub mod telemetry;
 
 use std::sync::Arc;

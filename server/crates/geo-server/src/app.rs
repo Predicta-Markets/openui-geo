@@ -21,6 +21,7 @@ use crate::datasets;
 use crate::error::ApiError;
 use crate::jobs;
 use crate::openapi::ApiDoc;
+use crate::raster;
 use crate::telemetry;
 
 #[derive(Clone)]
@@ -34,6 +35,10 @@ pub struct AppState {
 #[derive(Serialize, ToSchema)]
 pub struct HealthResponse {
     pub status: String,
+    /// `up` or `down` for the raster sidecar, present only when `GEO_RASTER_URL` is set.
+    /// It never carries the sidecar URL or any error text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raster: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -42,7 +47,8 @@ pub struct VersionResponse {
     pub git_sha: String,
 }
 
-/// Liveness and database readiness. Open: no token needed.
+/// Liveness and database readiness, plus the raster sidecar when it is configured. Open: no token
+/// needed. A down sidecar is reported, not fatal: the answer stays 200 while the database is up.
 #[utoipa::path(
     get,
     path = "/health",
@@ -54,9 +60,16 @@ pub struct VersionResponse {
 )]
 pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
     match sqlx::query("SELECT 1").execute(&state.pool).await {
-        Ok(_) => Ok(Json(HealthResponse {
-            status: "ok".into(),
-        })),
+        Ok(_) => {
+            let raster = match state.config.raster_url.as_deref() {
+                Some(base) => Some(crate::raster::sidecar_status(base).await.to_string()),
+                None => None,
+            };
+            Ok(Json(HealthResponse {
+                status: "ok".into(),
+                raster,
+            }))
+        }
         Err(e) => {
             tracing::warn!(error = %e, "health check failed");
             Err(ApiError::unavailable())
@@ -127,6 +140,8 @@ fn route_table(max_upload_bytes: usize) -> Vec<(&'static str, MethodRouter<AppSt
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
+        ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]

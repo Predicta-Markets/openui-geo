@@ -95,6 +95,18 @@ impl ApiError {
             "The service is not ready.",
         )
     }
+    /// 503 with a message chosen by the caller. Use it only for text that is safe to show.
+    pub fn unavailable_with(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
+    }
+    /// The tile service answered, but not with a usable result. Its body is never shown.
+    pub fn upstream_error() -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            "upstream_error",
+            "The tile service returned an error.",
+        )
+    }
     pub fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
