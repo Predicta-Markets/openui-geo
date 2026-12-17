@@ -32,7 +32,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
 | `GEO_PROJECTION_TTL_DAYS` | `7` | |
-| `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/` or `https://host/path/`. `http://`, userinfo, query, fragment and dot segments are refused at startup. |
+| `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/` or `https://host/path/`. `http://`, userinfo, query, fragment and dot segments are refused at startup. An `s3://` prefix may name any bucket (for example a host's own) and needs `GEO_S3_BUCKET` and the keys, which are used to read it. |
 | `GEO_ASYNC_THRESHOLD_BYTES` | `52428800` (50 MB) | Uploads above this are converted as a background job. Must not exceed `GEO_MAX_UPLOAD_BYTES`. |
 | `GEO_MAX_UPLOAD_BYTES` | `524288000` (500 MB) | Largest upload, and largest source read for registration by URL. |
 | `GEO_GDAL_TIMEOUT_SECS` | `300` | Each GDAL process is stopped at this limit. |
@@ -75,6 +75,8 @@ Codes: `unauthorized`, `not_found`, `method_not_allowed`, `bad_request`, `unavai
 - **URL** (`application/json`): `{"url", "kind", "metadata"?, "ttl_days"?, "pinned"?}`. Only
   `s3://` and `https://` URLs under `GEO_ALLOWED_SOURCE_PREFIXES` are accepted, and only GeoParquet,
   PMTiles and COG files. The file is read once to validate it and is not copied. Redirects are refused.
+  `s3://` objects are read from the bucket in the URL with the server's S3 keys, so those keys need
+  read access to every allowlisted bucket.
 
 Responses: `201 {id, kind, brief}`. An upload larger than `GEO_ASYNC_THRESHOLD_BYTES` (50 MB by
 default) returns `202 {job_id, status}`; poll `GET /v1/jobs/{job_id}` (only the host that started it

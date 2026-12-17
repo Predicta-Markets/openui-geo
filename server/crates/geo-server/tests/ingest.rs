@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 const TOKEN: &str = "tok-levdex";
 const PREFIX: &str = "s3://openui-geo/tests/";
+/// A host-owned bucket, separate from the managed one, as a host like Levdex would use.
+const HOST_BUCKET: &str = "openui-geo-host-outputs";
 
 fn testdata(name: &str) -> Vec<u8> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -352,6 +354,55 @@ async fn url_inside_an_allowed_prefix_is_registered_without_copying() {
     .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let src = s3_store(&config).list_keys("tests/").await.unwrap();
+    assert!(src.iter().any(|k| k == key), "source object must remain");
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn url_in_another_allowlisted_bucket_is_read_from_that_bucket() {
+    let host_prefix = format!("s3://{HOST_BUCKET}/maps/");
+    let (db, app, config) = app(&[(
+        "GEO_ALLOWED_SOURCE_PREFIXES",
+        &format!("{PREFIX},{host_prefix}"),
+    )])
+    .await;
+    // The host's bucket, reached with the server's own S3 settings.
+    let mut host_config = config.clone();
+    host_config.s3.bucket = Some(HOST_BUCKET.to_string());
+    let host_store = s3_store(&host_config);
+    host_store.ensure_bucket().await.unwrap();
+    let key = "maps/nairobi_wards_sample.geoparquet";
+    put_test_object(
+        &host_config,
+        key,
+        &testdata("nairobi_wards_sample.geoparquet"),
+    )
+    .await;
+    let before = keys(&config, "datasets/").await;
+
+    let url = format!("{host_prefix}nairobi_wards_sample.geoparquet");
+    let (res, body) = send(&app, post_url(&url, "vector", json!({}))).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let id = json(&body)["id"].as_str().unwrap().to_string();
+    let (_, body) = send(&app, get_with_token(&format!("/v1/datasets/{id}"), TOKEN)).await;
+    let d = json(&body);
+    assert_eq!(d["managed"], false);
+    assert_eq!(d["location"], url);
+    assert_eq!(keys(&config, "datasets/").await, before);
+
+    // Deleting the registration leaves the host's object alone.
+    let (res, _) = send(
+        &app,
+        request("DELETE", &format!("/v1/datasets/{id}"), TOKEN),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let src = host_store.list_keys("maps/").await.unwrap();
     assert!(src.iter().any(|k| k == key), "source object must remain");
     db.drop_db().await;
 }

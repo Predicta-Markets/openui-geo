@@ -1,7 +1,9 @@
 //! Managed dataset files in S3 or any S3-compatible store (rustfs in dev and CI).
 //!
 //! Only objects under `datasets/` are written, and `remove` refuses any location outside the
-//! configured bucket, so a bad record can never delete a file the server does not own.
+//! configured bucket, so a bad record can never delete a file the server does not own. Reads
+//! (`get_to_file`) take the bucket from the URL: hosts register files in their own buckets, and
+//! the caller's allowlist (`GEO_ALLOWED_SOURCE_PREFIXES`) decides which ones may be read.
 
 use std::path::Path;
 
@@ -14,6 +16,23 @@ use crate::{Dataset, FileStore, GetError};
 
 /// Key prefix of every object this store writes.
 pub const MANAGED_PREFIX: &str = "datasets/";
+
+/// Split an `s3://bucket/key` URL into its bucket and key. Both must be non-empty.
+pub fn split_s3(location: &str) -> Result<(String, String), String> {
+    let rest = location
+        .strip_prefix("s3://")
+        .ok_or_else(|| format!("not an s3:// location: {location}"))?;
+    let (bucket, key) = rest
+        .split_once('/')
+        .ok_or_else(|| format!("no key in {location}"))?;
+    if bucket.is_empty() {
+        return Err(format!("no bucket in {location}"));
+    }
+    if key.is_empty() {
+        return Err(format!("no key in {location}"));
+    }
+    Ok((bucket.to_string(), key.to_string()))
+}
 
 #[derive(Clone)]
 pub struct S3FileStore {
@@ -62,19 +81,47 @@ impl S3FileStore {
 
     /// Split an `s3://bucket/key` location. Only this store's bucket is accepted.
     fn split(&self, location: &str) -> Result<String, String> {
-        let rest = location
-            .strip_prefix("s3://")
-            .ok_or_else(|| format!("not an s3:// location: {location}"))?;
-        let (bucket, key) = rest
-            .split_once('/')
-            .ok_or_else(|| format!("no key in {location}"))?;
+        let (bucket, key) = split_s3(location)?;
         if bucket != self.bucket {
             return Err(format!("{location} is outside the managed bucket"));
         }
-        if key.is_empty() {
-            return Err(format!("no key in {location}"));
+        Ok(key)
+    }
+
+    /// Create this store's bucket if it does not exist yet (tests only; operators create buckets).
+    pub async fn ensure_bucket(&self) -> Result<(), String> {
+        let exists = self
+            .client
+            .head_bucket()
+            .bucket(&self.bucket)
+            .send()
+            .await
+            .is_ok();
+        if exists {
+            return Ok(());
         }
-        Ok(key.to_string())
+        match self
+            .client
+            .create_bucket()
+            .bucket(&self.bucket)
+            .send()
+            .await
+        {
+            Ok(_) => Ok(()),
+            // Another test may have created it in the meantime.
+            Err(_)
+                if self
+                    .client
+                    .head_bucket()
+                    .bucket(&self.bucket)
+                    .send()
+                    .await
+                    .is_ok() =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(format!("create bucket {} failed: {e}", self.bucket)),
+        }
     }
 
     /// Keys under `prefix` in the bucket, for tests and operations.
@@ -164,11 +211,12 @@ impl FileStore for S3FileStore {
         path: &Path,
         max_bytes: u64,
     ) -> Result<u64, GetError> {
-        let key = self.split(location).map_err(GetError::Failed)?;
+        // Any bucket: the caller has already checked `location` against its allowlist.
+        let (bucket, key) = split_s3(location).map_err(GetError::Failed)?;
         let out = self
             .client
             .get_object()
-            .bucket(&self.bucket)
+            .bucket(&bucket)
             .key(&key)
             .send()
             .await

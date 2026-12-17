@@ -218,6 +218,16 @@ impl Config {
                     .into(),
             );
         }
+        if s3_bucket.is_none()
+            && let Some(p) = allowed_source_prefixes
+                .iter()
+                .find(|p| p.starts_with("s3://"))
+        {
+            problems.push(format!(
+                "GEO_ALLOWED_SOURCE_PREFIXES: {p} is an s3:// prefix, so GEO_S3_BUCKET and the \
+                 AWS keys are required to read it"
+            ));
+        }
         let cors_origins = list("GEO_CORS_ORIGINS");
         for o in &cors_origins {
             if let Err(e) = validate_origin(o) {
@@ -279,6 +289,12 @@ pub fn validate_prefix(raw: &str) -> Result<String, String> {
     if path.split('/').any(|seg| seg == "." || seg == "..") {
         return Err(format!("{raw:?} may not contain dot segments"));
     }
+    // Hosts compare case-insensitively, and the URL guard lower-cases the URL's host before matching.
+    let authority = if scheme == "https" {
+        authority.to_ascii_lowercase()
+    } else {
+        authority.to_string()
+    };
     Ok(format!("{scheme}://{authority}/{path}")
         .trim_end_matches('/')
         .to_string()
@@ -410,6 +426,9 @@ mod tests {
             "https://a.example, http://localhost:5173",
         ));
         pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,https://x/"));
+        pairs.push(("GEO_S3_BUCKET", "openui-geo"));
+        pairs.push(("AWS_ACCESS_KEY_ID", "k"));
+        pairs.push(("AWS_SECRET_ACCESS_KEY", "s"));
         let c = Config::from_lookup(lookup(&pairs)).unwrap();
         assert_eq!(
             c.cors_origins,
@@ -481,6 +500,29 @@ mod tests {
             validate_prefix("s3://openui-geo/tests/").unwrap(),
             "s3://openui-geo/tests/"
         );
+    }
+
+    #[test]
+    fn https_prefix_hosts_are_lower_cased() {
+        assert_eq!(
+            validate_prefix("https://Data.Example.com/X/").unwrap(),
+            "https://data.example.com/X/"
+        );
+    }
+
+    #[test]
+    fn s3_prefix_needs_a_configured_s3_store() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://levdex-outputs/maps/"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_S3_BUCKET"), "{err}");
+        // An https-only allowlist needs no S3.
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_ALLOWED_SOURCE_PREFIXES",
+            "https://data.example.com/maps/",
+        ));
+        assert!(Config::from_lookup(lookup(&pairs)).is_ok());
     }
 
     #[test]
