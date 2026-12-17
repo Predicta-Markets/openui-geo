@@ -120,6 +120,7 @@ describe("geo client", () => {
   });
 
   it("decodes point queries from the fixture without calling decodeArrow", async () => {
+    vi.mocked(decodeArrow).mockClear();
     const bytes = readFileSync(join(__dirname, "..", "..", "..", "..", "testdata", "stages_sample.arrow"));
     const f = vi.fn(
       async () =>
