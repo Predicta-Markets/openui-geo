@@ -29,6 +29,7 @@ impl Modify for BearerAuth {
         crate::query::query,
         crate::boundaries::register,
         crate::boundaries::list,
+        crate::crosswalks::register,
         crate::raster::tile,
         crate::raster::tilejson,
     ),
@@ -42,6 +43,7 @@ impl Modify for BearerAuth {
         crate::query::Materialized,
         crate::boundaries::BoundaryLines,
         crate::boundaries::BoundaryLine,
+        crate::crosswalks::CrosswalkResponse,
     )),
     modifiers(&BearerAuth)
 )]

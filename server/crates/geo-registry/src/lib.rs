@@ -9,6 +9,7 @@ pub mod boundary_fetch;
 pub mod boundary_ingest;
 pub mod boundary_register;
 pub mod brief;
+pub mod crosswalk;
 pub mod s3;
 
 pub use s3::{S3FileStore, S3Settings};

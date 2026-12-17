@@ -18,6 +18,7 @@ use crate::auth::{self, Authenticator};
 use crate::boundaries;
 use crate::config::Config;
 use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
+use crate::crosswalks;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
@@ -140,6 +141,10 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
             get(boundaries::list)
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
+        (
+            "/v1/crosswalks",
+            post(crosswalks::register).layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
         ("/v1/tiles/{tile}", get(raster::tilejson)),

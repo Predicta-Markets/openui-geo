@@ -3,6 +3,7 @@ pub mod auth;
 pub mod boundaries;
 pub mod cli;
 pub mod config;
+pub mod crosswalks;
 pub mod datasets;
 pub mod db;
 pub mod error;
