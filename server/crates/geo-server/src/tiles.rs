@@ -139,7 +139,7 @@ pub async fn tilejson(
 ) -> Result<Response, ApiError> {
     let id = id
         .strip_suffix(".json")
-        .ok_or_else(ApiError::not_found)?
+        .ok_or_else(ApiError::dataset_not_found)?
         .to_string();
     let d = readable(&state, &id, &host).await?;
     let src = source_for(&state, &d).await?;
