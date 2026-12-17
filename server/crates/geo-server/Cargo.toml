@@ -38,3 +38,5 @@ uuid.workspace = true
 [dev-dependencies]
 http-body-util = "0.1"
 async-trait = "0.1"
+object_store = { version = "0.12", default-features = false, features = ["aws"] }
+tempfile = "3"

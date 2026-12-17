@@ -1,5 +1,6 @@
 pub mod app;
 pub mod auth;
+pub mod boundaries;
 pub mod cli;
 pub mod config;
 pub mod datasets;
@@ -22,7 +23,23 @@ pub async fn serve(config: Config) -> Result<(), String> {
         .map_err(|e| format!("cannot connect to the database: {e}"))?;
     let bind = config.bind;
     let interval = config.expiry_interval_secs;
-    let store: Arc<dyn geo_registry::FileStore> = Arc::new(geo_registry::LoggingFileStore);
+    let store: Arc<dyn geo_registry::FileStore> = match config.managed_storage() {
+        Some(settings) => {
+            Arc::new(geo_registry::S3FileStore::new(settings).map_err(|e| e.to_string())?)
+        }
+        None => Arc::new(geo_registry::LoggingFileStore),
+    };
+    // A crash during an earlier registration can leave scratch tables; drop the stale ones first.
+    match geo_registry::boundary_ingest::sweep_scratch(&pool).await {
+        Ok(dropped) if !dropped.is_empty() => {
+            tracing::info!(
+                count = dropped.len(),
+                "dropped stale boundary scratch tables"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "could not sweep boundary scratch tables"),
+    }
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let expiry = (interval > 0).then(|| {
         expiry::spawn(
