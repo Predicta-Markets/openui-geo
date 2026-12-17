@@ -39,7 +39,8 @@ dataset schema and shown in the summary.
 ### Strings
 
 - `feature_id`, `scenario` and `method` are non-empty strings after trimming the whitespace at
-  both ends. That is the only normalisation.
+  both ends. That is the only normalisation. CSV cells are trimmed before they are read, so a number
+  with spaces around it is read as the number.
 
 ### Period
 
@@ -80,7 +81,7 @@ dataset schema and shown in the summary.
 
 A rejected file returns `400` with a list of violations in `error.detail.violations`. Each one
 is a sentence that names the row or column. Rows are numbered from 1 for the first data row (the
-header is not counted). Examples:
+header is not counted). The list holds at most 50 violations. Examples:
 
 - `missing column: low`
 - `column value has type string; expected number`
@@ -91,7 +92,7 @@ header is not counted). Examples:
 - `period mixes dates and years; use one form per file`
 - `no observed rows (is_projected = false); a projection needs at least one observed period`
 - `no projected rows (is_projected = true); a projection needs at least one projected period`
-- `12 feature_id values are not in the geometry_ref dataset; first 20: KE047013, ...`
+- `12 rows have a feature_id that is not in the geometry_ref dataset; first 20 unmatched IDs: KE047013, ...`
 - `file has 1000001 rows; the limit is 1000000`
 
 ## Summary
