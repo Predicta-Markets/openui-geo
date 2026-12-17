@@ -5,6 +5,8 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgPoolOptions};
 
 pub struct TestDb {
     pub pool: PgPool,
+    /// The URL of this test's database, as the server would use it.
+    pub url: String,
     admin_url: String,
     name: String,
 }
@@ -20,14 +22,16 @@ impl TestDb {
             .await
             .unwrap();
         let (base, _) = admin_url.rsplit_once('/').unwrap();
+        let url = format!("{base}/{name}");
         let pool = PgPoolOptions::new()
             .max_connections(2)
-            .connect(&format!("{base}/{name}"))
+            .connect(&url)
             .await
             .unwrap();
         sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
         Self {
             pool,
+            url,
             admin_url,
             name,
         }
@@ -90,4 +94,28 @@ pub fn wards(owner: &str) -> NewDataset {
 
 pub fn assert_dataset(d: &Dataset, id: &str) {
     assert_eq!(d.id, id);
+}
+
+/// S3 settings from the environment the workspace runs with (GEO_S3_* and AWS_*).
+pub fn s3_settings() -> geo_registry::S3Settings {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is set"));
+    geo_registry::S3Settings {
+        endpoint_url: Some(var("GEO_S3_ENDPOINT_URL")),
+        bucket: var("GEO_S3_BUCKET"),
+        region: var("GEO_S3_REGION"),
+        access_key_id: var("AWS_ACCESS_KEY_ID"),
+        secret_access_key: var("AWS_SECRET_ACCESS_KEY"),
+    }
+}
+
+/// A short unique suffix, so parallel tests never share an ID or an S3 key.
+pub fn unique() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
+}
+
+/// A path under the repository's testdata directory.
+pub fn testdata(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata")
+        .join(name)
 }

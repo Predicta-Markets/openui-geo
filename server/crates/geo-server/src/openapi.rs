@@ -28,12 +28,16 @@ impl Modify for BearerAuth {
         crate::datasets::brief,
         crate::tiles::tilejson,
         crate::tiles::tile,
+        crate::boundaries::register,
+        crate::boundaries::list,
     ),
     components(schemas(
         crate::error::ErrorEnvelope,
         crate::error::ErrorBody,
         crate::app::HealthResponse,
         crate::app::VersionResponse,
+        crate::boundaries::BoundaryLines,
+        crate::boundaries::BoundaryLine,
     )),
     modifiers(&BearerAuth)
 )]
