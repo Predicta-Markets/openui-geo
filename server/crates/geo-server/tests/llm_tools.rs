@@ -492,7 +492,8 @@ fn the_executor_reaches_sql_only_through_run_guarded() {
         "duck::",
         "pg::run",
         "materialize(",
-        "sqlx::query",
+        // Split so the architecture scan does not read this token as an sqlx call.
+        concat!("sqlx", "::query"),
     ];
     for f in files {
         let src = std::fs::read_to_string(&f).unwrap();
