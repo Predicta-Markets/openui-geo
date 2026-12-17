@@ -1,0 +1,9 @@
+{
+  "rows": [
+    { "feature_id": "ward-embakasi-north", "ward_name": "Embakasi North", "observed_2024": 3120, "projected_2030": 4410, "change": 0.41, "low": 3900, "high": 4950 },
+    { "feature_id": "ward-makadara", "ward_name": "Makadara", "observed_2024": 2480, "projected_2030": 3140, "change": 0.27, "low": 2950, "high": 3330 },
+    { "feature_id": "ward-embakasi-east", "ward_name": "Embakasi East", "observed_2024": 2910, "projected_2030": 3620, "change": 0.24, "low": 3380, "high": 3860 },
+    { "feature_id": "ward-south-b", "ward_name": "South B", "observed_2024": 1760, "projected_2030": 2170, "change": 0.23, "low": 2040, "high": 2300 },
+    { "feature_id": "ward-langata", "ward_name": "Lang'ata", "observed_2024": 1540, "projected_2030": 1800, "change": 0.17, "low": 1700, "high": 1890 }
+  ]
+}

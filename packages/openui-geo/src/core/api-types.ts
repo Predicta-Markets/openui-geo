@@ -39,3 +39,11 @@ export interface QueryOptions {
   limit?: number;
   signal?: AbortSignal;
 }
+
+/** One row of a JSON query result. Geometry arrives as WKB hex. */
+export type Row = Record<string, unknown>;
+
+export interface RowsOptions {
+  limit?: number;
+  signal?: AbortSignal;
+}

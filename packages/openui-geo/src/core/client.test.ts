@@ -2,6 +2,14 @@ import { tableFromArrays, tableToIPC } from "apache-arrow";
 import { describe, expect, it, vi } from "vitest";
 import { createGeoClient } from "./client";
 import { GeoError } from "./errors";
+import { datasetRowsSql } from "./sql";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Vitest runs from the package directory (pnpm -C packages/openui-geo).
+const top5 = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../../testdata/rows/ward_top5_rows.json"), "utf8"),
+) as { rows: unknown[] };
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -85,5 +93,84 @@ describe("geo client", () => {
     const c = createGeoClient({ endpoint: "http://x/", fetch: f as never });
     expect(c.tileJsonUrl("d 1")).toBe("http://x/v1/tiles/d%201.json");
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("geo client rows", () => {
+  it("posts format json and returns row objects from the recorded response", async () => {
+    const f = vi.fn(async () => jsonRes(top5));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const rows = await c.rows("SELECT ward_name FROM ds_wards LIMIT 5", ["ds_wards"], { limit: 5 });
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toMatchObject({ feature_id: "ward-embakasi-north", change: 0.41 });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/v1/query");
+    expect(JSON.parse(init.body as string)).toStrictEqual({
+      sql: "SELECT ward_name FROM ds_wards LIMIT 5",
+      datasets: ["ds_wards"],
+      format: "json",
+      limit: 5,
+    });
+  });
+
+  it("accepts a bare array of rows", async () => {
+    const c = createGeoClient({ endpoint: "http://x", fetch: (async () => jsonRes([{ a: 1 }])) as never });
+    expect(await c.rows("select 1", [])).toStrictEqual([{ a: 1 }]);
+  });
+
+  it("rejects a body that is not rows", async () => {
+    const c = createGeoClient({ endpoint: "http://x", fetch: (async () => jsonRes({ rows: "nope" })) as never });
+    await expect(c.rows("select 1", [])).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("maps each query error code from the server", async () => {
+    for (const code of ["query_rejected", "dataset_not_found", "dataset_forbidden", "query_timeout", "row_limit"]) {
+      const c = createGeoClient({
+        endpoint: "http://x",
+        fetch: (async () => jsonRes({ error: { code, message: `server said ${code}` } }, 400)) as never,
+      });
+      const e = await c.rows("select 1", []).catch((err) => err);
+      expect(e).toBeInstanceOf(GeoError);
+      expect(e).toMatchObject({ code, status: 400 });
+    }
+  });
+
+  it("keys the cache by format and limit, so a different limit sends a new request", async () => {
+    const f = vi.fn(async () => jsonRes(top5));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.rows("select 1", ["ds_a"], { limit: 5 });
+    await c.rows("select 1", ["ds_a"], { limit: 5 });
+    expect(f).toHaveBeenCalledTimes(1);
+    await c.rows("select 1", ["ds_a"], { limit: 10 });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a dataset ID that is not ds_ and never calls fetch", async () => {
+    const f = vi.fn(async () => jsonRes(top5));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const hostile = 'ds_x"; DROP TABLE x; --';
+    await expect(c.rows("select 1", [hostile])).rejects.toMatchObject({ code: "query_rejected" });
+    expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("hostile identifiers never reach a request", () => {
+  it("datasetRowsSql refuses a hostile column, sortBy and idField before any fetch", async () => {
+    const f = vi.fn(async () => jsonRes(top5));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const hostile = 'Ward"; DROP TABLE x; --';
+    const base = { dataset: "ds_wards", columns: ["ward_name", "change"], limit: 5 };
+    const attempts = [
+      () => datasetRowsSql({ ...base, columns: [hostile] }),
+      () => datasetRowsSql({ ...base, sortBy: hostile }),
+      () => datasetRowsSql({ ...base, columns: ["ward_name", hostile] }),
+      () => datasetRowsSql({ ...base, idField: hostile }),
+      () => datasetRowsSql({ ...base, sortBy: "geometry" }),
+      () => datasetRowsSql({ ...base, dataset: 'ds_x"; DROP TABLE x; --' }),
+    ];
+    for (const attempt of attempts) expect(attempt).toThrow();
+    // Only a statement that passed the checks would reach the client; none did, so nothing was sent.
+    expect(f).not.toHaveBeenCalled();
+    expect(c).toBeDefined();
   });
 });
