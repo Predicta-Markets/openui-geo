@@ -125,6 +125,8 @@ interface Harness {
   base?: { order?: number; status?: LayerStatus["status"] };
   kind?: string;
   gate?: Promise<void>;
+  /** Holds the dataset record back until it resolves. */
+  datasetGate?: Promise<void>;
 }
 
 const BASE_VECTOR: VectorLayerProps = {
@@ -135,10 +137,13 @@ const BASE_VECTOR: VectorLayerProps = {
   breaks: [-5, 0, 10],
 };
 
-function fetchImpl(kind: string, gate?: Promise<void>) {
+function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>) {
   return async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/v1/datasets/ds_wards")) return json(dataset(kind));
+    if (url.endsWith("/v1/datasets/ds_wards")) {
+      if (datasetGate) await datasetGate;
+      return json(dataset(kind));
+    }
     if (url.endsWith("/v1/tiles/ds_wards.json")) {
       if (gate) await gate;
       return json(tilejson);
@@ -177,7 +182,7 @@ function tree(h: Harness) {
   ];
   return createElement(
     GeoProvider,
-    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate) as typeof fetch },
+    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate) as typeof fetch },
     createElement(GeoMap, { basemap: h.basemap }, ...children),
   );
 }
@@ -198,6 +203,18 @@ describe("GeoMap with VectorLayer", () => {
     // Bottom to top: the vector layer's three layers, then the layer registered after it.
     expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
     expect(seenMeta).toMatchObject({ colorBy: "change_pct", projected: false });
+  });
+
+  it("draws an observed dataset whose record arrives after the TileJSON", async () => {
+    let release!: () => void;
+    const datasetGate = new Promise<void>((r) => (release = r));
+    const map = await render({ datasetGate });
+    expect(map.calls).not.toContain("addLayer change-fill");
+    await act(async () => release());
+    await flush();
+    expect(map.calls).toContain("addSource change");
+    expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
+    expect(map.specs.get("change-line")?.paint).toMatchObject({ "line-color": "#ffffff" });
   });
 
   it("does not remove or re-add the vector layer when another layer's status changes", async () => {

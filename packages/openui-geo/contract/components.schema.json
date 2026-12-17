@@ -88,7 +88,9 @@
                             "type": "string"
                           },
                           {
-                            "type": "number"
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
                           }
                         ]
                       },
@@ -178,7 +180,9 @@
                                 },
                                 {
                                   "items": {
-                                    "type": "number"
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
                                   },
                                   "maxItems": 50,
                                   "minItems": 1,
@@ -295,7 +299,9 @@
                   "type": "string"
                 },
                 {
-                  "type": "number"
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
                 }
               ]
             },
@@ -385,7 +391,9 @@
                       },
                       {
                         "items": {
-                          "type": "number"
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
                         },
                         "maxItems": 50,
                         "minItems": 1,

@@ -26,7 +26,9 @@ const datasetId = z
 
 const FILTER_OPS = ["eq", "ne", "lt", "lte", "gt", "gte", "in"] as const;
 const scalarValue = z.union([z.string().max(200), z.number(), z.boolean()]);
-const listValue = z.union([z.array(z.string().max(200)).min(1).max(50), z.array(z.number()).min(1).max(50)]);
+// List values become MapLibre `match` labels, which must be strings or integers.
+const matchNumber = z.number().int("Use whole numbers in a list (map match labels must be integers)");
+const listValue = z.union([z.array(z.string().max(200)).min(1).max(50), z.array(matchNumber).min(1).max(50)]);
 
 /** One simple condition, as an object. It is never SQL and never parsed as an expression. */
 export const filterSchema = z
@@ -53,7 +55,7 @@ export const filterSchema = z
   });
 
 const categories = z
-  .array(z.union([z.string().min(1).max(60), z.number()]))
+  .array(z.union([z.string().min(1).max(60), matchNumber]))
   .min(CAPS.categories[0])
   .max(CAPS.categories[1])
   .superRefine((c, ctx) => {

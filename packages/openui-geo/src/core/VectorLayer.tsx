@@ -147,7 +147,9 @@ export function VectorLayer(props: VectorLayerProps) {
   useReportLayerStatus(props.id, status);
 
   // Everything the drawn layers depend on. A change rebuilds them; a status change never does.
-  const version = tiles.data
+  // It stays "pending" until the bundle exists (TileJSON and dataset both resolved), so the first
+  // draw happens whichever of the two responses arrives last.
+  const version = bundle && tiles.data
     ? JSON.stringify([
         props.colorBy,
         props.scale,

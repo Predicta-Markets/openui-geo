@@ -136,6 +136,11 @@ describe("VectorLayer schema", () => {
       expect(parse(categorical, { categories: ["1", 2] }).success).toBe(false);
     });
 
+    it("rejects non-integer numeric categories (MapLibre match labels must be integers)", () => {
+      expect(parse(categorical, { categories: [0.5, 1.5] }).success).toBe(false);
+      expect(parse(categorical, { categories: [1, 2.5] }).success).toBe(false);
+    });
+
     it("rejects categories on a numeric scale", () => {
       expect(parse(sequential, { categories: ["a"] }).success).toBe(false);
     });
@@ -175,6 +180,12 @@ describe("VectorLayer schema", () => {
     it("rejects a mixed list and a boolean compared with lt", () => {
       expect(parse(sequential, { filter: { column: "pcode", op: "in", value: ["a", 1] } }).success).toBe(false);
       expect(parse(sequential, { filter: { column: "pop", op: "lt", value: true } }).success).toBe(false);
+    });
+
+    it("accepts integers in an in list and rejects non-integers (MapLibre match labels)", () => {
+      expect(parse(sequential, { filter: { column: "pop", op: "in", value: [1, 2] } }).success).toBe(true);
+      expect(parse(sequential, { filter: { column: "pop", op: "in", value: [2.5] } }).success).toBe(false);
+      expect(parse(sequential, { filter: { column: "pop", op: "in", value: [1, 2.5] } }).success).toBe(false);
     });
 
     it("keeps a string that looks like an expression as a plain literal", () => {
