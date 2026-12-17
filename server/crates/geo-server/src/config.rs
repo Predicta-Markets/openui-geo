@@ -54,7 +54,11 @@ pub struct Config {
     pub tokens: Vec<TokenEntry>,
     pub database_url: String,
     pub s3: S3Config,
+    /// Sidecar base URL, reached only by geo-server. Never sent to clients.
     pub raster_url: Option<String>,
+    /// Public base URL of geo-server, used in TileJSON `tiles`. Optional at startup; TileJSON
+    /// answers 503 while it is unset.
+    pub public_url: Option<String>,
     pub query_max_rows: u32,
     pub query_timeout_ms: u64,
     pub projection_ttl_days: u32,
@@ -73,6 +77,7 @@ impl fmt::Debug for Config {
             .field("database_url", &redact_url(&self.database_url))
             .field("s3", &self.s3)
             .field("raster_url", &self.raster_url)
+            .field("public_url", &self.public_url)
             .field("query_max_rows", &self.query_max_rows)
             .field("query_timeout_ms", &self.query_timeout_ms)
             .field("projection_ttl_days", &self.projection_ttl_days)
@@ -191,6 +196,11 @@ impl Config {
             }
         }
 
+        let public_url = get("GEO_PUBLIC_URL");
+        if let Some(Err(e)) = public_url.as_deref().map(validate_public_url) {
+            problems.push(format!("GEO_PUBLIC_URL: {e}"));
+        }
+
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
@@ -206,6 +216,7 @@ impl Config {
                 secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
             },
             raster_url: get("GEO_RASTER_URL"),
+            public_url,
             query_max_rows,
             query_timeout_ms,
             projection_ttl_days,
@@ -213,6 +224,21 @@ impl Config {
             cors_origins,
             expiry_interval_secs,
         })
+    }
+}
+
+/// An http or https base URL, optionally with a path, with no query or fragment.
+fn validate_public_url(u: &str) -> Result<(), String> {
+    let ok = (u.starts_with("http://") || u.starts_with("https://"))
+        && u.split_once("://")
+            .is_some_and(|(_, rest)| !rest.is_empty() && !rest.starts_with('/'))
+        && !u.contains(['?', '#', ' ']);
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{u:?} is not a base URL (expected http:// or https:// with a host, for example https://geo.example.com)"
+        ))
     }
 }
 
@@ -374,6 +400,39 @@ mod tests {
         assert!(parse_tokens("a=").is_err());
         assert!(parse_tokens("=x").is_err());
         assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn raster_url_without_public_url_loads_cleanly() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_RASTER_URL", "http://localhost:8081"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.raster_url.as_deref(), Some("http://localhost:8081"));
+        assert_eq!(c.public_url, None);
+    }
+
+    #[test]
+    fn public_url_alone_loads_cleanly() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_PUBLIC_URL", "http://localhost:8080"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.public_url.as_deref(), Some("http://localhost:8080"));
+        assert_eq!(c.raster_url, None);
+    }
+
+    #[test]
+    fn public_url_must_be_a_base_url() {
+        for bad in [
+            "localhost:8080",
+            "ftp://x",
+            "http://",
+            "https://h/?q=1",
+            "http:///path",
+        ] {
+            let mut pairs = BASE.to_vec();
+            pairs.push(("GEO_PUBLIC_URL", bad));
+            assert!(Config::from_lookup(lookup(&pairs)).is_err(), "{bad}");
+        }
     }
 
     #[test]
