@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
 
-fn internal(e: RegistryError) -> ApiError {
+pub(crate) fn internal(e: RegistryError) -> ApiError {
     tracing::error!(error = %e, "registry error");
     ApiError::internal()
 }

@@ -140,6 +140,8 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
         ("/v1/query", post(crate::query::query)),
         ("/v1/llm/prompt", get(llm::prompt)),
+        ("/v1/llm/tools", get(llm::tools)),
+        ("/v1/llm/tools/{name}", post(llm::call_tool)),
         (
             "/v1/boundaries",
             get(boundaries::list)

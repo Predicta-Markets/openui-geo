@@ -28,6 +28,8 @@ impl Modify for BearerAuth {
         crate::datasets::brief,
         crate::query::query,
         crate::llm::prompt,
+        crate::llm::tools,
+        crate::llm::call_tool,
         crate::boundaries::register,
         crate::boundaries::list,
         crate::raster::tile,
