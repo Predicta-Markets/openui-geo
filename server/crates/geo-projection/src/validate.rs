@@ -17,6 +17,9 @@ pub struct ColumnInfo {
     pub name: &'static str,
     #[serde(rename = "type")]
     pub ty: &'static str,
+    /// The request's unit, on `value`, `low` and `high` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// What a successful registration reports back.
@@ -31,6 +34,17 @@ pub struct Summary {
 }
 
 /// Check the whole table. `known_feature_ids` are the join keys of the geometry_ref dataset.
+impl Summary {
+    /// Set the unit on the value columns, the only ones a unit applies to.
+    pub fn set_units(&mut self, units: &str) {
+        for c in &mut self.columns {
+            if matches!(c.name, "value" | "low" | "high") {
+                c.unit = Some(units.to_string());
+            }
+        }
+    }
+}
+
 pub fn validate(
     table: &Table,
     known_feature_ids: &HashSet<String>,
@@ -131,6 +145,7 @@ pub fn validate(
             .map(|c| ColumnInfo {
                 name: c.name,
                 ty: c.kind.type_name(),
+                unit: None,
             })
             .collect(),
     })

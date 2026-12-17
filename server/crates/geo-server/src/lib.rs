@@ -7,6 +7,8 @@ pub mod db;
 pub mod error;
 pub mod expiry;
 pub mod openapi;
+pub mod projection_source;
+pub mod projections;
 pub mod telemetry;
 
 use std::sync::Arc;
@@ -31,10 +33,15 @@ pub async fn serve(config: Config) -> Result<(), String> {
             stopped,
         )
     });
+    let projections = Arc::new(
+        projection_source::HttpSource::new()
+            .map_err(|e| format!("cannot start the HTTP client: {e}"))?,
+    );
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
         store,
+        projections,
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

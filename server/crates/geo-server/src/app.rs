@@ -19,6 +19,8 @@ use crate::config::Config;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
+use crate::projection_source::ProjectionSource;
+use crate::projections;
 use crate::telemetry;
 
 #[derive(Clone)]
@@ -27,6 +29,8 @@ pub struct AppState {
     pub pool: PgPool,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Fetches projection files by URL.
+    pub projections: Arc<dyn ProjectionSource>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -118,6 +122,7 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/projections", post(projections::register)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]

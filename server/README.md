@@ -31,7 +31,11 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_RASTER_URL` | unset | Parsed only for now. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
-| `GEO_PROJECTION_TTL_DAYS` | `7` | |
+| `GEO_PROJECTION_TTL_DAYS` | `7` | Default time to live of a registered projection. |
+| `GEO_PROJECTION_TTL_MAX_DAYS` | `365` | Longest `ttl_days` a request may ask for. |
+| `GEO_PROJECTION_MAX_BYTES` | `67108864` | Largest projection file, and largest geometry_ref file read for its join key. |
+| `GEO_PROJECTION_MAX_ROWS` | `1000000` | Most rows in a projection file. |
+| `GEO_LOCAL_DATA_DIR` | unset | Absolute directory for local geometry_ref files. Unset means no local geometry reads. |
 | `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated URL prefixes. |
 | `GEO_CORS_ORIGINS` | empty | Comma-separated exact origins such as `https://app.example.com`. Empty means no cross-origin access. `*` is rejected. |
 

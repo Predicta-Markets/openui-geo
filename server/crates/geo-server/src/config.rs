@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 /// One configured host token. Tokens are secrets: `Debug` never prints them.
 #[derive(Clone, PartialEq, Eq)]
@@ -63,6 +64,14 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// Largest projection file accepted, in bytes (`GEO_PROJECTION_MAX_BYTES`).
+    pub projection_max_bytes: u64,
+    /// Most rows in a projection file (`GEO_PROJECTION_MAX_ROWS`).
+    pub projection_max_rows: usize,
+    /// Longest `ttl_days` a request may ask for (`GEO_PROJECTION_TTL_MAX_DAYS`).
+    pub projection_ttl_max_days: u32,
+    /// Root for local geometry_ref files (`GEO_LOCAL_DATA_DIR`). Unset: no local reads.
+    pub local_data_dir: Option<PathBuf>,
 }
 
 impl fmt::Debug for Config {
@@ -79,6 +88,10 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("projection_max_bytes", &self.projection_max_bytes)
+            .field("projection_max_rows", &self.projection_max_rows)
+            .field("projection_ttl_max_days", &self.projection_ttl_max_days)
+            .field("local_data_dir", &self.local_data_dir)
             .finish()
     }
 }
@@ -162,6 +175,25 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let projection_ttl_max_days =
+            number("GEO_PROJECTION_TTL_MAX_DAYS", 365).min(u32::MAX as u64) as u32;
+        let projection_max_bytes = number("GEO_PROJECTION_MAX_BYTES", 64 * 1024 * 1024);
+        let projection_max_rows = number("GEO_PROJECTION_MAX_ROWS", 1_000_000) as usize;
+        if projection_ttl_days > projection_ttl_max_days {
+            problems.push(format!(
+                "GEO_PROJECTION_TTL_DAYS ({projection_ttl_days}) is above GEO_PROJECTION_TTL_MAX_DAYS ({projection_ttl_max_days})"
+            ));
+        }
+        let local_data_dir = match get("GEO_LOCAL_DATA_DIR") {
+            None => None,
+            Some(v) if std::path::Path::new(&v).is_absolute() => Some(PathBuf::from(v)),
+            Some(v) => {
+                problems.push(format!(
+                    "GEO_LOCAL_DATA_DIR must be an absolute path, got {v:?}"
+                ));
+                None
+            }
+        };
 
         let expiry_interval_secs = match get("GEO_EXPIRY_INTERVAL_SECS") {
             None => 300,
@@ -212,6 +244,10 @@ impl Config {
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            projection_max_bytes,
+            projection_max_rows,
+            projection_ttl_max_days,
+            local_data_dir,
         })
     }
 }
@@ -374,6 +410,46 @@ mod tests {
         assert!(parse_tokens("a=").is_err());
         assert!(parse_tokens("=x").is_err());
         assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn config_applies_projection_limits_and_defaults() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.projection_max_bytes, 64 * 1024 * 1024);
+        assert_eq!(c.projection_max_rows, 1_000_000);
+        assert_eq!(c.projection_ttl_max_days, 365);
+        assert!(c.local_data_dir.is_none());
+    }
+
+    #[test]
+    fn config_reads_projection_limits_and_local_root() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_PROJECTION_MAX_BYTES", "1024"));
+        pairs.push(("GEO_PROJECTION_MAX_ROWS", "50"));
+        pairs.push(("GEO_PROJECTION_TTL_MAX_DAYS", "30"));
+        pairs.push(("GEO_LOCAL_DATA_DIR", "/srv/geo"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.projection_max_bytes, 1024);
+        assert_eq!(c.projection_max_rows, 50);
+        assert_eq!(c.projection_ttl_max_days, 30);
+        assert_eq!(c.local_data_dir, Some(PathBuf::from("/srv/geo")));
+    }
+
+    #[test]
+    fn config_rejects_relative_local_root_and_default_ttl_above_max() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_LOCAL_DATA_DIR", "testdata"));
+        pairs.push(("GEO_PROJECTION_TTL_DAYS", "400"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert_eq!(err.problems.len(), 2, "{err}");
+        assert!(
+            err.to_string()
+                .contains("GEO_LOCAL_DATA_DIR must be an absolute path")
+        );
+        assert!(
+            err.to_string()
+                .contains("above GEO_PROJECTION_TTL_MAX_DAYS")
+        );
     }
 
     #[test]

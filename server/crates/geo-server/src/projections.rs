@@ -1,0 +1,193 @@
+//! `POST /v1/projections`: registers a file a host computed. geo-server checks the file against
+//! the projection contract (docs/projection-contract.md) and registers it. It never computes a
+//! projection.
+
+use std::io::Cursor;
+use std::path::{Component, Path, PathBuf};
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::StatusCode;
+use chrono::{SecondsFormat, TimeDelta, Utc};
+use geo_projection::{
+    Limits, RegisterProjectionInput, Summary, Violation, detect_format, read_join_keys, read_table,
+    validate,
+};
+use geo_registry::{Dataset, Kind, NewDataset, Source};
+use serde::Serialize;
+use serde_json::json;
+use utoipa::ToSchema;
+
+use crate::app::AppState;
+use crate::auth::Host;
+use crate::config::Config;
+use crate::datasets::readable;
+use crate::error::ApiError;
+use crate::projection_source::check_url;
+
+#[derive(Serialize, ToSchema)]
+pub struct RegisterResponse {
+    /// The new `proj_` dataset ID.
+    pub id: String,
+    /// Periods, scenarios, row count, share with intervals and columns.
+    #[schema(value_type = Object)]
+    pub summary: Summary,
+}
+
+const UNSUPPORTED_STORAGE: &str = "geometry_ref storage not supported yet";
+
+fn internal(e: impl std::fmt::Display) -> ApiError {
+    tracing::error!(error = %e, "projection registration failed");
+    ApiError::internal()
+}
+
+/// 400 for a file that breaks the contract, with the list of violations in `detail`.
+fn violations_error(message: &str, violations: Vec<Violation>) -> ApiError {
+    ApiError::bad_request(message).with_detail(json!({ "violations": violations }))
+}
+
+/// The canonical local path of a geometry_ref dataset. Only local files under
+/// `GEO_LOCAL_DATA_DIR` are read; anything else answers 400 until OUG-8 adds storage.
+fn local_geometry_path(config: &Config, d: &Dataset) -> Result<PathBuf, ApiError> {
+    if !matches!(d.kind, Kind::Vector | Kind::Points | Kind::Boundary) {
+        return Err(ApiError::bad_request(
+            "geometry_ref must be a vector, points or boundary dataset.",
+        ));
+    }
+    let root = config
+        .local_data_dir
+        .as_ref()
+        .ok_or_else(|| ApiError::bad_request(UNSUPPORTED_STORAGE))?;
+    if d.source != Source::Duckdb || d.location.contains("://") {
+        return Err(ApiError::bad_request(UNSUPPORTED_STORAGE));
+    }
+    let outside = || ApiError::bad_request("geometry_ref location is outside the data root");
+    let location = Path::new(&d.location);
+    if location
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(outside());
+    }
+    let root = root.canonicalize().map_err(internal)?;
+    let candidate = if location.is_absolute() {
+        location.to_path_buf()
+    } else {
+        root.join(location)
+    };
+    let path = candidate
+        .canonicalize()
+        .map_err(|_| ApiError::bad_request("geometry_ref file cannot be read"))?;
+    if !path.starts_with(&root) {
+        return Err(outside());
+    }
+    Ok(path)
+}
+
+/// Register a projection file a host published at `url`, joined to a geometry_ref dataset.
+#[utoipa::path(
+    post,
+    path = "/v1/projections",
+    summary = "Register a projection",
+    request_body(content = Object, description = "{ url, geometry_ref: { dataset_id }, join_key, units, ttl_days?, pinned?, provenance: { method, parameters?, input_dataset_versions?, run_reference? } }"),
+    security(("bearer" = [])),
+    responses(
+        (status = 201, description = "Registered: the dataset ID and its summary", body = RegisterResponse),
+        (status = 400, description = "Invalid request, a file that breaks the contract, or an unsupported source", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "The geometry_ref dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such geometry_ref dataset", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn register(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<RegisterResponse>), ApiError> {
+    let input: RegisterProjectionInput = serde_json::from_slice(&body)
+        .map_err(|e| ApiError::bad_request(format!("invalid request body: {e}")))?;
+    input.check_shape().map_err(ApiError::bad_request)?;
+
+    let ttl_days = input.ttl_days.unwrap_or(state.config.projection_ttl_days);
+    if ttl_days > state.config.projection_ttl_max_days {
+        return Err(ApiError::bad_request(format!(
+            "ttl_days must be at most {}",
+            state.config.projection_ttl_max_days
+        )));
+    }
+    let url = input.url.as_deref().unwrap_or_default().trim().to_string();
+    check_url(&url).map_err(|e| ApiError::bad_request(format!("url rejected: {e}")))?;
+
+    let geometry = readable(&state, &input.geometry_ref.dataset_id, &host).await?;
+    let path = local_geometry_path(&state.config, &geometry)?;
+    let limits = Limits {
+        max_bytes: state.config.projection_max_bytes,
+        max_rows: state.config.projection_max_rows,
+    };
+    let join_key = input.join_key.trim().to_string();
+    let ids = {
+        let join_key = join_key.clone();
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(&path).map_err(|e| {
+                vec![Violation::new(format!(
+                    "the geometry_ref file could not be opened: {e}"
+                ))]
+            })?;
+            read_join_keys(file, &join_key, limits)
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|v| {
+            violations_error(
+                "The geometry_ref file could not be read for its join key.",
+                v,
+            )
+        })?
+    };
+
+    let bytes = state
+        .projections
+        .fetch(&url, limits.max_bytes)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("url could not be fetched: {e}")))?;
+    let (mut summary, table_samples, numeric_stats) = tokio::task::spawn_blocking(move || {
+        let format = detect_format(&bytes);
+        let table = read_table(Cursor::new(bytes), format, limits)?;
+        let summary = validate(&table, &ids)?;
+        Ok::<_, Vec<Violation>>((summary, table.samples(5), table.numeric_stats()))
+    })
+    .await
+    .map_err(internal)?
+    .map_err(|v| violations_error("The file does not match the projection contract.", v))?;
+
+    let units = input.units.trim().to_string();
+    summary.set_units(&units);
+    let delta = TimeDelta::try_days(i64::from(ttl_days))
+        .ok_or_else(|| ApiError::bad_request("ttl_days is too large"))?;
+    let expires_at = (Utc::now() + delta).to_rfc3339_opts(SecondsFormat::Secs, true);
+
+    let id = format!("proj_{}", uuid::Uuid::new_v4().simple());
+    let record = NewDataset {
+        id: id.clone(),
+        kind: Kind::Projection,
+        source: Source::Duckdb,
+        name: format!("Projection: {}", input.provenance.method.trim()),
+        location: url,
+        geometry_ref: Some(json!({ "dataset_id": geometry.id, "join_key": join_key })),
+        crs_source: geometry.crs_source.clone(),
+        schema: json!({ "columns": summary.columns }),
+        provenance: serde_json::to_value(&input.provenance).map_err(internal)?,
+        owner_host: host,
+        expires_at: Some(expires_at),
+        pinned: input.pinned.unwrap_or(false),
+        managed: false,
+        row_count: Some(summary.row_count as i64),
+        extent: None,
+        stats: Some(json!({ "samples": table_samples, "columns": numeric_stats })),
+    };
+    geo_registry::insert(&state.pool, &record)
+        .await
+        .map_err(internal)?;
+    Ok((StatusCode::CREATED, Json(RegisterResponse { id, summary })))
+}

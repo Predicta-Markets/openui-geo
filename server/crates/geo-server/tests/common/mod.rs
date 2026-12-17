@@ -1,13 +1,35 @@
 #![allow(dead_code)]
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, Response};
 use geo_server::app::{AppState, Router, build_router};
 use geo_server::config::Config;
+use geo_server::projection_source::ProjectionSource;
 use http_body_util::BodyExt;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
+
+/// Serves projection files from memory, keyed by URL. No test reaches the network.
+#[derive(Default)]
+pub struct FixtureSource {
+    pub files: HashMap<String, Vec<u8>>,
+}
+
+#[async_trait::async_trait]
+impl ProjectionSource for FixtureSource {
+    async fn fetch(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let bytes = self
+            .files
+            .get(url)
+            .ok_or_else(|| format!("no fixture for {url}"))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(format!("the file is larger than {max_bytes} bytes"));
+        }
+        Ok(bytes.clone())
+    }
+}
 
 pub fn config_with(extra: &[(&str, &str)]) -> Config {
     let db = std::env::var("GEO_DATABASE_URL").expect("GEO_DATABASE_URL is set");
@@ -36,6 +58,7 @@ pub fn router_with(config: Config) -> Router {
         config: Arc::new(config),
         pool,
         store: Arc::new(geo_registry::LoggingFileStore),
+        projections: Arc::new(FixtureSource::default()),
     })
 }
 
@@ -45,10 +68,21 @@ pub fn router_with_pool(
     pool: sqlx::PgPool,
     store: Arc<dyn geo_registry::FileStore>,
 ) -> Router {
+    router_with_sources(config, pool, store, Arc::new(FixtureSource::default()))
+}
+
+/// A router over an existing pool, with a custom file store and projection source.
+pub fn router_with_sources(
+    config: Config,
+    pool: sqlx::PgPool,
+    store: Arc<dyn geo_registry::FileStore>,
+    projections: Arc<dyn ProjectionSource>,
+) -> Router {
     build_router(AppState {
         config: Arc::new(config),
         pool,
         store,
+        projections,
     })
 }
 
