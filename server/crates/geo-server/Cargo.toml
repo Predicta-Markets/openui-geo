@@ -18,6 +18,8 @@ path = "src/lib.rs"
 [dependencies]
 axum.workspace = true
 geo-registry = { path = "../geo-registry" }
+geo-tiles = { path = "../geo-tiles" }
+hmac = "0.12"
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -34,5 +36,6 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+flate2 = "1"
 http-body-util = "0.1"
 async-trait = "0.1"

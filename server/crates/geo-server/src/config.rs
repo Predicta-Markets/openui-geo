@@ -63,6 +63,12 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// HMAC key for signed tile URLs. A secret: `Debug` never prints it.
+    pub tile_signing_secret: String,
+    /// How long a signed tile URL stays valid.
+    pub tile_sig_ttl_secs: u64,
+    /// Public base URL used in TileJSON tile URLs; the request `Host` header when unset.
+    pub public_url: Option<String>,
 }
 
 impl fmt::Debug for Config {
@@ -79,6 +85,9 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("tile_signing_secret", &"<redacted>")
+            .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
+            .field("public_url", &self.public_url)
             .finish()
     }
 }
@@ -127,6 +136,7 @@ impl Config {
         let bind_raw = required("GEO_SERVER_BIND");
         let token_raw = required("GEO_SERVER_TOKEN");
         let database_url = required("GEO_DATABASE_URL");
+        let tile_signing_secret = required("GEO_TILE_SIGNING_SECRET");
 
         let bind = bind_raw.and_then(|v| match v.parse::<SocketAddr>() {
             Ok(a) => Some(a),
@@ -162,6 +172,7 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
 
         let expiry_interval_secs = match get("GEO_EXPIRY_INTERVAL_SECS") {
             None => 300,
@@ -212,6 +223,9 @@ impl Config {
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            tile_signing_secret: tile_signing_secret.expect("checked above"),
+            tile_sig_ttl_secs,
+            public_url: get("GEO_PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
         })
     }
 }
@@ -285,6 +299,7 @@ mod tests {
         ("GEO_SERVER_BIND", "127.0.0.1:8080"),
         ("GEO_SERVER_TOKEN", "secret-one"),
         ("GEO_DATABASE_URL", "postgres://geo:hunter2@db:5432/geo"),
+        ("GEO_TILE_SIGNING_SECRET", "sign-secret-value"),
     ];
 
     #[test]
@@ -294,7 +309,8 @@ mod tests {
         assert!(msg.contains("GEO_SERVER_BIND"));
         assert!(msg.contains("GEO_SERVER_TOKEN"));
         assert!(msg.contains("GEO_DATABASE_URL"));
-        assert_eq!(err.problems.len(), 3);
+        assert!(msg.contains("GEO_TILE_SIGNING_SECRET"));
+        assert_eq!(err.problems.len(), 4);
     }
 
     #[test]
@@ -307,6 +323,8 @@ mod tests {
         assert!(c.cors_origins.is_empty());
         assert_eq!(c.tokens[0].host, "default");
         assert_eq!(c.expiry_interval_secs, 300);
+        assert_eq!(c.tile_sig_ttl_secs, 3600);
+        assert!(!format!("{c:?}").contains("sign-secret-value"));
     }
 
     #[test]

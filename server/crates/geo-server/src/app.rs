@@ -17,6 +17,7 @@ use utoipa::{OpenApi, ToSchema};
 use crate::auth::{self, Authenticator};
 use crate::config::Config;
 use crate::datasets;
+use crate::tiles;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
 use crate::telemetry;
@@ -27,6 +28,8 @@ pub struct AppState {
     pub pool: PgPool,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Opened tile sources.
+    pub tiles: Arc<geo_tiles::SourceCache>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -118,6 +121,9 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
+        ("/v1/tiles/{id}", get(tiles::tilejson)),
+        ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
@@ -165,7 +171,10 @@ async fn shape_method_not_allowed(res: Response) -> Response {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let auth = Arc::new(Authenticator::new(&state.config.tokens));
+    let auth = Arc::new(
+        Authenticator::new(&state.config.tokens)
+            .with_signing(state.config.tile_signing_secret.as_bytes()),
+    );
     let origins: Vec<HeaderValue> = state
         .config
         .cors_origins

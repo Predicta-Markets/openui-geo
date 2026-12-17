@@ -172,6 +172,29 @@ impl TileSource {
     }
 }
 
+/// Opened sources, kept so a file's header and directories are read once.
+#[derive(Default)]
+pub struct SourceCache(tokio::sync::Mutex<std::collections::HashMap<(String, String), TileSource>>);
+
+impl SourceCache {
+    pub async fn get(&self, id: &str, location: &str, s: &SourceSettings) -> Result<TileSource, TileError> {
+        let key = (id.to_string(), location.to_string());
+        let mut map = self.0.lock().await;
+        if let Some(src) = map.get(&key) {
+            return Ok(src.clone());
+        }
+        let src = TileSource::open(id, location, s).await?;
+        map.retain(|(i, _), _| i != id);
+        map.insert(key, src.clone());
+        Ok(src)
+    }
+
+    /// Forget a dataset, for example after it is deleted.
+    pub async fn forget(&self, id: &str) {
+        self.0.lock().await.retain(|(i, _), _| i != id);
+    }
+}
+
 pub fn gzip(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

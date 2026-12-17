@@ -18,6 +18,7 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
             "levdex=tok-levdex,other=tok-other".into(),
         ),
         ("GEO_DATABASE_URL".into(), db),
+        ("GEO_TILE_SIGNING_SECRET".into(), "test-signing-secret".into()),
     ];
     for (k, v) in extra {
         pairs.retain(|(pk, _)| pk != k);
@@ -36,6 +37,7 @@ pub fn router_with(config: Config) -> Router {
         config: Arc::new(config),
         pool,
         store: Arc::new(geo_registry::LoggingFileStore),
+        tiles: Default::default(),
     })
 }
 
@@ -49,6 +51,7 @@ pub fn router_with_pool(
         config: Arc::new(config),
         pool,
         store,
+        tiles: Default::default(),
     })
 }
 
