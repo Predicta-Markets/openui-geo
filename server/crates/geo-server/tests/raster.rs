@@ -169,7 +169,7 @@ async fn tile_reaches_sidecar_with_fixed_query_and_passes_bytes_through() {
     assert_eq!(ct.as_deref(), Some("image/png"));
     assert_eq!(body, PNG);
 
-    let seen = fake.seen.lock().unwrap();
+    let seen = fake.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].path(), "/cog/tiles/WebMercatorQuad/0/0/0");
     assert_eq!(
@@ -180,13 +180,13 @@ async fn tile_reaches_sidecar_with_fixed_query_and_passes_bytes_through() {
             ("rescale", "0,100")
         ])
     );
-    drop(db);
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn client_url_is_rejected_and_never_sent() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (status, body, _) = get_tile(
         &app,
         "/v1/tiles/ds_r/0/0/0?url=http%3A%2F%2Fevil.example%2Fx.tif",
@@ -195,12 +195,13 @@ async fn client_url_is_rejected_and_never_sent() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_error_shape(&body, "bad_request");
     assert!(fake.seen.lock().unwrap().is_empty());
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn unknown_and_duplicate_params_are_rejected_and_never_sent() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     for path in [
         "/v1/tiles/ds_r/0/0/0?colormap=blues&colormap=viridis",
         "/v1/tiles/ds_r/0/0/0?format=jpg",
@@ -211,23 +212,25 @@ async fn unknown_and_duplicate_params_are_rejected_and_never_sent() {
         assert_error_shape(&body, "bad_request");
     }
     assert!(fake.seen.lock().unwrap().is_empty());
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn bad_expression_is_rejected_and_never_sent() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (status, _, _) = get_tile(&app, "/v1/tiles/ds_r/0/0/0?expression=__import__('os')").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _, _) = get_tile(&app, "/v1/tiles/ds_r/0/0/0?expression=b1%20**%202").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(fake.seen.lock().unwrap().is_empty());
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn bad_tile_coordinates_are_rejected_and_never_sent() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     for path in [
         "/v1/tiles/ds_r/1/2/0",
         "/v1/tiles/ds_r/25/0/0",
@@ -238,12 +241,13 @@ async fn bad_tile_coordinates_are_rejected_and_never_sent() {
         assert_error_shape(&body, "bad_request");
     }
     assert!(fake.seen.lock().unwrap().is_empty());
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn ungranted_host_gets_403_and_missing_dataset_gets_404() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (status, body, _) = get_tile(&app, "/v1/tiles/ds_other/0/0/0").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_error_shape(&body, "forbidden");
@@ -257,16 +261,18 @@ async fn ungranted_host_gets_403_and_missing_dataset_gets_404() {
             .iter()
             .all(|u| !u.path().contains("ds_other"))
     );
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn non_raster_kind_is_rejected() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (status, body, _) = get_tile(&app, "/v1/tiles/ds_v/0/0/0").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_error_shape(&body, "bad_request");
     assert!(fake.seen.lock().unwrap().is_empty());
+    db.drop_db().await;
 }
 
 #[tokio::test]
@@ -278,7 +284,7 @@ async fn sidecar_redirect_is_not_followed_and_its_body_is_dropped() {
         b"leaked /data/secret-location",
     )
     .await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (status, body, _) = get_tile(&app, "/v1/tiles/ds_r/0/0/0").await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_error_shape(&body, "upstream_error");
@@ -292,6 +298,7 @@ async fn sidecar_redirect_is_not_followed_and_its_body_is_dropped() {
         1,
         "the redirect was not followed"
     );
+    db.drop_db().await;
 }
 
 #[tokio::test]
@@ -304,7 +311,7 @@ async fn sidecar_client_and_server_errors_become_502_without_its_body() {
             b"/data/secret-location failed",
         )
         .await;
-        let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+        let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
         let (code, body, _) = get_tile(&app, "/v1/tiles/ds_r/0/0/0").await;
         assert_eq!(code, StatusCode::BAD_GATEWAY, "{status}");
         assert_error_shape(&body, "upstream_error");
@@ -313,28 +320,31 @@ async fn sidecar_client_and_server_errors_become_502_without_its_body() {
             !text.contains("secret-location") && !text.contains("failed"),
             "{text}"
         );
+        db.drop_db().await;
     }
 }
 
 #[tokio::test]
 async fn sidecar_down_gives_503() {
-    let (_db, app) = setup(Some("http://127.0.0.1:1"), Some(PUBLIC)).await;
+    let (db, app) = setup(Some("http://127.0.0.1:1"), Some(PUBLIC)).await;
     let (status, body, _) = get_tile(&app, "/v1/tiles/ds_r/0/0/0").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_error_shape(&body, "unavailable");
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("127.0.0.1"), "{text}");
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn tile_routes_need_a_token() {
     let (base, _fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (res, body) = send(&app, get("/v1/tiles/ds_r/0/0/0")).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     assert_error_shape(&body, "unauthorized");
     let (res, _) = send(&app, get("/v1/tiles/ds_r.json")).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    db.drop_db().await;
 }
 
 #[tokio::test]
@@ -359,7 +369,7 @@ async fn tilejson_is_rebuilt_and_hides_sidecar_and_location() {
         None,
         body.into_bytes(),
     );
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
 
     let (res, bytes) = send(
         &app,
@@ -404,7 +414,7 @@ async fn tilejson_is_rebuilt_and_hides_sidecar_and_location() {
         pairs(&[("colormap", "blues"), ("rescale", "0,100")])
     );
 
-    let seen = fake.seen.lock().unwrap();
+    let seen = fake.seen.lock().unwrap().clone();
     assert_eq!(seen[0].path(), "/cog/WebMercatorQuad/tilejson.json");
     assert_eq!(
         query_of(&seen[0]),
@@ -414,12 +424,13 @@ async fn tilejson_is_rebuilt_and_hides_sidecar_and_location() {
             ("rescale", "0,100")
         ])
     );
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn tilejson_without_public_url_is_503_and_tiles_still_work() {
     let (base, _fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
-    let (_db, app) = setup(Some(&base), None).await;
+    let (db, app) = setup(Some(&base), None).await;
     let (res, bytes) = send(&app, get_with_token("/v1/tiles/ds_r.json", "tok-levdex")).await;
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     let v = json(&bytes);
@@ -435,32 +446,36 @@ async fn tilejson_without_public_url_is_503_and_tiles_still_work() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(ct.as_deref(), Some("image/png"));
     assert_eq!(body, PNG);
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn tilejson_sidecar_failure_is_502() {
     let (base, _fake) =
         fake_sidecar(500, Some("text/plain"), None, b"boom /data/secret-location").await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (res, bytes) = send(&app, get_with_token("/v1/tiles/ds_r.json", "tok-levdex")).await;
     assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
     assert_error_shape(&bytes, "upstream_error");
     assert!(!String::from_utf8_lossy(&bytes).contains("secret-location"));
+    db.drop_db().await;
 }
 
 #[tokio::test]
 async fn health_reports_sidecar_up_or_down_without_its_address() {
     let (base, _fake) = fake_sidecar(200, Some("application/json"), None, b"{}").await;
-    let (_db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     let (res, bytes) = send(&app, get("/health")).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json(&bytes)["raster"], "up");
 
-    let (_db, app) = setup(Some("http://127.0.0.1:1"), Some(PUBLIC)).await;
-    let (res, bytes) = send(&app, get("/health")).await;
+    let (db2, app2) = setup(Some("http://127.0.0.1:1"), Some(PUBLIC)).await;
+    let (res, bytes) = send(&app2, get("/health")).await;
     assert_eq!(res.status(), StatusCode::OK, "a down sidecar is not fatal");
     let v = json(&bytes);
     assert_eq!(v["raster"], "down");
     assert_eq!(v["status"], "ok");
     assert!(!String::from_utf8_lossy(&bytes).contains("127.0.0.1"));
+    db.drop_db().await;
+    db2.drop_db().await;
 }

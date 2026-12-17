@@ -197,10 +197,8 @@ impl Config {
         }
 
         let public_url = get("GEO_PUBLIC_URL");
-        if let Some(url) = &public_url {
-            if let Err(e) = validate_public_url(url) {
-                problems.push(format!("GEO_PUBLIC_URL: {e}"));
-            }
+        if let Some(Err(e)) = public_url.as_deref().map(validate_public_url) {
+            problems.push(format!("GEO_PUBLIC_URL: {e}"));
         }
 
         if !problems.is_empty() {
