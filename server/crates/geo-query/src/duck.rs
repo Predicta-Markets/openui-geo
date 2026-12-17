@@ -143,7 +143,7 @@ fn prepare(
     Ok(conn)
 }
 
-fn geometry_columns(conn: &Connection, sql: &str) -> Result<Vec<(String, bool)>, QueryError> {
+fn describe(conn: &Connection, sql: &str) -> Result<Vec<(String, String)>, QueryError> {
     let mut stmt = conn
         .prepare(&format!("DESCRIBE SELECT * FROM ({sql})"))
         .map_err(engine)?;
@@ -152,10 +152,16 @@ fn geometry_columns(conn: &Connection, sql: &str) -> Result<Vec<(String, bool)>,
         .map_err(engine)?;
     let mut out = Vec::new();
     for r in rows {
-        let (name, ty) = r.map_err(engine)?;
-        out.push((name, ty.to_ascii_uppercase().starts_with("GEOMETRY")));
+        out.push(r.map_err(engine)?);
     }
     Ok(out)
+}
+
+fn geometry_columns(conn: &Connection, sql: &str) -> Result<Vec<(String, bool)>, QueryError> {
+    Ok(describe(conn, sql)?
+        .into_iter()
+        .map(|(n, t)| (n, t.to_ascii_uppercase().starts_with("GEOMETRY")))
+        .collect())
 }
 
 /// Run `sql` (already validated, or built by the server) with the row limit and timeout.

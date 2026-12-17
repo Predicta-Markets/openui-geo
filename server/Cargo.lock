@@ -1080,9 +1080,11 @@ dependencies = [
 name = "geo-server"
 version = "0.0.0"
 dependencies = [
+ "arrow",
  "async-trait",
  "axum",
  "clap",
+ "geo-query",
  "geo-registry",
  "http-body-util",
  "serde",

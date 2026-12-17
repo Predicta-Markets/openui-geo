@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e12c9435191420b938690b1854ca8d9f82b17b9b221e2217b1312fb3c11f6ba8 # shrinks to base = "SELECT * FROM ds_a -- trailing comment", cuts = [57], inserts = [" read_csv('/etc/passwd') "]

@@ -26,12 +26,16 @@ impl Modify for BearerAuth {
         crate::datasets::delete_one,
         crate::datasets::pin,
         crate::datasets::brief,
+        crate::query::query,
     ),
     components(schemas(
         crate::error::ErrorEnvelope,
         crate::error::ErrorBody,
         crate::app::HealthResponse,
         crate::app::VersionResponse,
+        crate::query::QueryRequest,
+        crate::query::JsonResult,
+        crate::query::Materialized,
     )),
     modifiers(&BearerAuth)
 )]

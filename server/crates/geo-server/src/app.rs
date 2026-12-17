@@ -118,6 +118,7 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/query", post(crate::query::query)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
