@@ -84,7 +84,30 @@ jobs:
         if: steps.paths.outputs.run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev clang protobuf-compiler gdal-bin libgdal-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev clang protobuf-compiler
+      # Boundary ingest runs ogr2ogr on GeoParquet. Ubuntu's gdal-bin has no Parquet driver, so CI
+      # uses the GDAL image the Arya workspace is built on (.arya/Dockerfile), through small wrappers.
+      # Host networking reaches PostGIS on localhost; the temp dir and the checkout are mounted at the
+      # same paths, and the runner's uid keeps the files GDAL writes removable by the tests.
+      - name: GDAL with Parquet (OSGeo image)
+        if: steps.paths.outputs.run == 'true'
+        run: |
+          image=ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
+          docker pull -q "$image"
+          tmp="${TMPDIR:-/tmp}"
+          for tool in ogr2ogr ogrinfo; do
+            sudo tee "/usr/local/bin/$tool" >/dev/null <<EOF
+          #!/bin/sh
+          exec docker run --rm -i --network host --user "\$(id -u):\$(id -g)" \\
+            -v "$tmp:$tmp" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "\$PWD" \\
+            -e GDAL_SKIP -e CPL_VSIL_CURL_ALLOWED_EXTENSIONS -e GDAL_HTTP_MAX_RETRY -e GDAL_HTTP_TIMEOUT \\
+            -e GDAL_HTTP_CONNECTTIMEOUT -e OGR_SQLITE_ALLOW_EXTERNAL_ACCESS -e PGPASSWORD \\
+            "$image" $tool "\$@"
+          EOF
+            sudo chmod +x "/usr/local/bin/$tool"
+          done
+          ogrinfo --formats | grep -q 'Parquet -vector-'
+          ogrinfo --formats | grep -q 'PMTiles -vector-'
       - uses: Swatinem/rust-cache@v2
         if: steps.paths.outputs.run == 'true'
         with:

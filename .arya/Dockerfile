@@ -56,5 +56,22 @@ RUN mkdir -p /cache/cargo /cache/uv /cache/home /cache/pnpm-store /cache/npm-glo
  && rustup component add clippy rustfmt \
  && rustc --version && cargo --version && ogr2ogr --version
 
+# Inside the workspace, `ws <command>` just runs the command, so commands and probes written for the
+# host's `ws` wrapper (e.g. `ws psql ...`) also work when they run in this container directly.
+RUN printf '#!/bin/sh\n[ "$#" -gt 0 ] || set -- bash\nexec "$@"\n' > /usr/local/bin/ws \
+ && chmod 755 /usr/local/bin/ws \
+ && ws true
+
+# DuckDB's spatial extension for geo-query, downloaded at build time because the server only ever runs
+# LOAD (never INSTALL) and runs have no extension mirror. The version must match the `duckdb` crate pinned
+# in server/crates/geo-query/Cargo.toml (1.20001.0 bundles DuckDB v2.0.1); geo-query reads GEO_DUCKDB_EXTENSION_DIR.
+RUN uv venv --python python3 /tmp/duckdb-venv \
+ && uv pip install --python /tmp/duckdb-venv/bin/python --no-cache duckdb==2.0.1 \
+ && mkdir -p /opt/duckdb/extensions \
+ && /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL spatial')" \
+ && chmod -R a+rX /opt/duckdb \
+ && rm -rf /tmp/duckdb-venv
+ENV GEO_DUCKDB_EXTENSION_DIR=/opt/duckdb/extensions
+
 WORKDIR /work
 CMD ["sleep", "infinity"]

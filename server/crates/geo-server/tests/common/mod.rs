@@ -18,6 +18,7 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
             "levdex=tok-levdex,other=tok-other".into(),
         ),
         ("GEO_DATABASE_URL".into(), db),
+        ("GEO_DUCKDB_EXTENSION_DIR".into(), extension_dir()),
     ];
     for (k, v) in extra {
         pairs.retain(|(pk, _)| pk != k);
@@ -89,6 +90,8 @@ pub fn assert_error_shape(bytes: &[u8], code: &str) {
 /// A throwaway migrated database; call `drop_db` at the end.
 pub struct TestDb {
     pub pool: sqlx::PgPool,
+    /// The URL of this test's database, as the server would use it.
+    pub url: String,
     admin_url: String,
     name: String,
 }
@@ -112,6 +115,7 @@ impl TestDb {
         geo_server::db::migrate(&pool).await.unwrap();
         Self {
             pool,
+            url: format!("{base}/{name}"),
             admin_url,
             name,
         }
@@ -135,4 +139,13 @@ pub fn request(method: &str, path: &str, token: &str) -> Request<Body> {
         .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap()
+}
+
+/// The DuckDB spatial extension directory: `GEO_DUCKDB_EXTENSION_DIR` when it exists (the image),
+/// else the shared cache directory that the same Dockerfile step fills (runs on an older image).
+pub fn extension_dir() -> String {
+    match std::env::var("GEO_DUCKDB_EXTENSION_DIR") {
+        Ok(v) if !v.is_empty() && std::path::Path::new(&v).is_dir() => v,
+        _ => "/cache/duckdb-extensions".into(),
+    }
 }
