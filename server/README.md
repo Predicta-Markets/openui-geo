@@ -27,7 +27,10 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SERVER_BIND` | required | For example `0.0.0.0:8080`. |
 | `GEO_SERVER_TOKEN` | required | Comma-separated tokens, see below. |
 | `GEO_DATABASE_URL` | required | Postgres with PostGIS. |
-| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Parsed only for now; not connected yet. |
+| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage for boundary tiles, in `GEO_S3_BUCKET` under `boundaries/`. Set the bucket and both keys; without them, registrations that store tiles answer 503. The endpoint is operator configuration and is never taken from a request. |
+| `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
+| `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
+| `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
 | `GEO_RASTER_URL` | unset | Parsed only for now. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |

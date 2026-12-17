@@ -5,7 +5,13 @@
 //! brief inputs are stored on the record at registration.
 
 pub mod boundary;
+pub mod boundary_fetch;
+pub mod boundary_ingest;
+pub mod boundary_register;
 pub mod brief;
+pub mod s3;
+
+pub use s3::{S3FileStore, S3Settings};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -327,11 +333,25 @@ pub async fn set_pinned(
     Ok(row.as_ref().map(from_row).transpose()?)
 }
 
-/// Removes the stored file of a managed dataset.
+/// Managed file storage: writes the tiles of a registration and removes files on delete or expiry.
 #[async_trait::async_trait]
 pub trait FileStore: Send + Sync {
+    /// Removes the stored file of a managed dataset.
     async fn remove(&self, dataset: &Dataset) -> Result<(), String>;
+
+    /// Stores the local file at `path` under `key` and returns its `s3://` location.
+    async fn put(&self, _key: &str, _path: &std::path::Path) -> Result<String, RegistryError> {
+        Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
+    }
+
+    /// Deletes an object stored by `put`, named by its location.
+    async fn remove_location(&self, _location: &str) -> Result<(), RegistryError> {
+        Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
+    }
 }
+
+/// Said when a registration needs managed storage that is not configured.
+pub const NOT_CONFIGURED: &str = "managed storage is not configured: set GEO_S3_ENDPOINT_URL, GEO_S3_BUCKET, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
 
 /// A store that only logs, used until managed storage exists.
 pub struct LoggingFileStore;
