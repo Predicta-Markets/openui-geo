@@ -5,6 +5,19 @@
 //! own `colormap` parameter takes JSON for custom colormaps, so a client value is never sent under
 //! that name: a named colormap goes out as `colormap_name`.
 
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use geo_registry::{Dataset, Kind};
+use serde_json::{Map, Value, json};
+
+use crate::app::AppState;
+use crate::auth::Host;
+use crate::datasets::readable;
 use crate::error::ApiError;
 
 /// Named colormaps a client may ask for. `openui` is the placeholder palette.
@@ -192,6 +205,238 @@ pub fn sidecar_query(location: &str, params: &RasterParams) -> Vec<(&'static str
         query.push(("expression", expression.clone()));
     }
     query
+}
+
+// ---- Proxy handlers -------------------------------------------------------------------------
+
+/// TileJSON keys kept from the sidecar. Everything else is dropped, so nothing names the sidecar
+/// or the dataset's storage location.
+const TILEJSON_KEYS: &[&str] = &["tilejson", "bounds", "minzoom", "maxzoom", "center"];
+
+static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+/// One client for every sidecar call. Redirects are not followed.
+fn client() -> &'static reqwest::Client {
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client settings are constant and valid")
+    })
+}
+
+/// Dataset access (404, 403) and then the kind. Vector tiles (OUG-10) add a branch here.
+async fn raster_dataset(state: &AppState, host: &str, id: &str) -> Result<Dataset, ApiError> {
+    let dataset = readable(state, id, host).await?;
+    if dataset.kind != Kind::Raster {
+        return Err(ApiError::bad_request(
+            "Only raster datasets have tiles yet.",
+        ));
+    }
+    Ok(dataset)
+}
+
+fn query_pairs(raw: Option<String>) -> Vec<(String, String)> {
+    raw.map(|q| {
+        form_urlencoded::parse(q.as_bytes())
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn sidecar_url(base: &str, path: &str, query: &[(&'static str, String)]) -> String {
+    let mut ser = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in query {
+        ser.append_pair(key, value);
+    }
+    format!("{}{}?{}", base.trim_end_matches('/'), path, ser.finish())
+}
+
+/// Connect failure or timeout is 503; any other failure is a bad answer, 502. The error text is
+/// never passed on: reqwest puts the URL, with the storage location, into its messages.
+fn transport_error(err: reqwest::Error) -> ApiError {
+    if err.is_connect() || err.is_timeout() {
+        tracing::warn!("tile service unreachable");
+        ApiError::unavailable_with("The tile service is not reachable.")
+    } else {
+        tracing::warn!("tile service sent an unreadable answer");
+        ApiError::upstream_error()
+    }
+}
+
+/// GET the sidecar. Any answer other than 2xx (redirects included) is 502 and its body is dropped.
+async fn sidecar_get(url: &str) -> Result<(Option<String>, Vec<u8>), ApiError> {
+    let res = client().get(url).send().await.map_err(transport_error)?;
+    let status = res.status();
+    if !status.is_success() {
+        tracing::warn!(status = status.as_u16(), "tile service returned an error");
+        return Err(ApiError::upstream_error());
+    }
+    let content_type = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let bytes = res.bytes().await.map_err(|_| ApiError::upstream_error())?;
+    Ok((content_type, bytes.to_vec()))
+}
+
+/// Whether the sidecar answers its health route. Reported as `up` or `down` only.
+pub async fn sidecar_status(base: &str) -> &'static str {
+    let url = format!("{}/healthz", base.trim_end_matches('/'));
+    match client()
+        .get(url)
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => "up",
+        _ => "down",
+    }
+}
+
+/// `GET /v1/tiles/{id}/{z}/{x}/{y}`: one PNG tile of a raster dataset.
+#[utoipa::path(
+    get,
+    path = "/v1/tiles/{id}/{z}/{x}/{y}",
+    summary = "Raster tile",
+    params(
+        ("id" = String, Path, description = "Dataset ID"),
+        ("z" = u32, Path, description = "Zoom level, 0 to 24"),
+        ("x" = u32, Path, description = "Tile column"),
+        ("y" = u32, Path, description = "Tile row"),
+        ("colormap" = Option<String>, Query, description = "blues, viridis, rdbu or openui"),
+        ("rescale" = Option<String>, Query, description = "Value range as min,max"),
+        ("expression" = Option<String>, Query, description = "Band maths over b1, b2, ... with + - * / and parentheses"),
+    ),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "PNG tile", content_type = "image/png"),
+        (status = 400, description = "Bad parameter or tile", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+        (status = 502, description = "Tile service failed", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "Tile service is not reachable", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn tile(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path((id, z, x, y)): Path<(String, String, String, String)>,
+    RawQuery(raw): RawQuery,
+) -> Result<Response, ApiError> {
+    let dataset = raster_dataset(&state, &host, &id).await?;
+    let params = validate_params(&query_pairs(raw))?;
+    let t = validate_tile(&z, &x, &y)?;
+    let base = state
+        .config
+        .raster_url
+        .as_deref()
+        .ok_or_else(|| ApiError::unavailable_with("GEO_RASTER_URL is not set."))?;
+    let path = format!("/cog/tiles/{TILE_MATRIX_SET}/{}/{}/{}", t.z, t.x, t.y);
+    let url = sidecar_url(base, &path, &sidecar_query(&dataset.location, &params));
+    let (content_type, bytes) = sidecar_get(&url).await?;
+    let content_type = content_type.unwrap_or_else(|| "application/octet-stream".to_string());
+    Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response())
+}
+
+/// `GET /v1/tiles/{tile}` where `tile` is `{dataset_id}.json`: TileJSON whose `tiles` template
+/// points at geo-server. axum 0.8 does not allow a parameter followed by a literal in one segment,
+/// so the `.json` suffix is read here. Any other segment is 400.
+#[utoipa::path(
+    get,
+    path = "/v1/tiles/{tile}",
+    summary = "Raster TileJSON",
+    params(
+        ("tile" = String, Path, description = "Dataset ID followed by .json, for example ds_abc.json"),
+        ("colormap" = Option<String>, Query, description = "blues, viridis, rdbu or openui"),
+        ("rescale" = Option<String>, Query, description = "Value range as min,max"),
+        ("expression" = Option<String>, Query, description = "Band maths, as for tiles"),
+    ),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "TileJSON", body = Object),
+        (status = 400, description = "Bad parameter", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+        (status = 502, description = "Tile service failed", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "GEO_PUBLIC_URL is not set, or the tile service is not reachable", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn tilejson(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path(tile): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let id = tile.strip_suffix(".json").ok_or_else(|| {
+        ApiError::bad_request(
+            "TileJSON is /v1/tiles/{dataset_id}.json; tiles are /v1/tiles/{id}/{z}/{x}/{y}.",
+        )
+    })?;
+    let dataset = raster_dataset(&state, &host, id).await?;
+    let params = validate_params(&query_pairs(raw))?;
+    let public = state.config.public_url.as_deref().ok_or_else(|| {
+        ApiError::unavailable_with("GEO_PUBLIC_URL is not set, so TileJSON cannot be built.")
+    })?;
+    let base = state
+        .config
+        .raster_url
+        .as_deref()
+        .ok_or_else(|| ApiError::unavailable_with("GEO_RASTER_URL is not set."))?;
+    let url = sidecar_url(
+        base,
+        &format!("/cog/{TILE_MATRIX_SET}/tilejson.json"),
+        &sidecar_query(&dataset.location, &params),
+    );
+    let (_, bytes) = sidecar_get(&url).await?;
+    let upstream: Value = serde_json::from_slice(&bytes).map_err(|_| ApiError::upstream_error())?;
+    let Value::Object(upstream) = upstream else {
+        return Err(ApiError::upstream_error());
+    };
+
+    let mut out = Map::new();
+    for key in TILEJSON_KEYS {
+        if let Some(value) = upstream.get(*key) {
+            out.insert((*key).to_string(), value.clone());
+        }
+    }
+    out.insert(
+        "tiles".to_string(),
+        json!([tiles_template(public, &dataset.id, &params)]),
+    );
+    Ok(Json(Value::Object(out)))
+}
+
+/// The client-facing template. Only validated public parameters appear in the query.
+fn tiles_template(public: &str, id: &str, params: &RasterParams) -> String {
+    let mut ser = form_urlencoded::Serializer::new(String::new());
+    if let Some(name) = params.colormap {
+        ser.append_pair("colormap", name);
+    }
+    if let Some(rescale) = &params.rescale {
+        ser.append_pair("rescale", rescale);
+    }
+    if let Some(expression) = &params.expression {
+        ser.append_pair("expression", expression);
+    }
+    let qs = ser.finish();
+    let query = if qs.is_empty() {
+        String::new()
+    } else {
+        format!("?{qs}")
+    };
+    format!(
+        "{}/v1/tiles/{}/{{z}}/{{x}}/{{y}}{}",
+        public.trim_end_matches('/'),
+        id,
+        query
+    )
 }
 
 #[cfg(test)]
