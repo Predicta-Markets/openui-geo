@@ -34,6 +34,7 @@ services:
       GEO_SERVER_TOKEN: arya-dev-only-token-not-for-production
       GEO_SERVER_BIND: 0.0.0.0:8080
       GEO_RASTER_URL: http://localhost:8081
+      GEO_DUCKDB_EXTENSION_DIR: /opt/duckdb/extensions
       NODE_OPTIONS: --max-old-space-size=3072
       # Rust builds share the workspace CPU cap; keep parallel jobs inside it.
       CARGO_BUILD_JOBS: "3"

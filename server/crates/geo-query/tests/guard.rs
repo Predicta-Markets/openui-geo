@@ -55,6 +55,20 @@ const MALICIOUS: &[&str] = &[
     "WITH ds_x AS (SELECT 1) SELECT * FROM ds_x",
     "WITH duckdb_settings AS (SELECT 1) SELECT * FROM duckdb_settings",
     "SELECT * FROM ds_a FOR UPDATE",
+    "SELECT * FROM ds_a read_csv('/etc/passwd')",
+    "SELECT * FROM ds_a AS 'x'",
+    "SELECT * FROM (SELECT 1) t('/etc/passwd')",
+    "SELECT * FROM ds_a AS read_csv",
+    "SELECT main.read_csv",
+    "SELECT \"main.read_csv\"",
+    "SELECT main.\"read_csv\"",
+    "SELECT ead_parquet('/etc/shadow')",
+    "SELECT * FROM ds_a WHERE name = 'https://example.com/x'",
+    "SELECT read_rate FROM ds_wards",
+    "SELECT ATTACH * FROM '/etc/passwd'",
+    "SELECT 1 AS '/etc/passwd' FROM ds_a",
+    "SELECT x FROM ds_a UNION SELECT 1 AS 'y' FROM ds_b",
+    "SELECT 1 AS \"x read_csv('/etc/passwd')\" FROM ds_a",
     "",
     "   ",
     "-- just a comment",
@@ -68,6 +82,9 @@ const VALID: &[&str] = &[
     "SELECT a.name FROM ds_a a JOIN ds_b b ON a.id = b.id",
     "SELECT * FROM ds_a UNION ALL SELECT * FROM ds_b",
     "SELECT * FROM (SELECT 1 AS x) t",
+    "SELECT t.y FROM (SELECT 1 AS x) t(y)",
+    "SELECT name AS \"Ward_name\", pop AS population FROM ds_wards",
+    "SELECT * FROM ds_wards WHERE name = 'North / South' AND code LIKE 'N%'",
     "SELECT 1; ",
     "SELECT * FROM ds_a -- trailing comment",
 ];
@@ -137,6 +154,31 @@ fn mutate(base: &str, cuts: &[usize], inserts: &[&str]) -> String {
     s
 }
 
+/// The SQL with the contents of single-quoted literals blanked (`''` escapes toggle twice).
+fn without_string_contents(sql: &str) -> String {
+    let mut inside = false;
+    sql.chars()
+        .map(|c| {
+            if c == '\'' {
+                inside = !inside;
+                c
+            } else if inside {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn string_contents_are_blanked() {
+    assert_eq!(
+        without_string_contents("SELECT 'a ATTACH', b FROM t WHERE c = 'it''s'"),
+        "SELECT '        ', b FROM t WHERE c = '  '' '"
+    );
+}
+
 proptest! {
     /// Whatever is accepted is one SELECT: reprinting it parses as exactly one query statement
     /// and never mentions a statement keyword that could write or read files outside datasets.
@@ -152,8 +194,11 @@ proptest! {
             let re = validate(&out).expect("reprinted statement validates");
             prop_assert_eq!(re.sql(), out.clone());
             let up = out.to_uppercase();
-            for bad in ["DROP ", "ATTACH", "COPY ", "READ_CSV", "'/ETC", "INSTALL", "PRAGMA"] {
-                prop_assert!(!up.contains(bad), "accepted {:?} -> {}", sql, out);
+            prop_assert!(!up.contains("'/ETC"), "accepted {:?} -> {}", sql, out);
+            // Keywords are checked outside string literals: text inside a string is data, never run.
+            let code = without_string_contents(&up);
+            for bad in ["DROP ", "ATTACH", "COPY ", "READ_CSV", "INSTALL", "PRAGMA"] {
+                prop_assert!(!code.contains(bad), "accepted {:?} -> {}", sql, out);
             }
         }
     }

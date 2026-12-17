@@ -5,3 +5,10 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc e12c9435191420b938690b1854ca8d9f82b17b9b221e2217b1312fb3c11f6ba8 # shrinks to base = "SELECT * FROM ds_a -- trailing comment", cuts = [57], inserts = [" read_csv('/etc/passwd') "]
+cc 3da1ad89a955552eb9508d1db8095099b6ed8987b56259c2622c96e315e5ce8c # shrinks to base = "SELECT * FROM ds_a WHERE x IN (SELECT * FROM read_csv('/etc/passwd'))", cuts = [87, 121], inserts = [" read_csv('/etc/passwd') ", "--"]
+cc 280e94ba90aba414c7e78c0ed3da89153c8b652433cbd580381e97e7ad7dcba3 # shrinks to base = "SELECT * FROM '/etc/passwd'", cuts = [34], inserts = [" ATTACH "]
+cc c7acc6f044a3eda905f45029bc99ec5e92978c8509ce55b32b7220380495b46b # shrinks to base = "SELECT name AS \"Ward name\", pop AS population FROM ds_wards", cuts = [16], inserts = [" read_csv('/etc/passwd') "]
+cc a0be728050eac8a92b7214194e362fe995de8519060809b2a73edf53ce44e2c3 # shrinks to base = "SELECT main.read_csv('x')", cuts = [150], inserts = ["--"]
+cc d6148d1c093e6bed2a563085228eadac7ab9af49ff23ccf6bea6f899427deb68 # shrinks to base = "SELECT * FROM read_parquet('/etc/shadow')", cuts = [99, 178], inserts = ["\n", "--"]
+cc bcd42dcbb242ba7d98dc7619aaa80aebe617d17c245d73a353e88026265c09e4 # shrinks to base = "SELECT ead_parquet('/etc/shadow')", cuts = [20, 20], inserts = [" ATTACH "]
+cc 2d3e85323caa1e86d36f7a3602ea93f639aadfb6bffc90c5f442e165841a2aac # shrinks to base = "SELECT main.read_csv", cuts = [62, 51], inserts = ["\""]

@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
 use sqlparser::ast::{
-    Expr, Ident, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, Visit,
-    Visitor, visit_relations_mut,
+    Expr, Ident, ObjectName, ObjectNamePart, Query, SelectItem, SetExpr, Statement, TableAlias,
+    TableFactor, Visit, Visitor, visit_relations_mut,
 };
 use sqlparser::dialect::DuckDbDialect;
 use sqlparser::parser::Parser;
@@ -133,6 +133,80 @@ fn reject<T>(msg: impl Into<String>) -> ControlFlow<QueryError, T> {
     ControlFlow::Break(QueryError::rejected(msg))
 }
 
+/// A table alias names things; it never holds a string or a typed column list.
+fn check_alias(alias: &Option<TableAlias>) -> ControlFlow<QueryError> {
+    let Some(a) = alias else {
+        return ControlFlow::Continue(());
+    };
+    let strings = a.name.quote_style == Some('\'')
+        || a.columns
+            .iter()
+            .any(|c| c.name.quote_style == Some('\'') || c.data_type.is_some());
+    if strings {
+        return reject("Table aliases must be names, not strings.");
+    }
+    for c in &a.columns {
+        check_name(&c.name)?;
+    }
+    check_name(&a.name)
+}
+
+/// Unquoted names spelled like statement keywords only appear when the parser read a broken
+/// statement as an expression; they are never needed in a SELECT over datasets.
+const STATEMENT_WORDS: &[&str] = &[
+    "ATTACH", "DETACH", "COPY", "DROP", "INSTALL", "LOAD", "PRAGMA", "EXPORT", "IMPORT", "FROM",
+    "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "CALL", "SET",
+];
+
+fn check_name(i: &Ident) -> ControlFlow<QueryError> {
+    let odd = |c: char| c.is_whitespace() || "'\"`;()[].".contains(c);
+    if i.value.chars().any(odd) || i.value.contains("--") || i.value.contains("/*") {
+        return reject("Names cannot hold spaces, dots, quotes, brackets, semicolons or comments.");
+    }
+    let n = i.value.to_ascii_lowercase();
+    if DENIED_PREFIXES.iter().any(|p| n.starts_with(p)) {
+        return reject(format!(
+            "The name {} looks like a function that is not allowed.",
+            i.value
+        ));
+    }
+    if i.quote_style.is_none() && STATEMENT_WORDS.contains(&i.value.to_ascii_uppercase().as_str()) {
+        return reject(format!("{} cannot be used as a name.", i.value));
+    }
+    ControlFlow::Continue(())
+}
+
+/// Model SQL reads datasets by ID, so a string that names a file or URL is never needed.
+fn looks_like_a_location(text: &str) -> bool {
+    let t = text.trim_start();
+    ["/", "~", "./", "../", "\\"]
+        .iter()
+        .any(|p| t.starts_with(p))
+        || t.contains("://")
+}
+
+/// Column aliases in every SELECT of a query body (set operations included) are names, not strings.
+fn check_projection(body: &SetExpr) -> ControlFlow<QueryError> {
+    match body {
+        SetExpr::Select(s) => {
+            for item in &s.projection {
+                if let SelectItem::ExprWithAlias { alias, .. } = item {
+                    if alias.quote_style == Some('\'') {
+                        return reject("Column aliases must be names, not strings.");
+                    }
+                    check_name(alias)?;
+                }
+            }
+            ControlFlow::Continue(())
+        }
+        SetExpr::SetOperation { left, right, .. } => {
+            check_projection(left)?;
+            check_projection(right)
+        }
+        _ => ControlFlow::Continue(()),
+    }
+}
+
 impl Visitor for Walker {
     type Break = QueryError;
 
@@ -153,6 +227,7 @@ impl Visitor for Walker {
             SetExpr::Query(_) | SetExpr::SetOperation { .. } | SetExpr::Values(_) => {}
             _ => return reject("Only SELECT statements are allowed."),
         }
+        check_projection(&q.body)?;
         if let Some(with) = &q.with {
             for cte in &with.cte_tables {
                 let name = &cte.alias.name;
@@ -181,6 +256,7 @@ impl Visitor for Walker {
                 json_path,
                 sample,
                 index_hints,
+                alias,
                 ..
             } => {
                 if args.is_some()
@@ -193,11 +269,14 @@ impl Visitor for Walker {
                 {
                     return reject("Table functions and table options are not allowed.");
                 }
-                ControlFlow::Continue(())
+                check_alias(alias)
             }
-            TableFactor::Derived { lateral: false, .. } | TableFactor::NestedJoin { .. } => {
-                ControlFlow::Continue(())
-            }
+            TableFactor::Derived {
+                lateral: false,
+                alias,
+                ..
+            } => check_alias(alias),
+            TableFactor::NestedJoin { alias, .. } => check_alias(alias),
             _ => reject("Only dataset tables and subqueries are allowed in FROM."),
         }
     }
@@ -224,10 +303,19 @@ impl Visitor for Walker {
 
     fn pre_visit_expr(&mut self, e: &Expr) -> ControlFlow<Self::Break> {
         match e {
+            Expr::Value(v) => match v.value.clone().into_string() {
+                Some(text) if looks_like_a_location(&text) => {
+                    reject("Strings cannot name files or URLs; reference datasets by ID.")
+                }
+                _ => ControlFlow::Continue(()),
+            },
+            Expr::Identifier(i) => check_name(i),
+            Expr::CompoundIdentifier(parts) => parts.iter().try_for_each(check_name),
             Expr::Function(f) => {
                 let [ObjectNamePart::Identifier(i)] = f.name.0.as_slice() else {
                     return reject("Qualified function names are not allowed.");
                 };
+                check_name(i)?;
                 let n = i.value.to_ascii_lowercase();
                 if DENIED_PREFIXES.iter().any(|p| n.starts_with(p)) {
                     return reject(format!("The function {n} is not allowed."));
