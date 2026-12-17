@@ -32,6 +32,8 @@ playbook:
     - examples/host-app/node_modules
     - server/raster/.venv
     lockfiles:
+    # The image too: server/raster/.venv points at the image's Python, so a new image needs a fresh setup.
+    - .arya/Dockerfile
     - pnpm-lock.yaml
     - server/Cargo.lock
     - server/raster/uv.lock
