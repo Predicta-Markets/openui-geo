@@ -27,6 +27,7 @@ impl Modify for BearerAuth {
         crate::datasets::pin,
         crate::datasets::brief,
         crate::query::query,
+        crate::reaggregate::reaggregate,
         crate::boundaries::register,
         crate::boundaries::list,
         crate::crosswalks::register,
@@ -44,6 +45,8 @@ impl Modify for BearerAuth {
         crate::boundaries::BoundaryLines,
         crate::boundaries::BoundaryLine,
         crate::crosswalks::CrosswalkResponse,
+        crate::reaggregate::ReaggregateRequest,
+        crate::reaggregate::ReaggregateResponse,
     )),
     modifiers(&BearerAuth)
 )]

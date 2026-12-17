@@ -280,7 +280,7 @@ pub async fn register(
 
 /// Area weights for a pair the host can read. The tiles are downloaded into a work directory that
 /// is removed on every path, when the guard drops.
-async fn area_weights(
+pub(crate) async fn area_weights(
     state: &AppState,
     host: &str,
     from: &str,

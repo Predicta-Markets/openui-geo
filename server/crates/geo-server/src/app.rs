@@ -137,6 +137,10 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
         ("/v1/query", post(crate::query::query)),
         (
+            "/v1/geographies/reaggregate",
+            post(crate::reaggregate::reaggregate),
+        ),
+        (
             "/v1/boundaries",
             get(boundaries::list)
                 .post(boundaries::register)
