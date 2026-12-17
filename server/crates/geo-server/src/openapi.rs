@@ -29,6 +29,7 @@ impl Modify for BearerAuth {
         crate::query::query,
         crate::boundaries::register,
         crate::boundaries::list,
+        crate::geographies::spatial_join,
         crate::raster::tile,
         crate::raster::tilejson,
     ),
@@ -42,6 +43,10 @@ impl Modify for BearerAuth {
         crate::query::Materialized,
         crate::boundaries::BoundaryLines,
         crate::boundaries::BoundaryLine,
+        crate::geographies::SpatialJoinRequest,
+        crate::geographies::AggregateRequest,
+        crate::geographies::SpatialJoinResponse,
+        crate::geographies::JoinSummary,
     )),
     modifiers(&BearerAuth)
 )]

@@ -141,6 +141,10 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
+        (
+            "/v1/geographies/spatial-join",
+            post(crate::geographies::spatial_join),
+        ),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
         ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
