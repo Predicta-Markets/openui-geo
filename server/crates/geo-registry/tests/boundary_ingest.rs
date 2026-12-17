@@ -221,10 +221,7 @@ async fn uploaded_tiles_are_read_back_with_the_name_attribute() {
         !text.contains("parent_pcode"),
         "only code and name are tiled: {text}"
     );
-    client
-        .delete(&ObjectPath::from(key))
-        .await
-        .unwrap();
+    client.delete(&ObjectPath::from(key)).await.unwrap();
     db.drop().await;
 }
 
