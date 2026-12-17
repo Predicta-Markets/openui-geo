@@ -377,7 +377,12 @@ fn typed_column(batch: &RecordBatch, col: &Column) -> Result<ArrayRef, Vec<Viola
         .schema()
         .index_of(col.name)
         .map_err(|_| vec![Violation::new(format!("missing column: {}", col.name))])?;
-    let source = batch.column(i);
+    let mut source = batch.column(i).clone();
+    // arrow-cast formats Date64 as a datetime ("2024-01-01T00:00:00"); go through Date32 so a
+    // Date64 period becomes a plain `YYYY-MM-DD` date, as the contract says.
+    if matches!(col.kind, ColumnKind::Period) && source.data_type() == &DataType::Date64 {
+        source = cast(&source, &DataType::Date32).map_err(|e| vec![cast_error(col.name, e)])?;
+    }
     let target = match col.kind {
         ColumnKind::Text => DataType::Utf8,
         ColumnKind::Period if is_integer(source.data_type()) => DataType::Int64,
@@ -385,7 +390,7 @@ fn typed_column(batch: &RecordBatch, col: &Column) -> Result<ArrayRef, Vec<Viola
         ColumnKind::Number => DataType::Float64,
         ColumnKind::Boolean => DataType::Boolean,
     };
-    cast(source, &target).map_err(|e| vec![cast_error(col.name, e)])
+    cast(&source, &target).map_err(|e| vec![cast_error(col.name, e)])
 }
 
 fn parquet_cell(col: &Column, arr: &dyn Array, row: usize) -> Result<Cell, String> {

@@ -5,7 +5,7 @@ mod common;
 
 use std::io::Cursor;
 
-use arrow_array::{ArrayRef, Date32Array};
+use arrow_array::{ArrayRef, Date32Array, Date64Array};
 use common::*;
 use geo_projection::{
     Format, Limits, detect_format, parse_period, read_join_keys, read_table, validate,
@@ -97,6 +97,27 @@ fn good_csv_passes_and_small_good_parquet_passes() {
 fn parquet_date32_period_is_accepted_as_a_date() {
     // 2024-01-01 and 2025-01-01 as days since the epoch.
     let period: ArrayRef = std::sync::Arc::new(Date32Array::from(vec![19723, 20089]));
+    let bytes = parquet(vec![
+        ("feature_id", strs(&["KE047001", "KE047001"])),
+        ("period", period),
+        ("scenario", strs(&["baseline", "baseline"])),
+        ("value", nums(&[750.05, 780.05])),
+        ("low", opt_nums(&[None, Some(741.05)])),
+        ("high", opt_nums(&[None, Some(819.05)])),
+        ("is_projected", bools(&[false, true])),
+        ("method", strs(&["observed", "synthetic growth"])),
+    ]);
+    let s = run_parquet(bytes, &["KE047001"]).unwrap();
+    assert_eq!(s.periods, ["2024-01-01", "2025-01-01"]);
+}
+
+#[test]
+fn parquet_date64_period_is_accepted_as_a_date() {
+    // 2024-01-01 and 2025-01-01 as milliseconds since the epoch.
+    let period: ArrayRef = std::sync::Arc::new(Date64Array::from(vec![
+        19723_i64 * 86_400_000,
+        20089_i64 * 86_400_000,
+    ]));
     let bytes = parquet(vec![
         ("feature_id", strs(&["KE047001", "KE047001"])),
         ("period", period),
