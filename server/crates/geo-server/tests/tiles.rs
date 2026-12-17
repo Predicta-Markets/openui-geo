@@ -254,12 +254,18 @@ async fn signature_opens_only_tile_paths() {
 #[tokio::test]
 async fn postgis_table_tiles() {
     let (db, app) = setup().await;
-    for q in [
+    sqlx::query(
         "CREATE TABLE public.wards_live (id int, ward_name text, geom geometry(Polygon, 4326))",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO public.wards_live VALUES (1, 'Live ward', ST_MakeEnvelope(36.7, -1.35, 36.8, -1.25, 4326))",
-    ] {
-        sqlx::query(q).execute(&db.pool).await.unwrap();
-    }
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let mut pg = wards("ds_pg", "levdex");
     pg.source = Source::Postgis;
     pg.location = "public.wards_live".into();

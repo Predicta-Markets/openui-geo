@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 const NON_LITERAL_SQLX_ALLOW: &[&str] = &[
     // Registry queries built from fixed column lists.
     "crates/geo-registry/src/lib.rs",
+    // PostGIS tile SQL: a fixed ST_AsMVT template; schema, table and column names come from the
+    // registered dataset and the catalog, are validated and quoted, and tile coordinates are bound.
+    "crates/geo-tiles/src/postgis.rs",
     // Test harnesses: CREATE/DROP DATABASE with a generated name.
     "crates/geo-registry/tests/common.rs",
     "crates/geo-server/tests/common/mod.rs",
