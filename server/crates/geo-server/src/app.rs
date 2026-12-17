@@ -139,6 +139,7 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
         ("/v1/tiles/{id}", get(tiles::tilejson)),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
+        ("/v1/query", post(crate::query::query)),
         (
             "/v1/boundaries",
             get(boundaries::list)

@@ -76,6 +76,12 @@ pub struct Config {
     pub tile_signing_secret: String,
     /// How long a signed tile URL stays valid.
     pub tile_sig_ttl_secs: u64,
+    /// Directory with the pre-installed DuckDB spatial extension (`GEO_DUCKDB_EXTENSION_DIR`).
+    pub duckdb_extension_dir: Option<String>,
+    /// Where materialized query results are written (`GEO_QUERY_DERIVED_DIR`).
+    pub query_derived_dir: String,
+    /// Days a materialized result lives unless pinned.
+    pub query_derived_ttl_days: u32,
     /// Work directory for uploads and fetched files; each request gets its own folder under it.
     pub scratch_dir: PathBuf,
     /// Largest boundary file accepted, in bytes.
@@ -101,6 +107,9 @@ impl fmt::Debug for Config {
             .field("expiry_interval_secs", &self.expiry_interval_secs)
             .field("tile_signing_secret", &"<redacted>")
             .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
+            .field("duckdb_extension_dir", &self.duckdb_extension_dir)
+            .field("query_derived_dir", &self.query_derived_dir)
+            .field("query_derived_ttl_days", &self.query_derived_ttl_days)
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
@@ -189,6 +198,8 @@ impl Config {
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
+        let query_derived_ttl_days =
+            number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
         let scratch_dir = get("GEO_SCRATCH_DIR")
@@ -252,6 +263,10 @@ impl Config {
             expiry_interval_secs,
             tile_signing_secret: tile_signing_secret.expect("checked above"),
             tile_sig_ttl_secs,
+            duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
+            query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
+                .unwrap_or_else(|| "./data/derived".into()),
+            query_derived_ttl_days,
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,

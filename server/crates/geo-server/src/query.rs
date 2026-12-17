@@ -1,0 +1,322 @@
+//! `POST /v1/query`: model-written SQL over datasets, through the one guarded path in `geo-query`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use geo_query::QueryError;
+use geo_query::arrow::{to_ipc, to_json_rows};
+use geo_query::duck::{self, Output};
+use geo_registry::{Kind, NewDataset, Source};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+
+use crate::access::readable;
+use crate::app::AppState;
+use crate::auth::Host;
+use crate::error::ApiError;
+
+#[derive(Deserialize, ToSchema)]
+pub struct QueryRequest {
+    /// One SELECT. Datasets are tables named by ID, for example `FROM ds_wards_2022`.
+    pub sql: String,
+    /// Extra dataset IDs to check access for (IDs in the SQL are always checked).
+    #[serde(default)]
+    pub datasets: Vec<String>,
+    /// `arrow` (default, Arrow IPC stream) or `json`.
+    pub format: Option<String>,
+    /// `true` always writes a derived dataset; `false` fails when over the row limit; unset
+    /// writes a derived dataset only when the result is over the row limit.
+    pub materialize: Option<bool>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct JsonResult {
+    pub columns: Vec<String>,
+    /// Geometry columns, as WKB hex in rows.
+    pub geometry_columns: Vec<String>,
+    #[schema(value_type = Vec<Object>)]
+    pub rows: Vec<serde_json::Value>,
+    pub row_count: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Materialized {
+    pub dataset_id: String,
+    pub row_count: i64,
+    pub expires_at: String,
+}
+
+fn to_api(e: QueryError, max_rows: u32, timeout_ms: u64) -> ApiError {
+    let (status, detail) = match &e {
+        QueryError::Rejected(_) => (StatusCode::BAD_REQUEST, None),
+        QueryError::DatasetNotFound(_) => (StatusCode::NOT_FOUND, None),
+        QueryError::DatasetForbidden(_) => (StatusCode::FORBIDDEN, None),
+        QueryError::DatasetUnsupportedLocation(_) => (StatusCode::UNPROCESSABLE_ENTITY, None),
+        QueryError::Timeout(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Some(json!({ "timeout_ms": timeout_ms })),
+        ),
+        QueryError::RowLimit(_) => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Some(json!({ "max_rows": max_rows })),
+        ),
+        QueryError::Engine(m) => {
+            tracing::warn!(error = %m, "query failed");
+            (StatusCode::BAD_REQUEST, None)
+        }
+    };
+    let msg = match &e {
+        // Engine messages can name server paths; keep them out of the response.
+        QueryError::Engine(m) if m.contains('/') => "The query could not be run.".to_string(),
+        other => other.to_string(),
+    };
+    let api = ApiError::new(status, e.code(), msg);
+    match detail {
+        Some(d) => api.with_detail(d),
+        None => api,
+    }
+}
+
+/// RFC 3339 UTC timestamp `days` from now.
+fn rfc3339_in_days(days: u32) -> String {
+    let secs = SystemTime::now()
+        .checked_add(Duration::from_secs(days as u64 * 86_400))
+        .unwrap_or_else(SystemTime::now)
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn internal(e: geo_registry::RegistryError) -> ApiError {
+    tracing::error!(error = %e, "registry error");
+    ApiError::internal()
+}
+
+/// Run a read-only query over datasets.
+#[utoipa::path(
+    post,
+    path = "/v1/query",
+    summary = "Run a read-only query",
+    request_body = QueryRequest,
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Arrow IPC stream (application/vnd.apache.arrow.stream), JSON rows, or a materialized dataset ID. Geometry columns are WKB with GeoArrow metadata."),
+        (status = 400, description = "Query rejected (code query_rejected) or failed", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "A dataset belongs to another host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+        (status = 413, description = "Over the row limit (code row_limit)", body = crate::error::ErrorEnvelope),
+        (status = 422, description = "Dataset location not supported (code dataset_unsupported_location)", body = crate::error::ErrorEnvelope),
+        (status = 504, description = "Timeout (code query_timeout)", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn query(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Json(req): Json<QueryRequest>,
+) -> Result<Response, ApiError> {
+    let cfg = &state.config;
+    let (max_rows, timeout_ms) = (cfg.query_max_rows, cfg.query_timeout_ms);
+    let api = |e: QueryError| to_api(e, max_rows, timeout_ms);
+    let format = match req.format.as_deref() {
+        None | Some("arrow") => "arrow",
+        Some("json") => "json",
+        Some(_) => return Err(ApiError::bad_request("format must be arrow or json.")),
+    };
+
+    let validated = geo_query::validate(&req.sql).map_err(api)?;
+    let mut ids: BTreeSet<String> = validated.datasets.clone();
+    for id in &req.datasets {
+        ids.insert(id.clone());
+    }
+    if ids.is_empty() {
+        return Err(api(QueryError::rejected(
+            "The query must read at least one dataset, for example FROM ds_wards_2022.",
+        )));
+    }
+    let mut records = Vec::new();
+    for id in &ids {
+        let d = readable(&state, id, &host).await?;
+        if !matches!(d.kind, Kind::Vector | Kind::Points | Kind::Table)
+            || !matches!(d.source, Source::Duckdb | Source::Postgis)
+        {
+            return Err(api(QueryError::rejected(format!(
+                "Dataset {id} cannot be queried with SQL."
+            ))));
+        }
+        records.push(d);
+    }
+    let postgis = records
+        .iter()
+        .filter(|d| d.source == Source::Postgis)
+        .count();
+    if postgis != 0 && postgis != records.len() {
+        return Err(api(QueryError::rejected(
+            "A query cannot mix file datasets and PostGIS datasets.",
+        )));
+    }
+    let materialize = req.materialize;
+    if postgis > 0 && materialize == Some(true) {
+        return Err(api(QueryError::rejected(
+            "Only file datasets can be materialized for now.",
+        )));
+    }
+
+    let out: Output = if postgis > 0 {
+        let mut mapping = HashMap::new();
+        for d in &records {
+            if validated.datasets.contains(&d.id) {
+                mapping.insert(
+                    d.id.clone(),
+                    geo_query::pg::parse_location(&d.location).map_err(api)?,
+                );
+            }
+        }
+        geo_query::pg::run(
+            &state.pool,
+            timeout_ms,
+            max_rows,
+            validated.clone(),
+            &mapping,
+        )
+        .await
+        .map_err(api)?
+    } else {
+        let Some(dir) = cfg.duckdb_extension_dir.as_deref() else {
+            return Err(ApiError::unavailable());
+        };
+        let opts = duck::Options {
+            extension_dir: PathBuf::from(dir),
+            timeout_ms,
+            max_rows,
+        };
+        let sets: Vec<duck::Dataset> = records
+            .iter()
+            .map(|d| duck::Dataset {
+                id: d.id.clone(),
+                location: d.location.clone(),
+            })
+            .collect();
+        if materialize == Some(true) {
+            return materialize_result(&state, &host, &opts, sets, &validated, &ids).await;
+        }
+        let out = duck::run(&opts, sets.clone(), validated.sql())
+            .await
+            .map_err(api)?;
+        if out.overflow {
+            if materialize == Some(false) {
+                return Err(api(QueryError::RowLimit(max_rows)));
+            }
+            return materialize_result(&state, &host, &opts, sets, &validated, &ids).await;
+        }
+        out
+    };
+    if out.overflow {
+        return Err(api(QueryError::RowLimit(max_rows)));
+    }
+
+    if format == "json" {
+        let rows = to_json_rows(&out.schema, &out.batches).map_err(api)?;
+        return Ok(Json(JsonResult {
+            columns: out
+                .schema
+                .fields()
+                .iter()
+                .map(|f| f.name().clone())
+                .collect(),
+            geometry_columns: out.geometry_columns.clone(),
+            row_count: rows.len(),
+            rows,
+        })
+        .into_response());
+    }
+    let body = to_ipc(&out.schema, &out.batches).map_err(api)?;
+    Ok((
+        [(header::CONTENT_TYPE, "application/vnd.apache.arrow.stream")],
+        body,
+    )
+        .into_response())
+}
+
+async fn materialize_result(
+    state: &AppState,
+    host: &str,
+    opts: &duck::Options,
+    sets: Vec<duck::Dataset>,
+    validated: &geo_query::Validated,
+    ids: &BTreeSet<String>,
+) -> Result<Response, ApiError> {
+    let cfg = &state.config;
+    let api = |e: QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
+    let id = format!("ds_{}", uuid::Uuid::new_v4().simple());
+    let m = duck::materialize(
+        opts,
+        sets,
+        validated.sql(),
+        PathBuf::from(&cfg.query_derived_dir),
+        format!("{id}.parquet"),
+    )
+    .await
+    .map_err(api)?;
+    let has_geometry = m
+        .columns
+        .iter()
+        .any(|(_, t)| t.to_ascii_uppercase().starts_with("GEOMETRY"));
+    let expires_at = rfc3339_in_days(cfg.query_derived_ttl_days);
+    let new = NewDataset {
+        id: id.clone(),
+        kind: if has_geometry {
+            Kind::Vector
+        } else {
+            Kind::Table
+        },
+        source: Source::Duckdb,
+        name: "Query result".into(),
+        location: m.path.to_string_lossy().to_string(),
+        geometry_ref: None,
+        crs_source: None,
+        schema: json!({ "columns": m.columns.iter().map(|(n, t)| json!({"name": n, "type": t.to_ascii_lowercase()})).collect::<Vec<_>>() }),
+        provenance: json!({ "derived_from": ids, "query": validated.sql() }),
+        owner_host: host.to_string(),
+        expires_at: Some(expires_at.clone()),
+        pinned: false,
+        // geo-server owns the file; OUG-8 moves managed files to S3.
+        managed: true,
+        row_count: Some(m.rows),
+        extent: None,
+        stats: None,
+    };
+    if let Err(e) = geo_registry::insert(&state.pool, &new).await {
+        let _ = std::fs::remove_file(&m.path);
+        return Err(internal(e));
+    }
+    Ok(Json(Materialized {
+        dataset_id: id,
+        row_count: m.rows,
+        expires_at,
+    })
+    .into_response())
+}
