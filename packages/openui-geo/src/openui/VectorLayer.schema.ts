@@ -170,10 +170,47 @@ const categoricalLayer = z
   .strict();
 
 /**
- * The VectorLayer props. A discriminated union on `scale`: numeric scales take breaks or classes,
- * a categorical scale takes categories, and each rejects the others.
+ * The rules: a discriminated union on `scale`. Numeric scales take breaks or classes, a categorical
+ * scale takes categories, and each rejects the others. The component re-runs this on every render.
  */
-export const vectorLayerProps = z.discriminatedUnion("scale", [sequentialLayer, divergingLayer, categoricalLayer]);
+export const vectorLayerRules = z.discriminatedUnion("scale", [sequentialLayer, divergingLayer, categoricalLayer]);
 
-export type VectorLayerProps = z.infer<typeof vectorLayerProps>;
 export const SCALE_KINDS = ["sequential", "diverging", "categorical"] as const;
+
+/**
+ * The props OpenUI and the contract see. OpenUI needs a plain object (it maps positional arguments
+ * onto its keys), so this is one object with every key; `superRefine` runs `vectorLayerRules`, so
+ * the same rules apply. The JSON Schema in the contract therefore does not show the `oneOf`.
+ */
+export const vectorLayerProps = z
+  .object({
+    // Required keys first, optional ones last, so a model can pass positional arguments and stop early.
+    id: common.id,
+    dataset: common.dataset,
+    colorBy: common.colorBy,
+    scale: z.enum(SCALE_KINDS).describe("Colour scale: sequential, diverging (centred on 0) or categorical"),
+    breaks: z
+      .array(z.number())
+      .min(3)
+      .max(7)
+      .optional()
+      .describe("Class boundaries, both outer ends included, ascending. Sequential: 3 to 6. Diverging: 3 to 7, with 0 among them. Use breaks or classes, not both"),
+    classes: z
+      .object({ count: z.number().int().min(2).max(5), min: z.number(), max: z.number() })
+      .strict()
+      .optional()
+      .describe("Equal-width classes: count (sequential 2 to 5; diverging 2 or 4), min and max (diverging: min = -max)"),
+    categories: categories.optional(),
+    filter: common.filter,
+    label: common.label,
+  })
+  .strict()
+  .superRefine((p, ctx) => {
+    const rules = vectorLayerRules.safeParse(p);
+    if (rules.success) return;
+    for (const issue of rules.error.issues) {
+      ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+    }
+  });
+
+export type VectorLayerProps = z.infer<typeof vectorLayerRules>;
