@@ -427,6 +427,7 @@ pub async fn remove(
     else {
         return Ok(Removal::Missing);
     };
+    let mut geometry: Option<String> = None;
     if d.kind == Kind::Boundary {
         if boundary::has_children(&mut tx, id).await? {
             return Ok(Removal::Blocked(Blocker::Children));
@@ -434,9 +435,19 @@ pub async fn remove(
         if !boundary::referenced_by(&mut tx, id).await?.is_empty() {
             return Ok(Removal::Blocked(Blocker::Referenced));
         }
+        geometry = sqlx::query_scalar("SELECT geometry_location FROM boundaries WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
     }
     if d.managed {
         store.remove(&d).await.map_err(RegistryError::Store)?;
+    }
+    // The local GeoParquet copy goes after the managed file, inside the transaction: if it cannot
+    // be removed, the record stays and the caller can retry.
+    if let Some(path) = geometry {
+        boundary_register::remove_geometry(&path).map_err(RegistryError::Store)?;
     }
     sqlx::query("DELETE FROM datasets WHERE id = $1")
         .bind(id)
