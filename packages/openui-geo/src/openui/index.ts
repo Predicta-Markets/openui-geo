@@ -1,7 +1,9 @@
 // OpenUI registration: defineComponent, Zod schemas and the geoComponents export.
 import { createLibrary, type DefinedComponent, type Library } from "@openuidev/react-lang";
-// Layer and control modules register themselves with `registerGeoChild` here, before GeoMap
-// is defined, so the GeoMap `children` union includes them.
+// Layer and control modules register themselves with `registerGeoChild` when imported, before
+// GeoMap is defined, so the GeoMap `children` union includes them. Keep these imports above GeoMap.
+import { MapLegend } from "./MapLegend";
+import { VectorLayer } from "./VectorLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
 import { registerGeoChild } from "./children";
@@ -13,7 +15,7 @@ registerGeoChild(PointLayerDefinition, "layer");
 
 /** Every geo component, ready to merge into a host's OpenUI library. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const geoComponents: DefinedComponent<any>[] = [PointLayerDefinition, defineGeoMap()];
+export const geoComponents: DefinedComponent<any>[] = [defineGeoMap(), VectorLayer, PointLayerDefinition, MapLegend];
 
 export interface GeoLibraryOptions {
   /** The host's own components, merged with the geo ones. */

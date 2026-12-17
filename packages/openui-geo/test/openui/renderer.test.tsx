@@ -62,9 +62,11 @@ describe("GeoMap through the OpenUI Renderer", () => {
   });
 
   it("reports a table inside the map", () => {
-    const h = show(`t = Table("x")\nroot = GeoMap([0, 20], 3, "light", [t])`);
-    // Layers are registered (PointLayer), so the children slot admits several components and
-    // OpenUI leaves it unchecked. GeoMap reports the problem itself, in its alert (see geomap-schema.test.tsx).
+    const errors: OpenUIError[][] = [];
+    const h = show(`t = Table("x")\nroot = GeoMap([0, 20], 3, "light", [t])`, (e) => errors.push(e));
+    // The geo layers are registered (VectorLayer, PointLayer), so the children slot admits several
+    // components and OpenUI leaves it unchecked. GeoMap reports the problem itself, in its alert
+    // (see geomap-schema.test.tsx).
     expect(h.querySelector('[role="alert"]')?.textContent).toContain('"Table" cannot go inside a map');
   });
 });

@@ -5,6 +5,7 @@ import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
 import { queryKey } from "./sql";
+import type { TileJson } from "./tilejson";
 
 export type Status = "idle" | "loading" | "success" | "error";
 export interface AsyncState<T> {
@@ -49,6 +50,12 @@ function useAsync<T>(enabled: boolean, key: string, load: () => Promise<T>): Asy
 export function useDataset(id: string | null | undefined): AsyncState<DatasetRecord> {
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|${id}`, () => client.getDataset(id as string));
+}
+
+/** The TileJSON for a vector dataset, by dataset ID. */
+export function useTileJson(id: string | null | undefined): AsyncState<TileJson> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|tilejson|${id}`, () => client.getTileJson(id as string));
 }
 
 export function useQuery(
