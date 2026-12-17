@@ -370,7 +370,7 @@ async fn url_in_another_allowlisted_bucket_is_read_from_that_bucket() {
     let mut host_config = config.clone();
     host_config.s3.bucket = Some(HOST_BUCKET.to_string());
     let host_store = s3_store(&host_config);
-    host_store.ensure_bucket().await.unwrap();
+    ensure_bucket(&config, HOST_BUCKET).await;
     let key = "maps/nairobi_wards_sample.geoparquet";
     put_test_object(
         &host_config,

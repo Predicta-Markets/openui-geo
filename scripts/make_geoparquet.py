@@ -1,4 +1,4 @@
-"""Write the synthetic fixtures: three Parquet files, plus a GeoJSON and an ASCII grid
+"""Write the synthetic fixtures: four Parquet files, plus a GeoJSON and an ASCII grid
 that make-fixtures.sh turns into PMTiles and a COG. Fixed seed, CC0.
 
 Usage: make_geoparquet.py OUT_DIR WORK_DIR
@@ -48,6 +48,18 @@ write_geo(out / "nairobi_wards_sample.geoparquet", pa.table({
     "ward_name": [w["ward_name"] for w in wards],
     "parent_pcode": [w["parent_pcode"] for w in wards],
     "geometry": [w["geometry"].wkb for w in wards],
+}), "Polygon")
+
+# Two parent polygons (counties) that the wards' parent_pcode values name: A covers the first two
+# columns of wards, B the last two. Drawn from the same grid, so no random numbers are used.
+counties = [
+    ("KE047A", "Sample county A", 0, 2),
+    ("KE047B", "Sample county B", 2, 4),
+]
+write_geo(out / "nairobi_counties_sample.geoparquet", pa.table({
+    "pcode": [c[0] for c in counties],
+    "county_name": [c[1] for c in counties],
+    "geometry": [box(LON0 + c0 * DLON, LAT0, LON0 + c1 * DLON, LAT0 + ROWS * DLAT).wkb for _, _, c0, c1 in counties],
 }), "Polygon")
 
 pts = []

@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 /// One configured host token. Tokens are secrets: `Debug` never prints them.
 #[derive(Clone, PartialEq, Eq)]
@@ -20,6 +21,9 @@ impl fmt::Debug for TokenEntry {
             .finish()
     }
 }
+
+/// Default largest boundary file, 256 MiB. Overridden by `GEO_BOUNDARY_MAX_BYTES`.
+pub const DEFAULT_BOUNDARY_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub struct S3Config {
@@ -73,6 +77,12 @@ pub struct Config {
     pub max_upload_bytes: u64,
     /// Each GDAL process is killed after this many seconds.
     pub gdal_timeout_secs: u64,
+    /// Work directory for uploads and fetched files; each request gets its own folder under it.
+    pub scratch_dir: PathBuf,
+    /// Largest boundary file accepted, in bytes.
+    pub boundary_max_bytes: u64,
+    /// Seconds allowed for one boundary fetch, GDAL run or upload.
+    pub ingest_timeout_secs: u64,
 }
 
 impl fmt::Debug for Config {
@@ -93,6 +103,9 @@ impl fmt::Debug for Config {
             .field("async_threshold_bytes", &self.async_threshold_bytes)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("gdal_timeout_secs", &self.gdal_timeout_secs)
+            .field("scratch_dir", &self.scratch_dir)
+            .field("boundary_max_bytes", &self.boundary_max_bytes)
+            .field("ingest_timeout_secs", &self.ingest_timeout_secs)
             .finish()
     }
 }
@@ -179,11 +192,16 @@ impl Config {
         let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
         let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
+        let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
+        let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
         if async_threshold_bytes > max_upload_bytes {
             problems.push(format!(
                 "GEO_ASYNC_THRESHOLD_BYTES ({async_threshold_bytes}) must not be greater than GEO_MAX_UPLOAD_BYTES ({max_upload_bytes})"
             ));
         }
+        let scratch_dir = get("GEO_SCRATCH_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("geo-server"));
 
         let expiry_interval_secs = match get("GEO_EXPIRY_INTERVAL_SECS") {
             None => 300,
@@ -270,7 +288,42 @@ impl Config {
             async_threshold_bytes,
             max_upload_bytes,
             gdal_timeout_secs,
+            scratch_dir,
+            boundary_max_bytes,
+            ingest_timeout_secs,
         })
+    }
+
+    /// Managed storage for tiles, when the bucket and both keys are set. Otherwise `None`, and
+    /// registrations that need storage answer 503.
+    pub fn managed_storage(&self) -> Option<geo_registry::S3Settings> {
+        Some(geo_registry::S3Settings {
+            endpoint_url: self.s3.endpoint_url.clone(),
+            bucket: self.s3.bucket.clone()?,
+            region: self.s3.region.clone().unwrap_or_else(|| "us-east-1".into()),
+            access_key_id: self.s3.access_key_id.clone()?,
+            secret_access_key: self.s3.secret_access_key.clone()?,
+        })
+    }
+
+    /// What a boundary registration needs: the database, GDAL and the fetch rules.
+    pub fn register_config(&self) -> geo_registry::boundary_register::RegisterConfig {
+        use geo_registry::boundary_fetch::FetchConfig;
+        use geo_registry::boundary_ingest::IngestConfig;
+        let timeout = std::time::Duration::from_secs(self.ingest_timeout_secs);
+        geo_registry::boundary_register::RegisterConfig {
+            ingest: IngestConfig {
+                database_url: self.database_url.clone(),
+                ogr2ogr: "ogr2ogr".into(),
+                timeout,
+            },
+            fetch: FetchConfig {
+                allowed_prefixes: self.allowed_source_prefixes.clone(),
+                s3: self.managed_storage(),
+                max_bytes: self.boundary_max_bytes,
+                timeout,
+            },
+        }
     }
 }
 
@@ -418,6 +471,40 @@ mod tests {
         assert!(c.cors_origins.is_empty());
         assert_eq!(c.tokens[0].host, "default");
         assert_eq!(c.expiry_interval_secs, 300);
+    }
+
+    #[test]
+    fn config_reads_boundary_ingest_settings() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.boundary_max_bytes, 256 * 1024 * 1024);
+        assert_eq!(c.ingest_timeout_secs, 600);
+        assert!(c.scratch_dir.ends_with("geo-server"));
+        assert!(c.managed_storage().is_none(), "no bucket or keys set");
+
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_BOUNDARY_MAX_BYTES", "4194304"));
+        pairs.push(("GEO_INGEST_TIMEOUT", "30"));
+        pairs.push(("GEO_SCRATCH_DIR", "/srv/scratch"));
+        pairs.push(("GEO_S3_BUCKET", "openui-geo"));
+        pairs.push(("AWS_ACCESS_KEY_ID", "k"));
+        pairs.push(("AWS_SECRET_ACCESS_KEY", "s"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.boundary_max_bytes, 4 * 1024 * 1024);
+        assert_eq!(c.ingest_timeout_secs, 30);
+        assert_eq!(c.scratch_dir, std::path::PathBuf::from("/srv/scratch"));
+        let s = c.managed_storage().expect("bucket and keys set");
+        assert_eq!(
+            (s.bucket.as_str(), s.region.as_str()),
+            ("openui-geo", "us-east-1")
+        );
+    }
+
+    #[test]
+    fn config_rejects_a_zero_boundary_limit() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_BOUNDARY_MAX_BYTES", "0"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_BOUNDARY_MAX_BYTES"));
     }
 
     #[test]

@@ -4,23 +4,45 @@
 //! that came from a request (that is `geo-query`'s job), and it never reads dataset rows:
 //! brief inputs are stored on the record at registration.
 
+pub mod boundary;
+pub mod boundary_fetch;
+pub mod boundary_ingest;
+pub mod boundary_register;
 pub mod brief;
 pub mod jobs;
 pub mod s3;
 
-pub use s3::{MANAGED_PREFIX, S3FileStore};
+pub use s3::{MANAGED_PREFIX, S3FileStore, S3Settings};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
+pub use boundary::{Boundary, BoundarySpec, CodeRow, NewBoundary};
+
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
+    /// The request is not valid; the message says what to change. Maps to 400.
     #[error("{0}")]
     Invalid(String),
+    /// The change clashes with existing state. Maps to 409.
+    #[error("{0}")]
+    Conflict(String),
+    /// A referenced record does not exist or is not visible to the caller. Maps to 404.
+    #[error("{0}")]
+    NotFound(String),
+    /// A file is larger than the configured limit. Maps to 413.
+    #[error("{0}")]
+    TooLarge(String),
+    /// A dependency is not configured or did not answer in time. Maps to 503.
+    #[error("{0}")]
+    Unavailable(String),
+    /// Managed storage failed. The message is for logs, not for callers.
+    #[error("managed storage: {0}")]
+    Store(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,13 +166,25 @@ pub struct NewDataset {
 
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS"Z"'"#;
 
-fn columns() -> String {
+/// The dataset columns, optionally qualified with a table alias such as `d.`.
+fn columns_of(t: &str) -> String {
     format!(
-        "id, kind, source, name, location, tiles_path, geometry_ref, crs_source, schema, provenance, \
-         owner_host, to_char(expires_at AT TIME ZONE 'UTC', {TS}) AS expires_at, pinned, managed, \
-         row_count, extent, stats, to_char(created_at AT TIME ZONE 'UTC', {TS}) AS created_at"
+        "{t}id, {t}kind, {t}source, {t}name, {t}location, {t}tiles_path, {t}geometry_ref, \
+         {t}crs_source, {t}schema, {t}provenance, {t}owner_host, \
+         to_char({t}expires_at AT TIME ZONE 'UTC', {TS}) AS expires_at, \
+         {t}pinned, {t}managed, {t}row_count, {t}extent, {t}stats, \
+         to_char({t}created_at AT TIME ZONE 'UTC', {TS}) AS created_at"
     )
 }
+
+fn columns() -> String {
+    columns_of("")
+}
+
+/// The visibility rule: a host sees datasets it owns and datasets granted to it. Every list
+/// and every read goes through this predicate (`d` is the datasets alias, `$1` the host).
+pub(crate) const VISIBLE_TO_HOST: &str = "(d.owner_host = $1 OR EXISTS \
+     (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND g.host = $1))";
 
 fn from_row(r: &PgRow) -> Result<Dataset, sqlx::Error> {
     let bad = |what: &str, v: String| sqlx::Error::Decode(format!("unknown {what} {v:?}").into());
@@ -178,7 +212,11 @@ fn from_row(r: &PgRow) -> Result<Dataset, sqlx::Error> {
     })
 }
 
-pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {
+/// The insert of one dataset row, inside a transaction the caller owns.
+pub(crate) async fn insert_row(
+    conn: &mut sqlx::PgConnection,
+    d: &NewDataset,
+) -> Result<Dataset, RegistryError> {
     if !d.id.starts_with(d.kind.id_prefix()) {
         return Err(RegistryError::Invalid(format!(
             "a {} dataset id must start with {}",
@@ -210,9 +248,19 @@ pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryEr
         .bind(d.row_count)
         .bind(&d.extent)
         .bind(&d.stats)
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await?;
     Ok(from_row(&row)?)
+}
+
+pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {
+    let mut tx = pool.begin().await?;
+    if let Some(geometry_ref) = &d.geometry_ref {
+        boundary::validate_join(&mut tx, geometry_ref, &d.schema, &d.owner_host).await?;
+    }
+    let out = insert_row(&mut tx, d).await?;
+    tx.commit().await?;
+    Ok(out)
 }
 
 /// Fetch a record without any visibility check. Callers must check `can_read`.
@@ -230,11 +278,10 @@ pub async fn list(
     owner: Option<&str>,
 ) -> Result<Vec<Dataset>, RegistryError> {
     let sql = format!(
-        "SELECT {} FROM datasets d WHERE (d.owner_host = $1 OR EXISTS \
-         (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND g.host = $1)) \
+        "SELECT {} FROM datasets d WHERE {VISIBLE_TO_HOST} \
          AND ($2::text IS NULL OR d.kind = $2) AND ($3::text IS NULL OR d.owner_host = $3) \
          ORDER BY d.created_at, d.id",
-        columns()
+        columns_of("d.")
     );
     let rows = sqlx::query(&sql)
         .bind(host)
@@ -304,21 +351,31 @@ pub enum GetError {
     Failed(String),
 }
 
-/// Stored files of managed datasets: removal on delete and expiry, and the object writes and reads
-/// that registration needs. Stores that keep no files use the defaults, which refuse.
+/// Managed file storage: writes the files of a registration, reads registered `s3://` sources,
+/// and removes files on delete or expiry. Stores that keep no files use the defaults, which refuse.
 #[async_trait::async_trait]
 pub trait FileStore: Send + Sync {
-    /// Remove the managed files of a dataset (`location` and `tiles_path`, when set).
+    /// Removes the stored files of a managed dataset (`location` and `tiles_path`, when set).
     async fn remove(&self, dataset: &Dataset) -> Result<(), String>;
 
-    /// Store the local file at `path` under `key` and return its `s3://` location.
-    /// Remove objects by `s3://` location (used to undo a failed registration).
-    async fn remove_locations(&self, _locations: &[String]) -> Result<(), String> {
-        Ok(())
+    /// Stores the local file at `path` under `key` and returns its `s3://` location.
+    async fn put(&self, _key: &str, _path: &std::path::Path) -> Result<String, RegistryError> {
+        Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
     }
 
+    /// Deletes an object stored by `put`, named by its location.
+    async fn remove_location(&self, _location: &str) -> Result<(), RegistryError> {
+        Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
+    }
+
+    /// Stores a dataset file under `key`, which must start with [`MANAGED_PREFIX`].
     async fn put_file(&self, _key: &str, _path: &std::path::Path) -> Result<String, String> {
         Err("this file store keeps no files".into())
+    }
+
+    /// Removes objects by `s3://` location (used to undo a failed registration).
+    async fn remove_locations(&self, _locations: &[String]) -> Result<(), String> {
+        Ok(())
     }
 
     /// Copy the object at `location` (an `s3://` URL) into `path`. Fails when it is larger than
@@ -334,6 +391,9 @@ pub trait FileStore: Send + Sync {
         ))
     }
 }
+
+/// Said when a registration needs managed storage that is not configured.
+pub const NOT_CONFIGURED: &str = "managed storage is not configured: set GEO_S3_ENDPOINT_URL, GEO_S3_BUCKET, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
 
 /// A store that only logs, used until managed storage exists.
 pub struct LoggingFileStore;
@@ -365,6 +425,76 @@ pub async fn expired_ids(pool: &PgPool) -> Result<Vec<String>, RegistryError> {
     .await?)
 }
 
+/// What `remove` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    /// No such dataset, or (for expiry) it is not expired or is pinned.
+    Missing,
+    /// A dependent record still needs it; nothing was removed.
+    Blocked(Blocker),
+}
+
+/// Why a dataset cannot be removed yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocker {
+    /// A boundary has child boundaries that name it as their parent.
+    Children,
+    /// A dataset's `geometry_ref` names this boundary.
+    Referenced,
+}
+
+/// Remove a dataset: its managed file first, then its record, in one transaction.
+///
+/// The row is locked (`FOR UPDATE`) before the dependency checks, so a child boundary or a
+/// new reference cannot land between the check and the delete. The file is removed inside the
+/// transaction: if removal fails, the record stays and the caller can retry. With
+/// `expired_only`, the row must still be expired and unpinned when it is locked.
+pub async fn remove(
+    pool: &PgPool,
+    store: &dyn FileStore,
+    id: &str,
+    expired_only: bool,
+) -> Result<Removal, RegistryError> {
+    let mut tx = pool.begin().await?;
+    let cond = if expired_only {
+        " AND expires_at IS NOT NULL AND expires_at < now() AND NOT pinned"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT {} FROM datasets WHERE id = $1{cond} FOR UPDATE",
+        columns()
+    );
+    let Some(d) = sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .as_ref()
+        .map(from_row)
+        .transpose()?
+    else {
+        return Ok(Removal::Missing);
+    };
+    if d.kind == Kind::Boundary {
+        if boundary::has_children(&mut tx, id).await? {
+            return Ok(Removal::Blocked(Blocker::Children));
+        }
+        if !boundary::referenced_by(&mut tx, id).await?.is_empty() {
+            return Ok(Removal::Blocked(Blocker::Referenced));
+        }
+    }
+    if d.managed {
+        store.remove(&d).await.map_err(RegistryError::Store)?;
+    }
+    sqlx::query("DELETE FROM datasets WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Removal::Removed)
+}
+
 /// Remove expired, unpinned datasets. Files are removed only for `managed` rows; if a file
 /// cannot be removed the record stays, so the next run retries. Returns the removed IDs.
 pub async fn purge_expired(
@@ -373,23 +503,16 @@ pub async fn purge_expired(
 ) -> Result<Vec<String>, RegistryError> {
     let mut removed = Vec::new();
     for id in expired_ids(pool).await? {
-        let Some(d) = get(pool, &id).await? else {
-            continue;
-        };
-        if d.managed
-            && let Err(e) = store.remove(&d).await
-        {
-            tracing::warn!(id = %id, error = %e, "could not remove managed file; keeping record");
-            continue;
-        }
-        // Re-check in the delete: a pin may have landed since the select.
-        let r =
-            sqlx::query("DELETE FROM datasets WHERE id = $1 AND NOT pinned AND expires_at < now()")
-                .bind(&id)
-                .execute(pool)
-                .await?;
-        if r.rows_affected() > 0 {
-            removed.push(id);
+        match remove(pool, store, &id, true).await {
+            Ok(Removal::Removed) => removed.push(id),
+            Ok(Removal::Blocked(b)) => {
+                tracing::info!(id = %id, blocker = ?b, "expired dataset still needed; keeping it");
+            }
+            Ok(Removal::Missing) => {}
+            Err(RegistryError::Store(e)) => {
+                tracing::warn!(id = %id, error = %e, "could not remove managed file; keeping record");
+            }
+            Err(e) => return Err(e),
         }
     }
     Ok(removed)

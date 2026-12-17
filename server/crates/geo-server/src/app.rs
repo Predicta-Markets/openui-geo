@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::DefaultBodyLimit;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -16,6 +15,7 @@ use tower_http::trace::TraceLayer;
 use utoipa::{OpenApi, ToSchema};
 
 use crate::auth::{self, Authenticator};
+use crate::boundaries;
 use crate::config::Config;
 use crate::datasets;
 use crate::error::ApiError;
@@ -122,7 +122,11 @@ async fn not_found() -> ApiError {
 }
 
 /// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-fn route_table(max_upload_bytes: usize) -> Vec<(&'static str, MethodRouter<AppState>)> {
+/// `max_upload_bytes` and `boundary_max_bytes` are the body limits of the two upload routes.
+fn route_table(
+    max_upload_bytes: usize,
+    boundary_max_bytes: usize,
+) -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
@@ -140,6 +144,12 @@ fn route_table(max_upload_bytes: usize) -> Vec<(&'static str, MethodRouter<AppSt
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        (
+            "/v1/boundaries",
+            get(boundaries::list)
+                .post(boundaries::register)
+                .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
         ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
@@ -148,7 +158,7 @@ fn route_table(max_upload_bytes: usize) -> Vec<(&'static str, MethodRouter<AppSt
 }
 
 pub fn route_paths() -> Vec<&'static str> {
-    route_table(usize::MAX)
+    route_table(usize::MAX, usize::MAX)
         .into_iter()
         .map(|(p, _)| p)
         .collect()
@@ -208,7 +218,10 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table(state.config.max_upload_bytes as usize) {
+    for (path, handler) in route_table(
+        state.config.max_upload_bytes as usize,
+        state.config.boundary_max_bytes as usize,
+    ) {
         router = router.route(path, handler);
     }
     router

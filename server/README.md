@@ -27,7 +27,10 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SERVER_BIND` | required | For example `0.0.0.0:8080`. |
 | `GEO_SERVER_TOKEN` | required | Comma-separated tokens, see below. |
 | `GEO_DATABASE_URL` | required | Postgres with PostGIS. |
-| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed dataset files live in `GEO_S3_BUCKET`. Setting the bucket requires both keys. |
+| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage in `GEO_S3_BUCKET`: dataset files under `datasets/`, boundary tiles under `boundaries/`. Setting the bucket requires both keys; without the bucket, registrations that store files answer 503. The endpoint is operator configuration and is never taken from a request. |
+| `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
+| `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
+| `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
 | `GEO_RASTER_URL` | unset | Base URL of the TiTiler sidecar used by the tile proxy, for example `http://localhost:8081`. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; TileJSON answers 503 naming this setting while it is unset. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |

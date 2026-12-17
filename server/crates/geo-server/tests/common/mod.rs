@@ -66,14 +66,44 @@ pub fn router_with_pool(
 
 /// The S3 store of this run, as the server builds it from its config.
 pub fn s3_store(config: &Config) -> geo_registry::S3FileStore {
-    let s3 = &config.s3;
-    geo_registry::S3FileStore::new(
-        s3.bucket.as_deref().expect("GEO_S3_BUCKET is set"),
-        s3.endpoint_url.as_deref(),
-        s3.region.as_deref().unwrap_or("us-east-1"),
-        s3.access_key_id.as_deref().unwrap_or_default(),
-        s3.secret_access_key.as_deref().unwrap_or_default(),
-    )
+    let settings = config
+        .managed_storage()
+        .expect("GEO_S3_BUCKET and keys are set");
+    geo_registry::S3FileStore::new(settings).expect("S3 client")
+}
+
+/// Create `bucket` on the run's S3 store if it does not exist yet. Operators create buckets;
+/// `object_store` cannot, so tests use the AWS SDK for this one call.
+pub async fn ensure_bucket(config: &Config, bucket: &str) {
+    use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+    let s = config
+        .managed_storage()
+        .expect("GEO_S3_BUCKET and keys are set");
+    let mut conf = aws_sdk_s3::Config::builder()
+        .behavior_version(BehaviorVersion::latest())
+        .region(Region::new(s.region.clone()))
+        .credentials_provider(Credentials::new(
+            &s.access_key_id,
+            &s.secret_access_key,
+            None,
+            None,
+            "geo-server-tests",
+        ))
+        .force_path_style(true);
+    if let Some(url) = &s.endpoint_url {
+        conf = conf.endpoint_url(url);
+    }
+    let client = aws_sdk_s3::Client::from_conf(conf.build());
+    if client.head_bucket().bucket(bucket).send().await.is_ok() {
+        return;
+    }
+    if let Err(e) = client.create_bucket().bucket(bucket).send().await {
+        // Another test may have created it in the meantime.
+        assert!(
+            client.head_bucket().bucket(bucket).send().await.is_ok(),
+            "create bucket {bucket} failed: {e}"
+        );
+    }
 }
 
 pub fn router() -> Router {
@@ -113,6 +143,8 @@ pub fn assert_error_shape(bytes: &[u8], code: &str) {
 /// A throwaway migrated database; call `drop_db` at the end.
 pub struct TestDb {
     pub pool: sqlx::PgPool,
+    /// The URL of this test's database, as the server would use it.
+    pub url: String,
     admin_url: String,
     name: String,
 }
@@ -136,6 +168,7 @@ impl TestDb {
         geo_server::db::migrate(&pool).await.unwrap();
         Self {
             pool,
+            url: format!("{base}/{name}"),
             admin_url,
             name,
         }

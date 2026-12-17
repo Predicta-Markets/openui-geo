@@ -28,6 +28,8 @@ impl Modify for BearerAuth {
         crate::datasets::brief,
         crate::datasets::create,
         crate::jobs::get_one,
+        crate::boundaries::register,
+        crate::boundaries::list,
         crate::raster::tile,
         crate::raster::tilejson,
     ),
@@ -40,6 +42,8 @@ impl Modify for BearerAuth {
         crate::datasets::JobAccepted,
         crate::datasets::UrlRegistration,
         crate::jobs::JobView,
+        crate::boundaries::BoundaryLines,
+        crate::boundaries::BoundaryLine,
     )),
     modifiers(&BearerAuth)
 )]

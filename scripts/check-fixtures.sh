@@ -4,7 +4,7 @@ set -eu
 DIR=${1:-testdata}
 fail() { echo "check-fixtures: $*" >&2; exit 1; }
 
-for f in nairobi_wards_sample.geoparquet stages_sample.geoparquet wards_sample.pmtiles rainfall_sample.tif projection_sample.parquet; do
+for f in nairobi_wards_sample.geoparquet nairobi_counties_sample.geoparquet stages_sample.geoparquet wards_sample.pmtiles rainfall_sample.tif projection_sample.parquet; do
   [ -f "$DIR/$f" ] || fail "missing $f"
   [ "$(wc -c < "$DIR/$f")" -lt 2097152 ] || fail "$f is 2 MB or more"
 done
@@ -26,6 +26,13 @@ if w.num_rows != 12: fail("wards: expected 12 rows")
 for c in ("pcode", "ward_name", "parent_pcode", "geometry"):
     if c not in w.column_names: fail("wards: missing " + c)
 if b"geo" not in (w.schema.metadata or {}): fail("wards: no geo metadata")
+
+c = pq.read_table(f"{d}/nairobi_counties_sample.geoparquet")
+if c.num_rows != 2: fail("counties: expected 2 rows")
+for col in ("pcode", "county_name", "geometry"):
+    if col not in c.column_names: fail("counties: missing " + col)
+if {r["pcode"] for r in c.to_pylist()} != {r["parent_pcode"] for r in w.to_pylist()}:
+    fail("counties: pcodes must equal the wards' parent_pcode values")
 
 s = pq.read_table(f"{d}/stages_sample.geoparquet")
 if not 480 <= s.num_rows <= 520: fail("stages: expected about 500 rows")

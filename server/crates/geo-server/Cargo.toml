@@ -33,10 +33,13 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
-aws-sdk-s3.workspace = true
 reqwest.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
 async-trait = "0.1"
+# Tests only: creates a second bucket on rustfs (object_store cannot create buckets).
+aws-sdk-s3 = "1"
+object_store = { version = "0.12", default-features = false, features = ["aws"] }
+tempfile = "3"

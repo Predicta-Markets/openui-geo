@@ -1,5 +1,6 @@
 pub mod app;
 pub mod auth;
+pub mod boundaries;
 pub mod cli;
 pub mod config;
 pub mod datasets;
@@ -24,14 +25,10 @@ pub async fn serve(config: Config) -> Result<(), String> {
         .map_err(|e| format!("cannot connect to the database: {e}"))?;
     let bind = config.bind;
     let interval = config.expiry_interval_secs;
-    let store: Arc<dyn geo_registry::FileStore> = match config.s3.bucket.as_deref() {
-        Some(bucket) => Arc::new(geo_registry::S3FileStore::new(
-            bucket,
-            config.s3.endpoint_url.as_deref(),
-            config.s3.region.as_deref().unwrap_or("us-east-1"),
-            config.s3.access_key_id.as_deref().unwrap_or_default(),
-            config.s3.secret_access_key.as_deref().unwrap_or_default(),
-        )),
+    let store: Arc<dyn geo_registry::FileStore> = match config.managed_storage() {
+        Some(settings) => {
+            Arc::new(geo_registry::S3FileStore::new(settings).map_err(|e| e.to_string())?)
+        }
         None => Arc::new(geo_registry::LoggingFileStore),
     };
     // Jobs run in this process, so any job still `running` was lost with the last one.
@@ -39,6 +36,17 @@ pub async fn serve(config: Config) -> Result<(), String> {
         Ok(0) => {}
         Ok(n) => tracing::warn!(count = n, "failed jobs interrupted by a restart"),
         Err(e) => return Err(format!("cannot clear interrupted jobs: {e}")),
+    }
+    // A crash during an earlier registration can leave scratch tables; drop the stale ones first.
+    match geo_registry::boundary_ingest::sweep_scratch(&pool).await {
+        Ok(dropped) if !dropped.is_empty() => {
+            tracing::info!(
+                count = dropped.len(),
+                "dropped stale boundary scratch tables"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "could not sweep boundary scratch tables"),
     }
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let expiry = (interval > 0).then(|| {
