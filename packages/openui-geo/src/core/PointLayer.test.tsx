@@ -118,6 +118,30 @@ describe("PointLayer", () => {
     expect(tip?.textContent).toMatch(/registrations: \d+/);
   });
 
+  it("rebuilds the deck layer when radiusRange or tooltip change after loading", async () => {
+    const f = vi.fn(async () => fixture("stages_sample.arrow"));
+    const props = { id: "p", dataset: "ds_stages_sample", radiusBy: "registrations" };
+    const tree = (extra: object) =>
+      createElement(
+        GeoProvider,
+        { endpoint: "http://geo.test", fetch: f as never },
+        createElement(GeoMap, null, createElement(PointLayer, { ...props, ...extra })),
+      );
+    const { root } = await mount(createElement(PointLayer, props), f as never);
+    await vi.waitFor(() => expect(layer()?.props.data.length).toBe(500));
+    const radii = () => Array.from(layer()!.props.data.attributes.getRadius!.value as Float32Array);
+    const before = radii();
+    expect(Math.max(...before)).toBeLessThanOrEqual(16);
+    expect(layer()!.props.pickable).toBe(false);
+
+    await act(async () => root.render(tree({ radiusRange: [40, 80], tooltip: ["stage_id"] })));
+    const after = radii();
+    expect(Math.min(...after)).toBeGreaterThanOrEqual(40);
+    expect(after).not.toEqual(before);
+    expect(layer()!.props.pickable).toBe(true);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it("reports loading, then a server error inline", async () => {
     const f = vi.fn(async () => jsonError("query_rejected", "Only SELECT is allowed"));
     const { host } = await mount(createElement(PointLayer, { id: "p", query: "DELETE FROM x" }), f as never);

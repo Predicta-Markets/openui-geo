@@ -93,32 +93,36 @@ export function PointLayer(props: PointLayerProps) {
     [pd, radiusBy, radiusRange[0], radiusRange[1], colorBy, missing.length],
   );
 
-  useRegisterLayer({
-    id,
-    kind: "deck",
-    create: () =>
-      new ScatterplotLayer({
-        id,
-        data: attrs
-          ? {
-              length: attrs.length,
-              attributes: {
-                getPosition: { value: attrs.positions, size: 2 },
-                getRadius: { value: attrs.radii, size: 1 },
-                getFillColor: { value: attrs.colors, size: 4 },
-              },
-            }
-          : { length: 0, attributes: {} },
-        radiusUnits: "pixels",
-        stroked: true,
-        lineWidthUnits: "pixels",
-        getLineWidth: 1,
-        getLineColor: [255, 255, 255, 255],
-        pickable: tooltip.length > 0,
-        onHover: (info: { index: number; x: number; y: number }) =>
-          setHover(info.index >= 0 ? { index: info.index, x: info.x, y: info.y } : null),
-      }),
-  });
+  const pickable = tooltip.length > 0;
+  useRegisterLayer(
+    {
+      id,
+      kind: "deck",
+      create: () =>
+        new ScatterplotLayer({
+          id,
+          data: attrs
+            ? {
+                length: attrs.length,
+                attributes: {
+                  getPosition: { value: attrs.positions, size: 2 },
+                  getRadius: { value: attrs.radii, size: 1 },
+                  getFillColor: { value: attrs.colors, size: 4 },
+                },
+              }
+            : { length: 0, attributes: {} },
+          radiusUnits: "pixels",
+          stroked: true,
+          lineWidthUnits: "pixels",
+          getLineWidth: 1,
+          getLineColor: [255, 255, 255, 255],
+          pickable,
+          onHover: (info: { index: number; x: number; y: number }) =>
+            setHover(info.index >= 0 ? { index: info.index, x: info.x, y: info.y } : null),
+        }),
+    },
+    [attrs, pickable],
+  );
 
   const tooltipRows = hover && pd && tooltip.length > 0 ? readTooltip(pd, hover.index, tooltip) : undefined;
   return (

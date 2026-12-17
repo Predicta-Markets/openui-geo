@@ -71,6 +71,15 @@ export class LayerRegistry {
 
   statuses = (): ReadonlyMap<string, LayerStatus> => this.statusSnapshot;
 
+  /**
+   * Ask subscribers to rebuild a registered layer whose inputs changed (for example new sizes or
+   * a tooltip). The stack itself is unchanged, so the snapshot stays the same object.
+   */
+  invalidate(id: string): void {
+    if (!this.entries.has(id)) return;
+    this.listeners.forEach((fn) => fn());
+  }
+
   stack(): readonly StackItem[] {
     return this.snapshot;
   }
@@ -131,8 +140,11 @@ export function useReportLayerStatus(id: string, status: LayerStatus | undefined
   }, [registry, id, status?.status, status?.component, status?.dataset, status?.error?.code, status?.error?.message]);
 }
 
-/** Register a layer with the enclosing GeoMap for as long as the caller is mounted. */
-export function useRegisterLayer(reg: LayerRegistration): void {
+/**
+ * Register a layer with the enclosing GeoMap for as long as the caller is mounted. When any value
+ * in `deps` changes, the map rebuilds the layer from the latest `create`.
+ */
+export function useRegisterLayer(reg: LayerRegistration, deps: readonly unknown[] = []): void {
   const { registry } = useGeoMapContext();
   const latest = useRef(reg);
   latest.current = reg;
@@ -146,4 +158,13 @@ export function useRegisterLayer(reg: LayerRegistration): void {
       }),
     [registry, reg.id, reg.kind, reg.order],
   );
+  const mounted = useRef(false);
+  useEffect(() => {
+    // Registration already triggers a build; only later changes need an explicit rebuild.
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    registry.invalidate(reg.id);
+  }, [registry, reg.id, ...deps]);
 }
