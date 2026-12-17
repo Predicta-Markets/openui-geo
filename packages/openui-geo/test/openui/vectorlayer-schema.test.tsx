@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DATASET_ID } from "../../src/openui/ids";
-import { vectorLayerProps } from "../../src/openui/VectorLayer.schema";
+import { vectorLayerProps, vectorLayerRules } from "../../src/openui/VectorLayer.schema";
 
 const sequential = {
   id: "density",
@@ -186,6 +186,24 @@ describe("VectorLayer schema", () => {
       expect(parse(sequential, { filter: { column: "pop", op: "in", value: [1, 2] } }).success).toBe(true);
       expect(parse(sequential, { filter: { column: "pop", op: "in", value: [2.5] } }).success).toBe(false);
       expect(parse(sequential, { filter: { column: "pop", op: "in", value: [1, 2.5] } }).success).toBe(false);
+    });
+
+    it("rejects repeated values in an in list (MapLibre match labels must be unique)", () => {
+      for (const value of [["a", "a"], [1, 1]]) {
+        const out = parse(sequential, { filter: { column: "pcode", op: "in", value } });
+        expect(out.success, JSON.stringify(value)).toBe(false);
+        expect(out.success ? [] : out.error.issues.map((i) => [i.path.join("."), i.message])).toContainEqual([
+          "filter.value",
+          "List values must be unique",
+        ]);
+      }
+      expect(parse(sequential, { filter: { column: "pcode", op: "in", value: ["a", "b"] } }).success).toBe(true);
+      expect(parse(sequential, { filter: { column: "pop", op: "in", value: [1, 2] } }).success).toBe(true);
+    });
+
+    it("rejects repeated in-list values in the component's re-check too", () => {
+      const out = vectorLayerRules.safeParse({ ...sequential, filter: { column: "pcode", op: "in", value: ["a", "a"] } });
+      expect(out.success).toBe(false);
     });
 
     it("keeps a string that looks like an expression as a plain literal", () => {

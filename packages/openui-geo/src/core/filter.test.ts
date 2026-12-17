@@ -23,6 +23,17 @@ describe("filterExpression", () => {
     ]);
   });
 
+  it("drops repeated list values so match labels stay unique", () => {
+    expect(filterExpression({ column: "pcode", op: "in", value: ["a", "b", "a"] })).toEqual([
+      "match",
+      ["get", "pcode"],
+      ["a", "b"],
+      true,
+      false,
+    ]);
+    expect(filterExpression({ column: "pop", op: "in", value: [1, 1] })).toEqual(["match", ["get", "pop"], [1], true, false]);
+  });
+
   it("keeps a string that looks like an expression as a literal", () => {
     expect(filterExpression({ column: "pcode", op: "eq", value: "['get','x']" })).toEqual([
       "==",

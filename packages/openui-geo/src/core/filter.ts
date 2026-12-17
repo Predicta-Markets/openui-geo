@@ -23,7 +23,8 @@ export function filterExpression(f: VectorFilter): unknown[] {
   const value = f.value;
   if (f.op === "in") {
     if (!Array.isArray(value)) throw new TypeError("`in` takes a list of values");
-    return ["match", ["get", f.column], value, true, false];
+    // MapLibre's `match` rejects repeated labels; drop repeats so a duplicate never reaches addLayer.
+    return ["match", ["get", f.column], [...new Set(value)], true, false];
   }
   if (Array.isArray(value)) throw new TypeError(`\`${f.op}\` takes one value`);
   return [COMPARE[f.op], ["get", f.column], value];

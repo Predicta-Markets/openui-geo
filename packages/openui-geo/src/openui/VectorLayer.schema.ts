@@ -49,6 +49,10 @@ export const filterSchema = z
     if (Array.isArray(f.value) && new Set(f.value.map((v) => typeof v)).size > 1) {
       ctx.addIssue({ code: "custom", path: ["value"], message: "A list holds only strings or only numbers" });
     }
+    // MapLibre's `match` rejects a repeated label, so a list must not repeat a value.
+    if (Array.isArray(f.value) && new Set<string | number>(f.value).size !== f.value.length) {
+      ctx.addIssue({ code: "custom", path: ["value"], message: "List values must be unique" });
+    }
     if (["lt", "lte", "gt", "gte"].includes(f.op) && typeof f.value === "boolean") {
       ctx.addIssue({ code: "custom", path: ["value"], message: "Use a number or a string to compare" });
     }
