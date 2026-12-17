@@ -401,6 +401,75 @@ async fn non_wgs84_and_non_polygon_files_are_refused() {
     db.drop().await;
 }
 
+/// An OGR VRT that, if GDAL opened it, would run its own SQL on the server's database with the
+/// server's credentials. The SQL bumps a sequence, so the test can tell whether it ran.
+fn hostile_vrt(db: &TestDb) -> String {
+    let url = reqwest::Url::parse(&db.url).unwrap();
+    let dsn = format!(
+        "PG:host={} port={} dbname={} user={}",
+        url.host_str().unwrap(),
+        url.port().unwrap_or(5432),
+        url.path().trim_start_matches('/'),
+        url.username()
+    );
+    format!(
+        r#"<OGRVRTDataSource><OGRVRTLayer name="leak"><SrcDataSource>{dsn}</SrcDataSource><SrcSQL>SELECT nextval('vrt_marker')::text AS pcode, ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))', 4326) AS geom</SrcSQL></OGRVRTLayer></OGRVRTDataSource>"#
+    )
+}
+
+#[tokio::test]
+async fn an_uploaded_vrt_that_queries_postgis_is_refused_and_runs_no_sql() {
+    let db = TestDb::new().await;
+    sqlx::query("CREATE SEQUENCE vrt_marker")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300)).ingest;
+    let vrt = hostile_vrt(&db);
+
+    // Saved with no extension (an upload whose name is not a known format): refused unopened.
+    let bare = dir.path().join("upload");
+    std::fs::write(&bare, &vrt).unwrap();
+    let err = boundary_ingest::ingest(&db.pool, &cfg, &bare, &ingest_spec("pcode"), dir.path())
+        .await
+        .unwrap_err();
+    let RegistryError::Invalid(m) = err else {
+        panic!("expected Invalid, got {err:?}")
+    };
+    assert!(m.contains("boundary files must be"), "{m}");
+
+    // Named as GeoJSON: GDAL reads it as GeoJSON only, and it is not valid GeoJSON.
+    for name in [
+        "upload.geojson",
+        "upload.gpkg",
+        "upload.fgb",
+        "upload.parquet",
+    ] {
+        let disguised = dir.path().join(name);
+        std::fs::write(&disguised, &vrt).unwrap();
+        let err = boundary_ingest::ingest(
+            &db.pool,
+            &cfg,
+            &disguised,
+            &ingest_spec("pcode"),
+            dir.path(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, RegistryError::Invalid(_)), "{name}: {err:?}");
+    }
+
+    // The VRT's SQL never ran: the sequence was never advanced.
+    let called: bool = sqlx::query_scalar("SELECT is_called FROM vrt_marker")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(!called, "GDAL ran the VRT's SQL");
+    assert_eq!(scratch_tables(&db.pool).await, 0);
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn a_slow_gdal_run_is_stopped_at_the_timeout() {
     let db = TestDb::new().await;

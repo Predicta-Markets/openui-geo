@@ -6,6 +6,12 @@
 //! names read from the table's own columns. A field name from the request is never concatenated
 //! into SQL; it must first be found in that list. The PostGIS password goes to GDAL through
 //! `PGPASSWORD`, never on the command line.
+//!
+//! GDAL opens a file the host chose, with the server's database password in its environment, so
+//! the input driver is pinned from the file's extension (`-if`) and never guessed from its
+//! content: an OGR VRT (which can name a `PG:` source with its own SQL, or a `/vsicurl/` URL) is
+//! never opened. As a second wall, every GDAL run has the VRT drivers skipped and network reads
+//! switched off.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -180,6 +186,38 @@ fn tail_of(stderr: &[u8]) -> String {
     line.chars().take(300).collect()
 }
 
+/// The GDAL input driver for a boundary file, chosen from its extension only. A file whose
+/// extension is not one of these is refused before GDAL sees it.
+pub fn input_driver(file: &Path) -> Result<&'static str, RegistryError> {
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "geojson" | "json" => Ok("GeoJSON"),
+        "geoparquet" | "parquet" => Ok("Parquet"),
+        "gpkg" => Ok("GPKG"),
+        "fgb" => Ok("FlatGeobuf"),
+        _ => Err(RegistryError::Invalid(
+            "boundary files must be GeoJSON (.geojson, .json), GeoParquet (.parquet, \
+             .geoparquet), GeoPackage (.gpkg) or FlatGeobuf (.fgb); name the file with its extension"
+                .into(),
+        )),
+    }
+}
+
+/// Settings for every GDAL run: no VRT drivers, and no reads over the network.
+const GDAL_ENV: &[(&str, &str)] = &[
+    ("GDAL_SKIP", "VRT OGR_VRT"),
+    // No extension matches, so `/vsicurl/` and friends refuse every URL.
+    ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".openui-geo-no-network"),
+    ("GDAL_HTTP_MAX_RETRY", "0"),
+    ("GDAL_HTTP_TIMEOUT", "1"),
+    ("GDAL_HTTP_CONNECTTIMEOUT", "1"),
+    ("OGR_SQLITE_ALLOW_EXTERNAL_ACCESS", "NO"),
+];
+
 /// Runs GDAL with a timeout. A run that is too slow is killed (`kill_on_drop`) and reported.
 async fn run_ogr(
     cfg: &IngestConfig,
@@ -193,7 +231,8 @@ async fn run_ogr(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .envs(GDAL_ENV.iter().copied());
     if let Some(pw) = password {
         cmd.env("PGPASSWORD", pw);
     }
@@ -258,11 +297,14 @@ async fn ingest_into(
     work: &Path,
     table: &str,
 ) -> Result<Ingested, RegistryError> {
+    let driver = input_driver(file)?;
     let pg = pg_target(&cfg.database_url)?;
     let file_arg = file.to_string_lossy().into_owned();
     run_ogr(
         cfg,
         vec![
+            "-if".into(),
+            driver.into(),
             "-f".into(),
             "PostgreSQL".into(),
             pg.dsn.clone(),
@@ -581,6 +623,25 @@ mod tests {
         assert_eq!(t.dsn, "PG:host=postgis port=5432 dbname=geo user=geo");
         assert!(!t.dsn.contains("s3cret"));
         assert_eq!(t.password.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn the_input_driver_comes_from_the_extension_only() {
+        assert_eq!(
+            input_driver(Path::new("w/upload.geojson")).unwrap(),
+            "GeoJSON"
+        );
+        assert_eq!(input_driver(Path::new("w/source.JSON")).unwrap(), "GeoJSON");
+        assert_eq!(input_driver(Path::new("w/a.parquet")).unwrap(), "Parquet");
+        assert_eq!(
+            input_driver(Path::new("w/a.geoparquet")).unwrap(),
+            "Parquet"
+        );
+        assert_eq!(input_driver(Path::new("w/a.gpkg")).unwrap(), "GPKG");
+        assert_eq!(input_driver(Path::new("w/a.fgb")).unwrap(), "FlatGeobuf");
+        for refused in ["w/upload", "w/a.vrt", "w/a.shp", "w/a.csv", "w/a.sqlite"] {
+            assert!(input_driver(Path::new(refused)).is_err(), "{refused}");
+        }
     }
 
     #[test]

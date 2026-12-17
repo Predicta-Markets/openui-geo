@@ -91,6 +91,8 @@ pub async fn register(
     let path = match input {
         Input::Url(url) => {
             let dest = work.join(format!("source{}", known_extension(&url)));
+            // Refused before any byte is fetched when the URL names no known format.
+            boundary_ingest::input_driver(&dest)?;
             boundary_fetch::fetch_to(&url, &cfg.fetch, &dest).await?;
             dest
         }

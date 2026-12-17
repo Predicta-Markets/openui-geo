@@ -130,6 +130,17 @@ fn allowlisted_host(url: &Url, cfg: &FetchConfig) -> bool {
         })
 }
 
+/// True when `key` in `bucket` is under a managed prefix of the managed bucket. The key is also
+/// compared in the form the object store will use (empty parts dropped), so no spelling of a
+/// managed key reads differently here than it does there.
+pub fn managed_key(bucket: &str, key: &str, cfg: &FetchConfig) -> bool {
+    let canonical = ObjectPath::from(key);
+    cfg.s3.as_ref().is_some_and(|s| s.bucket == bucket)
+        && MANAGED_PREFIXES
+            .iter()
+            .any(|p| key.starts_with(p) || canonical.as_ref().starts_with(p))
+}
+
 const MANAGED_MESSAGE: &str = "objects under boundaries/ in the managed bucket belong to the \
 catalog and cannot be registered by URL; upload the file instead.";
 
@@ -154,6 +165,17 @@ pub fn parse_target(raw: &str, cfg: &FetchConfig) -> Result<Target, RegistryErro
     if raw_segments(raw).iter().any(|s| dots(s)) || url_segments.iter().any(|s| dots(s)) {
         return Err(invalid("source path may not contain . or .. segments"));
     }
+    // `a//b` and an encoded `/` name the same object as `a/b` once a store drops empty parts, so
+    // they could slip past the managed-prefix check below. A lone empty segment is the bare
+    // `/` path, which the key check reports.
+    let empty_or_slashed = |s: &String| s.is_empty() || s.contains('/');
+    if url_segments.len() > 1 && url_segments.iter().any(empty_or_slashed)
+        || url_segments.len() == 1 && url_segments[0].contains('/')
+    {
+        return Err(invalid(
+            "source path may not contain empty segments or an encoded /",
+        ));
+    }
     let normalised = url.as_str();
     if !cfg
         .allowed_prefixes
@@ -165,10 +187,7 @@ pub fn parse_target(raw: &str, cfg: &FetchConfig) -> Result<Target, RegistryErro
         ));
     }
 
-    let managed = |bucket: &str, key: &str| {
-        cfg.s3.as_ref().is_some_and(|s| s.bucket == bucket)
-            && MANAGED_PREFIXES.iter().any(|p| key.starts_with(p))
-    };
+    let managed = |bucket: &str, key: &str| managed_key(bucket, key, cfg);
     if scheme == "s3" {
         let bucket = url.host_str().unwrap_or_default().to_string();
         let key = url_segments.join("/");
@@ -456,6 +475,19 @@ mod tests {
             refused("http://rustfs:9000/openui-geo/boundaries/bnd_x.pmtiles", &c)
                 .contains("boundaries/")
         );
+        // An empty segment or an encoded slash names the same object to the store.
+        for spelled in [
+            "s3://openui-geo//boundaries/bnd_x_2022.pmtiles",
+            "s3://openui-geo/boundaries//bnd_x_2022.pmtiles",
+            "s3://openui-geo/%2Fboundaries/bnd_x_2022.pmtiles",
+            "s3://openui-geo/boundaries%2Fbnd_x_2022.pmtiles",
+            "http://rustfs:9000/openui-geo//boundaries/bnd_x_2022.pmtiles",
+            "http://rustfs:9000//openui-geo/boundaries/bnd_x_2022.pmtiles",
+            "http://rustfs:9000/openui-geo/%2Fboundaries/bnd_x_2022.pmtiles",
+        ] {
+            assert!(parse_target(spelled, &c).is_err(), "{spelled} was accepted");
+        }
+        assert!(managed_key("openui-geo", "/boundaries/x.pmtiles", &c));
         // Other keys in the same bucket stay readable.
         assert!(parse_target("s3://openui-geo/boundaries-notes.txt", &c).is_ok());
     }

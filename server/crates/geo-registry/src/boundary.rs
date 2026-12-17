@@ -477,11 +477,15 @@ pub async fn insert(
 
     let mut tx = pool.begin().await?;
     if let Some(parent) = spec.parent.clone() {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM boundaries WHERE id = $1)")
-                .bind(&parent)
-                .fetch_one(&mut *tx)
-                .await?;
+        // Lock the parent's dataset row, as `remove` does, so a delete of the parent cannot
+        // pass its child check while this child is being inserted.
+        let exists = sqlx::query(
+            "SELECT 1 FROM datasets d JOIN boundaries b ON b.id = d.id WHERE d.id = $1 FOR SHARE OF d",
+        )
+        .bind(&parent)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
         if !exists {
             return Err(RegistryError::NotFound("no such boundary".into()));
         }
