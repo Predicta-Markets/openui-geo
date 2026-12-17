@@ -91,9 +91,12 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Buf {
 #[tokio::test]
 async fn logs_never_contain_tokens_or_headers() {
     let buf = Buf::default();
-    let _guard = tracing::subscriber::set_default(geo_server::telemetry::subscriber_with_writer(
+    // Global, not scoped: other tests in this binary run requests in parallel, and a scoped
+    // subscriber loses the race with their cached "no subscriber" span callsites.
+    tracing::subscriber::set_global_default(geo_server::telemetry::subscriber_with_writer(
         buf.clone(),
-    ));
+    ))
+    .expect("only this test sets the global subscriber");
     let app = router();
     send(&app, get_with_token("/v1/version?secret=qq", "tok-levdex")).await;
     send(&app, get_with_token("/v1/version", "wrong-token-xyz")).await;

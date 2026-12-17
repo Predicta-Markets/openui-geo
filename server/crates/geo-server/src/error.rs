@@ -57,6 +57,16 @@ impl ApiError {
             "Method not allowed for this route.",
         )
     }
+    pub fn forbidden() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "This token may not do that to this dataset.",
+        )
+    }
+    pub fn dataset_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "No such dataset.")
+    }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }

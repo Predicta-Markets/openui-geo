@@ -1,0 +1,222 @@
+//! Dataset registry routes. Visibility: a host sees its own datasets and those granted to it.
+//! An unknown ID is 404; an ID that exists but is not visible is 403.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use geo_registry::{Dataset, Kind, RegistryError, brief};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::app::AppState;
+use crate::auth::Host;
+use crate::error::ApiError;
+
+fn internal(e: RegistryError) -> ApiError {
+    tracing::error!(error = %e, "registry error");
+    ApiError::internal()
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DatasetList {
+    /// Dataset records (see the design doc, data model).
+    #[schema(value_type = Vec<Object>)]
+    pub datasets: Vec<Dataset>,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ListQuery {
+    /// One of vector, points, raster, table, projection, boundary.
+    pub kind: Option<String>,
+    /// Narrow to datasets owned by this host.
+    pub host: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct BriefQuery {
+    /// `short` (default) or `full`.
+    pub detail: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ShortBrief {
+    pub id: String,
+    /// One line, under 300 characters, no rows.
+    pub brief: String,
+}
+
+/// Fetch a dataset the host may read, or the 404/403 to answer with.
+async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
+    let d = geo_registry::get(&state.pool, id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(ApiError::dataset_not_found)?;
+    let granted = geo_registry::is_granted(&state.pool, id, host)
+        .await
+        .map_err(internal)?;
+    if geo_registry::can_read(&d, host, granted) {
+        Ok(d)
+    } else {
+        Err(ApiError::forbidden())
+    }
+}
+
+async fn owned(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
+    let d = readable(state, id, host).await?;
+    if d.owner_host == host {
+        Ok(d)
+    } else {
+        Err(ApiError::forbidden())
+    }
+}
+
+/// List the datasets this host owns or has been granted.
+#[utoipa::path(
+    get,
+    path = "/v1/datasets",
+    summary = "List datasets",
+    params(ListQuery),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Visible datasets", body = DatasetList),
+        (status = 400, description = "Unknown kind", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<DatasetList>, ApiError> {
+    let kind = match q.kind.as_deref() {
+        None => None,
+        Some(k) => Some(Kind::parse(k).ok_or_else(|| {
+            ApiError::bad_request(
+                "kind must be one of vector, points, raster, table, projection, boundary.",
+            )
+        })?),
+    };
+    let datasets = geo_registry::list(&state.pool, &host, kind, q.host.as_deref())
+        .await
+        .map_err(internal)?;
+    Ok(Json(DatasetList { datasets }))
+}
+
+/// One dataset record.
+#[utoipa::path(
+    get,
+    path = "/v1/datasets/{id}",
+    summary = "Get a dataset",
+    params(("id" = String, Path, description = "Dataset ID")),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The dataset record", body = Object),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset belongs to another host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn get_one(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path(id): Path<String>,
+) -> Result<Json<Dataset>, ApiError> {
+    Ok(Json(readable(&state, &id, &host).await?))
+}
+
+/// Delete a dataset. Owner only.
+#[utoipa::path(
+    delete,
+    path = "/v1/datasets/{id}",
+    summary = "Delete a dataset",
+    params(("id" = String, Path, description = "Dataset ID")),
+    security(("bearer" = [])),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Not the owner", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn delete_one(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let d = owned(&state, &id, &host).await?;
+    if d.managed {
+        state.store.remove(&d).await.map_err(|e| {
+            tracing::error!(id = %id, error = %e, "could not remove managed file");
+            ApiError::internal()
+        })?;
+    }
+    geo_registry::delete(&state.pool, &id)
+        .await
+        .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Pin a dataset so expiry never removes it. Owner only.
+#[utoipa::path(
+    post,
+    path = "/v1/datasets/{id}/pin",
+    summary = "Pin a dataset",
+    params(("id" = String, Path, description = "Dataset ID")),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The pinned dataset", body = Object),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Not the owner", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn pin(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path(id): Path<String>,
+) -> Result<Json<Dataset>, ApiError> {
+    owned(&state, &id, &host).await?;
+    let d = geo_registry::set_pinned(&state.pool, &id, true)
+        .await
+        .map_err(internal)?
+        .ok_or_else(ApiError::dataset_not_found)?;
+    Ok(Json(d))
+}
+
+/// A short (default) or full brief of a dataset, for prompts and tools.
+#[utoipa::path(
+    get,
+    path = "/v1/datasets/{id}/brief",
+    summary = "Dataset brief",
+    params(("id" = String, Path, description = "Dataset ID"), BriefQuery),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Short brief ({id, brief}) or full brief", body = Object),
+        (status = 400, description = "Unknown detail", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "Dataset belongs to another host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn brief(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    Path(id): Path<String>,
+    Query(q): Query<BriefQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let full = match q.detail.as_deref() {
+        None | Some("short") => false,
+        Some("full") => true,
+        Some(_) => return Err(ApiError::bad_request("detail must be short or full.")),
+    };
+    let d = readable(&state, &id, &host).await?;
+    let v = if full {
+        serde_json::to_value(brief::full(&d))
+    } else {
+        serde_json::to_value(ShortBrief {
+            id: d.id.clone(),
+            brief: brief::short(&d),
+        })
+    };
+    v.map(Json).map_err(|_| ApiError::internal())
+}

@@ -25,8 +25,11 @@ async fn openapi_lists_every_route() {
 async fn every_registered_route_exists() {
     let app = router();
     for p in route_paths() {
-        let (res, _) = send(&app, get_with_token(p, "tok-levdex")).await;
-        assert_ne!(res.status(), StatusCode::NOT_FOUND, "{p}");
+        let (res, body) = send(&app, get_with_token(p, "tok-levdex")).await;
+        // A registered route may still answer 404 for a missing resource, but never "No such route."
+        if res.status() == StatusCode::NOT_FOUND {
+            assert_eq!(json(&body)["error"]["message"], "No such dataset.", "{p}");
+        }
     }
 }
 

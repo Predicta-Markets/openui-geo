@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{MethodRouter, get};
+use axum::routing::{MethodRouter, get, post};
 use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -16,6 +16,7 @@ use utoipa::{OpenApi, ToSchema};
 
 use crate::auth::{self, Authenticator};
 use crate::config::Config;
+use crate::datasets;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
 use crate::telemetry;
@@ -24,6 +25,8 @@ use crate::telemetry;
 pub struct AppState {
     pub config: Arc<Config>,
     pub pool: PgPool,
+    /// Removes stored files of managed datasets on delete and expiry.
+    pub store: Arc<dyn geo_registry::FileStore>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -108,6 +111,13 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
+        ("/v1/datasets", get(datasets::list)),
+        (
+            "/v1/datasets/{id}",
+            get(datasets::get_one).delete(datasets::delete_one),
+        ),
+        ("/v1/datasets/{id}/pin", post(datasets::pin)),
+        ("/v1/datasets/{id}/brief", get(datasets::brief)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
@@ -165,7 +175,7 @@ pub fn build_router(state: AppState) -> Router {
     let cors = (!origins.is_empty()).then(|| {
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(origins))
-            .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+            .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
             .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
             .expose_headers([HeaderName::from_static("x-request-id")])
     });

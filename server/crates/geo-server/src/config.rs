@@ -61,6 +61,8 @@ pub struct Config {
     pub allowed_source_prefixes: Vec<String>,
     /// Exact origins allowed to call geo-server from a browser. Empty means none.
     pub cors_origins: Vec<String>,
+    /// Seconds between expiry runs; 0 turns the job off.
+    pub expiry_interval_secs: u64,
 }
 
 impl fmt::Debug for Config {
@@ -76,6 +78,7 @@ impl fmt::Debug for Config {
             .field("projection_ttl_days", &self.projection_ttl_days)
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
+            .field("expiry_interval_secs", &self.expiry_interval_secs)
             .finish()
     }
 }
@@ -160,6 +163,16 @@ impl Config {
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
 
+        let expiry_interval_secs = match get("GEO_EXPIRY_INTERVAL_SECS") {
+            None => 300,
+            Some(v) => v.parse::<u64>().unwrap_or_else(|_| {
+                problems.push(format!(
+                    "GEO_EXPIRY_INTERVAL_SECS must be a whole number (0 turns it off), got {v:?}"
+                ));
+                300
+            }),
+        };
+
         let list = |name: &str| -> Vec<String> {
             get(name)
                 .map(|v| {
@@ -198,6 +211,7 @@ impl Config {
             projection_ttl_days,
             allowed_source_prefixes,
             cors_origins,
+            expiry_interval_secs,
         })
     }
 }
@@ -292,6 +306,22 @@ mod tests {
         assert!(c.allowed_source_prefixes.is_empty());
         assert!(c.cors_origins.is_empty());
         assert_eq!(c.tokens[0].host, "default");
+        assert_eq!(c.expiry_interval_secs, 300);
+    }
+
+    #[test]
+    fn config_parses_expiry_interval() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_EXPIRY_INTERVAL_SECS", "0"));
+        assert_eq!(
+            Config::from_lookup(lookup(&pairs))
+                .unwrap()
+                .expiry_interval_secs,
+            0
+        );
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_EXPIRY_INTERVAL_SECS", "soon"));
+        assert!(Config::from_lookup(lookup(&pairs)).is_err());
     }
 
     #[test]

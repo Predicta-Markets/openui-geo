@@ -35,6 +35,20 @@ pub fn router_with(config: Config) -> Router {
     build_router(AppState {
         config: Arc::new(config),
         pool,
+        store: Arc::new(geo_registry::LoggingFileStore),
+    })
+}
+
+/// A router over an existing pool, with a custom file store.
+pub fn router_with_pool(
+    config: Config,
+    pool: sqlx::PgPool,
+    store: Arc<dyn geo_registry::FileStore>,
+) -> Router {
+    build_router(AppState {
+        config: Arc::new(config),
+        pool,
+        store,
     })
 }
 
@@ -70,4 +84,55 @@ pub fn assert_error_shape(bytes: &[u8], code: &str) {
     assert_eq!(v["error"]["code"], code, "{v}");
     assert!(v["error"]["message"].is_string());
     assert!(v["error"].get("detail").is_some());
+}
+
+/// A throwaway migrated database; call `drop_db` at the end.
+pub struct TestDb {
+    pub pool: sqlx::PgPool,
+    admin_url: String,
+    name: String,
+}
+
+impl TestDb {
+    pub async fn new() -> Self {
+        use sqlx::Connection;
+        let admin_url = std::env::var("GEO_DATABASE_URL").expect("GEO_DATABASE_URL is set");
+        let name = format!("geo_srv_{}", uuid::Uuid::new_v4().simple());
+        let mut admin = sqlx::PgConnection::connect(&admin_url).await.unwrap();
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        let (base, _) = admin_url.rsplit_once('/').unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect(&format!("{base}/{name}"))
+            .await
+            .unwrap();
+        geo_server::db::migrate(&pool).await.unwrap();
+        Self {
+            pool,
+            admin_url,
+            name,
+        }
+    }
+
+    pub async fn drop_db(self) {
+        use sqlx::Connection;
+        self.pool.close().await;
+        let mut admin = sqlx::PgConnection::connect(&self.admin_url).await.unwrap();
+        sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+    }
+}
+
+pub fn request(method: &str, path: &str, token: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap()
 }
