@@ -8,8 +8,8 @@ use geo_registry::{Dataset, Kind, brief};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::app::AppState;
 use crate::access::{internal, readable};
+use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
 

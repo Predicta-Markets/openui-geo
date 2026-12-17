@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { TileView } from "./TileView";
 import { GeoMap, GeoProvider, useLayerData, useRegisterLayer } from "@predicta-markets/openui-geo/core";
 
 // Minimal QA views for the loading and error states (OUG-11). The full canned fixtures are OUG-14.
@@ -25,6 +26,7 @@ function TestLayer({ id, dataset, component }: { id: string; dataset: string; co
 }
 
 function App() {
+  if (new URLSearchParams(location.search).get("view") === "tiles") return <TileView />;
   const state = new URLSearchParams(location.search).get("state") ?? "error";
   const loading = state === "loading";
   return (

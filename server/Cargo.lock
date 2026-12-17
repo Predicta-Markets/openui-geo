@@ -901,6 +901,7 @@ dependencies = [
  "martin-tile-utils",
  "object_store",
  "serde_json",
+ "sqlx",
  "thiserror",
  "tokio",
  "tracing",

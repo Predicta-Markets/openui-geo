@@ -17,10 +17,10 @@ use utoipa::{OpenApi, ToSchema};
 use crate::auth::{self, Authenticator};
 use crate::config::Config;
 use crate::datasets;
-use crate::tiles;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
 use crate::telemetry;
+use crate::tiles;
 
 #[derive(Clone)]
 pub struct AppState {

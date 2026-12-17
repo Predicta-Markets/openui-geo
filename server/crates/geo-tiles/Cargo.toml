@@ -12,6 +12,7 @@ martin-tile-utils = "0.9"
 object_store = { version = "0.14", default-features = false, features = ["aws", "http"] }
 flate2 = "1"
 serde_json.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -86,8 +86,15 @@ impl Authenticator {
         if !self.entries.iter().any(|(h, _)| h == host) {
             return None;
         }
-        crate::sign::verify(secret, id, exp, host, sig, crate::sign::now())
-            .then(|| (host.clone(), Signed { exp, sig: sig.clone() }))
+        crate::sign::verify(secret, id, exp, host, sig, crate::sign::now()).then(|| {
+            (
+                host.clone(),
+                Signed {
+                    exp,
+                    sig: sig.clone(),
+                },
+            )
+        })
     }
 
     /// Returns the host whose token matches. Every token is always compared.

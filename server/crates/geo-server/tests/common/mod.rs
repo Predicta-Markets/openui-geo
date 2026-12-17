@@ -18,7 +18,10 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
             "levdex=tok-levdex,other=tok-other".into(),
         ),
         ("GEO_DATABASE_URL".into(), db),
-        ("GEO_TILE_SIGNING_SECRET".into(), "test-signing-secret".into()),
+        (
+            "GEO_TILE_SIGNING_SECRET".into(),
+            "test-signing-secret".into(),
+        ),
     ];
     for (k, v) in extra {
         pairs.retain(|(pk, _)| pk != k);

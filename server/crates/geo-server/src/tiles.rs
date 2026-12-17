@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use geo_registry::{Dataset, Source};
+use geo_tiles::postgis::{self, PostgisTable};
 use geo_tiles::{SourceSettings, TileError, TileSource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,19 +32,73 @@ fn settings(state: &AppState) -> SourceSettings {
     }
 }
 
-async fn source_for(state: &AppState, d: &Dataset) -> Result<TileSource, ApiError> {
+/// Where a dataset's tiles come from.
+enum Provider {
+    Pmtiles(TileSource),
+    Postgis(PostgisTable, postgis::TableInfo),
+}
+
+impl Provider {
+    fn tilejson(&self, d: &Dataset, tiles: &[String]) -> Value {
+        match self {
+            Provider::Pmtiles(src) => src.tilejson(&d.name, tiles),
+            Provider::Postgis(t, info) => {
+                let mut tj = json!({
+                    "tilejson": "3.0.0",
+                    "name": d.name,
+                    "scheme": "xyz",
+                    "format": "pbf",
+                    "tiles": tiles,
+                    "minzoom": 0,
+                    "maxzoom": 14,
+                    "vector_layers": postgis::vector_layers(t, info),
+                });
+                if let Some(e) = d.extent.as_ref().filter(|e| e.len() == 4) {
+                    tj["bounds"] = json!(e);
+                }
+                tj
+            }
+        }
+    }
+
+    /// Gzip MVT bytes, empty when there is no tile.
+    async fn tile(&self, state: &AppState, z: u8, x: u32, y: u32) -> Result<Vec<u8>, TileError> {
+        match self {
+            Provider::Pmtiles(src) => Ok(src.tile(z, x, y).await?.data),
+            Provider::Postgis(t, info) => {
+                let raw = postgis::tile(&state.pool, t, info, z, x, y).await?;
+                Ok(if raw.is_empty() {
+                    raw
+                } else {
+                    geo_tiles::gzip(&raw)
+                })
+            }
+        }
+    }
+}
+
+async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError> {
+    let fail = |e: TileError| {
+        match &e {
+            TileError::NotAllowed(_) => {
+                tracing::warn!(id = %d.id, "tile source location not allowed")
+            }
+            _ => tracing::error!(id = %d.id, error = %e, "cannot open tile source"),
+        }
+        ApiError::internal()
+    };
     match d.source {
         Source::Pmtiles => state
             .tiles
             .get(&d.id, &d.location, &settings(state))
             .await
-            .map_err(|e| {
-                match &e {
-                    TileError::NotAllowed(_) => tracing::warn!(id = %d.id, "tile source location not allowed"),
-                    _ => tracing::error!(id = %d.id, error = %e, "cannot open tile source"),
-                }
-                ApiError::internal()
-            }),
+            .map(Provider::Pmtiles)
+            .map_err(fail),
+        Source::Postgis => {
+            let t = PostgisTable::parse(&d.location, d.geometry_ref.as_ref()).map_err(fail)?;
+            let info = postgis::describe(&state.pool, &t).await.map_err(fail)?;
+            Ok(Provider::Postgis(t, info))
+        }
         _ => Err(ApiError::no_tiles()),
     }
 }
@@ -82,7 +137,10 @@ pub async fn tilejson(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let id = id.strip_suffix(".json").ok_or_else(ApiError::not_found)?.to_string();
+    let id = id
+        .strip_suffix(".json")
+        .ok_or_else(ApiError::not_found)?
+        .to_string();
     let d = readable(&state, &id, &host).await?;
     let src = source_for(&state, &d).await?;
     let base = base_url(&state, &headers).ok_or_else(|| {
@@ -93,7 +151,10 @@ pub async fn tilejson(
         Some(Extension(s)) => (s.exp, s.sig),
         None => {
             let exp = sign::now() + state.config.tile_sig_ttl_secs;
-            (exp, sign::sign(state.config.tile_signing_secret.as_bytes(), &id, exp, &host))
+            (
+                exp,
+                sign::sign(state.config.tile_signing_secret.as_bytes(), &id, exp, &host),
+            )
         }
     };
     let url = format!(
@@ -101,11 +162,11 @@ pub async fn tilejson(
         sign::pct(&id),
         sign::pct(&host)
     );
-    let mut tj = src.tilejson(&d.name, &[url]);
-    if tj.get("bounds").is_none() {
-        if let Some(e) = d.extent.as_ref().filter(|e| e.len() == 4) {
-            tj["bounds"] = json!(e);
-        }
+    let mut tj = src.tilejson(&d, &[url]);
+    if tj.get("bounds").is_none()
+        && let Some(e) = d.extent.as_ref().filter(|e| e.len() == 4)
+    {
+        tj["bounds"] = json!(e);
     }
     Ok(json_response(tj, "private, max-age=60"))
 }
@@ -128,9 +189,9 @@ fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| {
-            v.split(',').map(str::trim).any(|t| {
-                t == "*" || t.trim_start_matches("W/") == etag
-            })
+            v.split(',')
+                .map(str::trim)
+                .any(|t| t == "*" || t.trim_start_matches("W/") == etag)
         })
 }
 
@@ -174,18 +235,18 @@ pub async fn tile(
     );
     let d = readable(&state, &id, &host).await?;
     let src = source_for(&state, &d).await?;
-    let t = src.tile(z, x, y).await.map_err(|e| {
+    let data = src.tile(&state, z, x, y).await.map_err(|e| {
         tracing::error!(id = %id, error = %e, "cannot read tile");
         ApiError::internal()
     })?;
-    if t.data.is_empty() {
+    if data.is_empty() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    let etag = etag_of(&t.data);
+    let etag = etag_of(&data);
     let mut res = if matches_etag(&headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let mut r = t.data.into_response();
+        let mut r = data.into_response();
         r.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/vnd.mapbox-vector-tile"),
@@ -195,8 +256,14 @@ pub async fn tile(
         r
     };
     let h = res.headers_mut();
-    h.insert(header::ETAG, HeaderValue::from_str(&etag).expect("hex etag"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(TILE_CACHE_CONTROL));
+    h.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).expect("hex etag"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(TILE_CACHE_CONTROL),
+    );
     h.insert(header::VARY, HeaderValue::from_static("Authorization"));
     Ok(res)
 }

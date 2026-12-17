@@ -17,7 +17,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len())
@@ -70,9 +70,15 @@ mod tests {
         let s = sign(b"k", "ds_a", 2000, "levdex");
         assert!(verify(b"k", "ds_a", 2000, "levdex", &s, 1000));
         assert!(!verify(b"k", "ds_a", 2000, "levdex", &s, 2000), "expired");
-        assert!(!verify(b"k", "ds_b", 2000, "levdex", &s, 1000), "other dataset");
+        assert!(
+            !verify(b"k", "ds_b", 2000, "levdex", &s, 1000),
+            "other dataset"
+        );
         assert!(!verify(b"k", "ds_a", 2000, "other", &s, 1000), "other host");
-        assert!(!verify(b"k", "ds_a", 2001, "levdex", &s, 1000), "other expiry");
+        assert!(
+            !verify(b"k", "ds_a", 2001, "levdex", &s, 1000),
+            "other expiry"
+        );
         assert!(!verify(b"x", "ds_a", 2000, "levdex", &s, 1000), "other key");
         assert!(!verify(b"k", "ds_a", 2000, "levdex", "zz", 1000));
         assert!(!verify(b"k", "ds_a", 2000, "levdex", "", 1000));

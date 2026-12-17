@@ -44,10 +44,10 @@ pub struct SourceSettings {
 
 impl SourceSettings {
     fn allows(&self, location: &str) -> bool {
-        if let Some(b) = &self.s3_bucket {
-            if location.starts_with(&format!("s3://{b}/")) {
-                return true;
-            }
+        if let Some(b) = &self.s3_bucket
+            && location.starts_with(&format!("s3://{b}/"))
+        {
+            return true;
         }
         self.allowed_prefixes
             .iter()
@@ -68,7 +68,9 @@ pub struct TileData {
 }
 
 fn has_traversal(p: &str) -> bool {
-    Path::new(p).components().any(|c| matches!(c, Component::ParentDir))
+    Path::new(p)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
 }
 
 impl TileSource {
@@ -86,8 +88,12 @@ impl TileSource {
         let zoom = CacheZoomRange::default();
         let open_err = |e: &dyn std::fmt::Display| TileError::Open(e.to_string());
         let src = if let Some(rest) = location.strip_prefix("s3://") {
-            let (bucket, key) = rest.split_once('/').ok_or_else(|| TileError::NotAllowed(location.into()))?;
-            let mut b = AmazonS3Builder::new().with_bucket_name(bucket).with_allow_http(true);
+            let (bucket, key) = rest
+                .split_once('/')
+                .ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            let mut b = AmazonS3Builder::new()
+                .with_bucket_name(bucket)
+                .with_allow_http(true);
             if let Some(v) = &s.s3_endpoint {
                 b = b.with_endpoint(v);
             }
@@ -99,8 +105,12 @@ impl TileSource {
             PmtilesSource::new(cache, id.into(), store, key.to_string(), zoom).await
         } else if location.starts_with("http://") || location.starts_with("https://") {
             let u = url_split(location).ok_or_else(|| TileError::NotAllowed(location.into()))?;
-            let store: Box<dyn ObjectStore> =
-                Box::new(HttpBuilder::new().with_url(u.0).build().map_err(|e| open_err(&e))?);
+            let store: Box<dyn ObjectStore> = Box::new(
+                HttpBuilder::new()
+                    .with_url(u.0)
+                    .build()
+                    .map_err(|e| open_err(&e))?,
+            );
             PmtilesSource::new(cache, id.into(), store, u.1, zoom).await
         } else {
             PmtilesSource::new_local(cache, id.into(), location, zoom).await
@@ -111,7 +121,10 @@ impl TileSource {
             Encoding::Uncompressed => false,
             _ => return Err(TileError::Encoding),
         };
-        Ok(Self { inner: Arc::new(src), gzipped })
+        Ok(Self {
+            inner: Arc::new(src),
+            gzipped,
+        })
     }
 
     pub fn min_zoom(&self) -> Option<u8> {
@@ -177,7 +190,12 @@ impl TileSource {
 pub struct SourceCache(tokio::sync::Mutex<std::collections::HashMap<(String, String), TileSource>>);
 
 impl SourceCache {
-    pub async fn get(&self, id: &str, location: &str, s: &SourceSettings) -> Result<TileSource, TileError> {
+    pub async fn get(
+        &self,
+        id: &str,
+        location: &str,
+        s: &SourceSettings,
+    ) -> Result<TileSource, TileError> {
         let key = (id.to_string(), location.to_string());
         let mut map = self.0.lock().await;
         if let Some(src) = map.get(&key) {
@@ -214,19 +232,25 @@ mod tests {
     use super::*;
 
     fn dir() -> String {
-        let d = std::fs::canonicalize(format!("{}/../../../testdata", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let d = std::fs::canonicalize(format!("{}/../../../testdata", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
         format!("{}/", d.display())
     }
     fn fixture() -> String {
         format!("{}wards_sample.pmtiles", dir())
     }
     fn settings() -> SourceSettings {
-        SourceSettings { allowed_prefixes: vec![dir()], ..Default::default() }
+        SourceSettings {
+            allowed_prefixes: vec![dir()],
+            ..Default::default()
+        }
     }
 
     #[tokio::test]
     async fn header_values() {
-        let s = TileSource::open("ds_w", &fixture(), &settings()).await.unwrap();
+        let s = TileSource::open("ds_w", &fixture(), &settings())
+            .await
+            .unwrap();
         assert_eq!(s.min_zoom(), Some(8));
         assert_eq!(s.max_zoom(), Some(12));
         let tj = s.tilejson("wards", &["http://x/{z}/{x}/{y}".into()]);
@@ -237,7 +261,9 @@ mod tests {
 
     #[tokio::test]
     async fn tile_inside_and_outside_zoom_range() {
-        let s = TileSource::open("ds_w", &fixture(), &settings()).await.unwrap();
+        let s = TileSource::open("ds_w", &fixture(), &settings())
+            .await
+            .unwrap();
         // Nairobi at z8: x=153, y=125.
         let t = s.tile(8, 154, 128).await.unwrap();
         assert!(!t.data.is_empty());
@@ -248,8 +274,14 @@ mod tests {
     #[tokio::test]
     async fn disallowed_locations_are_refused() {
         let none = SourceSettings::default();
-        assert!(matches!(TileSource::open("a", &fixture(), &none).await, Err(TileError::NotAllowed(_))));
+        assert!(matches!(
+            TileSource::open("a", &fixture(), &none).await,
+            Err(TileError::NotAllowed(_))
+        ));
         let traversal = format!("{}x/../../etc/passwd", settings().allowed_prefixes[0]);
-        assert!(matches!(TileSource::open("a", &traversal, &settings()).await, Err(TileError::NotAllowed(_))));
+        assert!(matches!(
+            TileSource::open("a", &traversal, &settings()).await,
+            Err(TileError::NotAllowed(_))
+        ));
     }
 }
