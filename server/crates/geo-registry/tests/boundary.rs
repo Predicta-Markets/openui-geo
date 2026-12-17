@@ -334,8 +334,12 @@ async fn parent_with_children_cannot_be_deleted_and_no_file_is_removed() {
 async fn referenced_boundary_cannot_be_deleted_until_the_reference_is_gone() {
     let db = TestDb::new().await;
     register_pair(&db.pool).await;
-    let mut table = new_dataset("ds_ward_table", Kind::Table, "levdex");
-    table.geometry_ref = Some(json!({"boundary": "bnd_ke_adm3_2022", "join_key": "pcode"}));
+    let table = table_with(
+        "ds_ward_table",
+        "levdex",
+        Some(json!({"boundary": "bnd_ke_adm3_2022", "join_key": "pcode"})),
+        &["pcode"],
+    );
     geo_registry::insert(&db.pool, &table).await.unwrap();
     let mut conn = db.pool.acquire().await.unwrap();
     assert_eq!(
@@ -439,3 +443,113 @@ async fn bad_metadata_is_refused_before_any_write() {
 }
 
 type BoundarySpecEdit = fn(&mut BoundarySpec);
+
+fn table_with(
+    id: &str,
+    owner: &str,
+    geometry_ref: Option<serde_json::Value>,
+    columns: &[&str],
+) -> NewDataset {
+    NewDataset {
+        geometry_ref,
+        schema: json!({"columns": columns.iter().map(|c| json!({"name": c, "type": "string"})).collect::<Vec<_>>()}),
+        ..new_dataset(id, Kind::Table, owner)
+    }
+}
+
+#[tokio::test]
+async fn geometry_ref_join_is_checked_at_registration() {
+    let db = TestDb::new().await;
+    register_pair(&db.pool).await;
+    let wards_ref = |key: &str| Some(json!({"boundary": "bnd_ke_adm3_2022", "join_key": key}));
+
+    // A valid join: the key is the boundary's code field and a column of the dataset.
+    geo_registry::insert(
+        &db.pool,
+        &table_with("ds_ok", "levdex", wards_ref("pcode"), &["pcode", "value"]),
+    )
+    .await
+    .unwrap();
+    // No geometry_ref: nothing to check, even with no boundary at all.
+    geo_registry::insert(&db.pool, &table_with("ds_plain", "levdex", None, &["x"]))
+        .await
+        .unwrap();
+
+    // A key that is not the boundary's code field.
+    let m = invalid_message(
+        geo_registry::insert(
+            &db.pool,
+            &table_with(
+                "ds_bad_key",
+                "levdex",
+                wards_ref("ward_name"),
+                &["ward_name", "pcode"],
+            ),
+        )
+        .await,
+    );
+    assert!(
+        m.contains("join_key must be the boundary's code field pcode"),
+        "{m}"
+    );
+
+    // The key column is missing from the dataset's schema.
+    let m = invalid_message(
+        geo_registry::insert(
+            &db.pool,
+            &table_with("ds_no_col", "levdex", wards_ref("pcode"), &["value"]),
+        )
+        .await,
+    );
+    assert!(m.contains("is not a column of the dataset"), "{m}");
+
+    // An unknown boundary.
+    let unknown = Some(json!({"boundary": "bnd_nope_2022", "join_key": "pcode"}));
+    let r = geo_registry::insert(
+        &db.pool,
+        &table_with("ds_unknown", "levdex", unknown, &["pcode"]),
+    )
+    .await;
+    assert!(
+        matches!(r, Err(RegistryError::NotFound(ref m)) if m == "no such boundary"),
+        "{r:?}"
+    );
+
+    // A boundary another host owns and has not granted: the same answer as unknown.
+    let mut theirs = ward_boundary("bnd_other_2022", "2022", None, None);
+    theirs.dataset.owner_host = "other".into();
+    boundary::insert(&db.pool, &theirs, &wards()).await.unwrap();
+    let mut hidden = table_with(
+        "ds_hidden",
+        "levdex",
+        Some(json!({"boundary": "bnd_other_2022", "join_key": "pcode"})),
+        &["pcode"],
+    );
+    hidden.owner_host = "levdex".into();
+    let r = geo_registry::insert(&db.pool, &hidden).await;
+    assert!(
+        matches!(r, Err(RegistryError::NotFound(ref m)) if m == "no such boundary"),
+        "{r:?}"
+    );
+    // Granted, it is visible.
+    geo_registry::grant(&db.pool, "bnd_other_2022", "levdex")
+        .await
+        .unwrap();
+    geo_registry::insert(&db.pool, &hidden).await.unwrap();
+
+    // A malformed geometry_ref.
+    let m = invalid_message(
+        geo_registry::insert(
+            &db.pool,
+            &table_with(
+                "ds_shape",
+                "levdex",
+                Some(json!({"boundary": 5})),
+                &["pcode"],
+            ),
+        )
+        .await,
+    );
+    assert!(m.starts_with("geometry_ref must be"), "{m}");
+    db.drop().await;
+}

@@ -287,6 +287,72 @@ pub async fn unresolved_parent_codes(
     .await?)
 }
 
+/// Checks a dataset's `geometry_ref` (`{"boundary": "<id>", "join_key": "<column>"}`) against the
+/// boundary catalog. Structural only: no data value is read (value matching is a follow-up).
+///
+/// The boundary's row is locked `FOR SHARE` for the rest of the caller's transaction, so a
+/// concurrent removal of the boundary waits for this registration, and cannot slip in between.
+pub async fn validate_join(
+    conn: &mut PgConnection,
+    geometry_ref: &serde_json::Value,
+    schema: &serde_json::Value,
+    owner_host: &str,
+) -> Result<(), RegistryError> {
+    let (Some(boundary_id), Some(join_key)) = (
+        geometry_ref.get("boundary").and_then(|v| v.as_str()),
+        geometry_ref.get("join_key").and_then(|v| v.as_str()),
+    ) else {
+        return Err(RegistryError::Invalid(
+            "geometry_ref must be {\"boundary\": \"<boundary id>\", \"join_key\": \"<column>\"}"
+                .into(),
+        ));
+    };
+    let row = sqlx::query(
+        "SELECT d.owner_host, b.code_field FROM datasets d JOIN boundaries b ON b.id = d.id \
+         WHERE d.id = $1 FOR SHARE OF d",
+    )
+    .bind(boundary_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    // Unknown and invisible read the same, so existence is not leaked.
+    let not_found = || RegistryError::NotFound("no such boundary".into());
+    let Some(row) = row else {
+        return Err(not_found());
+    };
+    let owner: String = row.try_get("owner_host")?;
+    let code_field: String = row.try_get("code_field")?;
+    if owner != owner_host {
+        let granted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM dataset_grants WHERE dataset_id = $1 AND host = $2)",
+        )
+        .bind(boundary_id)
+        .bind(owner_host)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !granted {
+            return Err(not_found());
+        }
+    }
+    if join_key != code_field {
+        return Err(RegistryError::Invalid(format!(
+            "join_key must be the boundary's code field {code_field}, got {join_key:?}"
+        )));
+    }
+    let in_schema = schema
+        .get("columns")
+        .and_then(|c| c.as_array())
+        .is_some_and(|cols| {
+            cols.iter()
+                .any(|c| c.get("name").and_then(|n| n.as_str()) == Some(join_key))
+        });
+    if !in_schema {
+        return Err(RegistryError::Invalid(format!(
+            "join_key {join_key:?} is not a column of the dataset"
+        )));
+    }
+    Ok(())
+}
+
 /// The codes of one boundary, sorted.
 pub async fn codes_of(pool: &PgPool, id: &str) -> Result<Vec<String>, RegistryError> {
     Ok(
