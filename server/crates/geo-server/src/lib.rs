@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod expiry;
 pub mod openapi;
+pub mod query;
 pub mod raster;
 pub mod telemetry;
 
@@ -18,6 +19,13 @@ use config::Config;
 
 /// Connect, bind and serve until SIGTERM or ctrl-c.
 pub async fn serve(config: Config) -> Result<(), String> {
+    let Some(dir) = config.duckdb_extension_dir.as_deref() else {
+        return Err(
+            "spatial extension not found in GEO_DUCKDB_EXTENSION_DIR (unset); see .arya/Dockerfile"
+                .into(),
+        );
+    };
+    geo_query::duck::check_extension(std::path::Path::new(dir))?;
     let pool = db::connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot connect to the database: {e}"))?;

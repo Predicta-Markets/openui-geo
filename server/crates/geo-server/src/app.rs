@@ -134,6 +134,7 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/query", post(crate::query::query)),
         (
             "/v1/boundaries",
             get(boundaries::list)

@@ -18,6 +18,7 @@ path = "src/lib.rs"
 [dependencies]
 axum.workspace = true
 geo-registry = { path = "../geo-registry" }
+geo-query = { path = "../geo-query" }
 reqwest.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true
@@ -36,6 +37,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 http-body-util = "0.1"
 async-trait = "0.1"
 object_store = { version = "0.12", default-features = false, features = ["aws"] }
