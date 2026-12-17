@@ -7,7 +7,7 @@ use common::*;
 use geo_registry::boundary::{self, BoundarySpec, NewBoundary};
 use geo_registry::boundary_fetch::FetchConfig;
 use geo_registry::boundary_ingest::{self, IngestConfig, IngestSpec};
-use geo_registry::boundary_register::{Input, RegisterConfig, register};
+use geo_registry::boundary_register::{Input, RegisterConfig, register, tiles_key};
 use geo_registry::{Dataset, FileStore, Kind, NewDataset, RegistryError, S3FileStore, Source};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectPath;
@@ -135,9 +135,11 @@ async fn register_two_level_hierarchy_from_files() {
     .await
     .unwrap();
     assert_eq!(c.dataset.row_count, Some(2));
-    assert_eq!(
-        c.dataset.location,
-        format!("s3://openui-geo/boundaries/{county}.pmtiles")
+    let prefix = format!("s3://openui-geo/boundaries/{county}-");
+    assert!(
+        c.dataset.location.starts_with(&prefix) && c.dataset.location.ends_with(".pmtiles"),
+        "{}",
+        c.dataset.location
     );
     assert_eq!(c.dataset.crs_source, None, "the fixture declares no CRS");
     let extent = c.dataset.extent.clone().expect("extent");
@@ -171,11 +173,8 @@ async fn register_two_level_hierarchy_from_files() {
         "scratch tables are dropped"
     );
 
-    for id in [&county, &ward] {
-        store
-            .remove_location(&format!("s3://openui-geo/boundaries/{id}.pmtiles"))
-            .await
-            .unwrap();
+    for location in [&c.dataset.location, &w.dataset.location] {
+        store.remove_location(location).await.unwrap();
     }
     db.drop().await;
 }
@@ -188,7 +187,7 @@ async fn uploaded_tiles_are_read_back_with_the_name_attribute() {
     let cfg = reg_config(&db, Duration::from_secs(300));
     let id = format!("bnd_ke_{}_adm3_2022", unique());
     let work = tempfile::tempdir().unwrap();
-    register(
+    let b = register(
         &db.pool,
         &store,
         &cfg,
@@ -199,10 +198,10 @@ async fn uploaded_tiles_are_read_back_with_the_name_attribute() {
     .await
     .unwrap();
 
-    let key = format!("boundaries/{id}.pmtiles");
+    let (_, key) = geo_registry::s3::split_s3_url(&b.dataset.location).unwrap();
     let client = geo_registry::s3::client(&settings, "openui-geo").unwrap();
     let bytes = client
-        .get(&ObjectPath::from(key.as_str()))
+        .get(&ObjectPath::from(key))
         .await
         .unwrap()
         .bytes()
@@ -223,7 +222,7 @@ async fn uploaded_tiles_are_read_back_with_the_name_attribute() {
         "only code and name are tiled: {text}"
     );
     client
-        .delete(&ObjectPath::from(key.as_str()))
+        .delete(&ObjectPath::from(key))
         .await
         .unwrap();
     db.drop().await;
@@ -262,7 +261,7 @@ async fn unresolved_parent_codes_are_named_at_ingest() {
     let u = unique();
     let county = format!("bnd_ke_{u}_adm2_2022");
     let work = tempfile::tempdir().unwrap();
-    register(
+    let c = register(
         &db.pool,
         &store,
         &cfg,
@@ -288,10 +287,7 @@ async fn unresolved_parent_codes_are_named_at_ingest() {
         panic!("expected Invalid, got {err:?}")
     };
     assert!(m.contains("KE047Z") && m.contains("do not resolve"), "{m}");
-    store
-        .remove_location(&format!("s3://openui-geo/boundaries/{county}.pmtiles"))
-        .await
-        .unwrap();
+    store.remove_location(&c.dataset.location).await.unwrap();
     db.drop().await;
 }
 
@@ -504,11 +500,16 @@ async fn a_slow_gdal_run_is_stopped_at_the_timeout() {
     db.drop().await;
 }
 
-/// A store that lets the upload happen, then makes the record commit fail with a clash.
+/// A store that lets the upload happen, then makes the record commit fail with a clash: between
+/// this attempt's upload and its commit, a competing registration of the same ID uploads its own
+/// tiles and commits a record that points at them.
 struct Clash {
     inner: Arc<S3FileStore>,
     pool: sqlx::PgPool,
     id: String,
+    /// Locations written: the losing attempt's, then the winner's.
+    loser: std::sync::Mutex<Option<String>>,
+    winner: std::sync::Mutex<Option<String>>,
 }
 
 #[async_trait::async_trait]
@@ -518,8 +519,20 @@ impl FileStore for Clash {
     }
     async fn put(&self, key: &str, path: &Path) -> Result<String, RegistryError> {
         let location = self.inner.put(key, path).await?;
-        // Another request registers the same ID between the check and the commit.
-        geo_registry::insert(&self.pool, &new_dataset(&self.id, Kind::Boundary, "levdex")).await?;
+        *self.loser.lock().unwrap() = Some(location.clone());
+        // The winner uploads under a key of its own and commits first.
+        let winner = self.inner.put(&tiles_key(&self.id), path).await?;
+        geo_registry::insert(
+            &self.pool,
+            &NewDataset {
+                source: Source::Pmtiles,
+                location: winner.clone(),
+                managed: true,
+                ..new_dataset(&self.id, Kind::Boundary, "levdex")
+            },
+        )
+        .await?;
+        *self.winner.lock().unwrap() = Some(winner);
         Ok(location)
     }
     async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
@@ -528,7 +541,7 @@ impl FileStore for Clash {
 }
 
 #[tokio::test]
-async fn failed_commit_removes_the_uploaded_tiles() {
+async fn failed_commit_removes_only_its_own_tiles() {
     let db = TestDb::new().await;
     let settings = s3_settings();
     let inner = Arc::new(S3FileStore::new(settings.clone()).unwrap());
@@ -537,6 +550,8 @@ async fn failed_commit_removes_the_uploaded_tiles() {
         inner: inner.clone(),
         pool: db.pool.clone(),
         id: id.clone(),
+        loser: Default::default(),
+        winner: Default::default(),
     };
     let cfg = reg_config(&db, Duration::from_secs(300));
     let work = tempfile::tempdir().unwrap();
@@ -552,15 +567,35 @@ async fn failed_commit_removes_the_uploaded_tiles() {
     .unwrap_err();
     assert!(matches!(err, RegistryError::Conflict(_)), "{err:?}");
 
+    let loser = store.loser.lock().unwrap().clone().expect("loser uploaded");
+    let winner = store
+        .winner
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("winner uploaded");
+    assert_ne!(loser, winner, "each attempt writes its own object");
     let client = geo_registry::s3::client(&settings, "openui-geo").unwrap();
-    let key = ObjectPath::from(format!("boundaries/{id}.pmtiles").as_str());
+    let head = |location: &str| {
+        let (_, key) = geo_registry::s3::split_s3_url(location).unwrap();
+        let path = ObjectPath::from(key);
+        let client = client.clone();
+        async move { client.head(&path).await }
+    };
     assert!(
         matches!(
-            client.head(&key).await,
+            head(&loser).await,
             Err(object_store::Error::NotFound { .. })
         ),
-        "the uploaded object must be removed when the commit fails"
+        "the failed attempt's object must be removed"
     );
+    assert!(
+        head(&winner).await.is_ok(),
+        "the committed record's object must survive the loser's cleanup"
+    );
+    let stored = geo_registry::get(&db.pool, &id).await.unwrap().unwrap();
+    assert_eq!(stored.location, winner);
+    inner.remove_location(&winner).await.unwrap();
     db.drop().await;
 }
 

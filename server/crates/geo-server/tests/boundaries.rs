@@ -151,10 +151,18 @@ impl Env {
             .collect()
     }
 
+    /// True when a tiles object of this boundary is in the bucket. Each registration attempt
+    /// writes `boundaries/<id>-<hex>.pmtiles`, and an ID has no `-`.
     async fn object_exists(&self, id: &str) -> bool {
         let client = geo_registry::s3::client(&s3(), BUCKET).unwrap();
-        let key = ObjectPath::from(format!("boundaries/{id}.pmtiles").as_str());
-        client.head(&key).await.is_ok()
+        let prefix = format!("boundaries/{id}-");
+        client
+            .list_with_delimiter(Some(&ObjectPath::from("boundaries")))
+            .await
+            .unwrap()
+            .objects
+            .iter()
+            .any(|o| o.location.as_ref().starts_with(&prefix))
     }
 
     async fn finish(self) {

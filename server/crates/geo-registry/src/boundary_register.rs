@@ -44,6 +44,14 @@ pub fn known_extension(name: &str) -> &'static str {
         .unwrap_or("")
 }
 
+/// The object key for one registration attempt's tiles: `boundaries/<id>-<32 hex>.pmtiles`.
+/// Each attempt writes its own object, so two attempts for the same ID never overwrite each
+/// other, and the loser's cleanup removes only what it wrote. A boundary ID has no `-`, so the
+/// prefix `boundaries/<id>-` names one boundary's objects only.
+pub fn tiles_key(id: &str) -> String {
+    format!("boundaries/{id}-{}.pmtiles", uuid::Uuid::new_v4().simple())
+}
+
 /// Where the file comes from.
 #[derive(Debug, Clone)]
 pub enum Input {
@@ -109,7 +117,7 @@ pub async fn register(
     let got = boundary_ingest::ingest(pool, &cfg.ingest, &path, &ingest_spec, work).await?;
     spec.repaired_count = got.repaired_count;
 
-    let key = format!("boundaries/{id}.pmtiles");
+    let key = tiles_key(&id);
     let location = store.put(&key, &got.tiles).await?;
 
     let mut columns: Vec<serde_json::Value> = got
