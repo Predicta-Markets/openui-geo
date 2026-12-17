@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use geo_registry::{Dataset, Kind, RegistryError, brief};
+use geo_registry::{Blocker, Dataset, Kind, RegistryError, Removal, brief};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -46,7 +46,7 @@ pub struct ShortBrief {
 }
 
 /// Fetch a dataset the host may read, or the 404/403 to answer with.
-async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
+pub(crate) async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
     let d = geo_registry::get(&state.pool, id)
         .await
         .map_err(internal)?
@@ -136,6 +136,7 @@ pub async fn get_one(
         (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
         (status = 403, description = "Not the owner", body = crate::error::ErrorEnvelope),
         (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+        (status = 409, description = "Still needed: a boundary has children, or a dataset references it", body = crate::error::ErrorEnvelope),
     )
 )]
 pub async fn delete_one(
@@ -143,17 +144,20 @@ pub async fn delete_one(
     axum::Extension(Host(host)): axum::Extension<Host>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let d = owned(&state, &id, &host).await?;
-    if d.managed {
-        state.store.remove(&d).await.map_err(|e| {
-            tracing::error!(id = %id, error = %e, "could not remove managed file");
-            ApiError::internal()
-        })?;
-    }
-    geo_registry::delete(&state.pool, &id)
+    owned(&state, &id, &host).await?;
+    match geo_registry::remove(&state.pool, state.store.as_ref(), &id, false)
         .await
-        .map_err(internal)?;
-    Ok(StatusCode::NO_CONTENT)
+        .map_err(internal)?
+    {
+        Removal::Removed => Ok(StatusCode::NO_CONTENT),
+        Removal::Missing => Err(ApiError::dataset_not_found()),
+        Removal::Blocked(Blocker::Children) => Err(ApiError::conflict(
+            "boundary has child boundaries; delete them first.",
+        )),
+        Removal::Blocked(Blocker::Referenced) => Err(ApiError::conflict(
+            "boundary is referenced by a dataset; delete that dataset first.",
+        )),
+    }
 }
 
 /// Pin a dataset so expiry never removes it. Owner only.

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -15,10 +15,13 @@ use tower_http::trace::TraceLayer;
 use utoipa::{OpenApi, ToSchema};
 
 use crate::auth::{self, Authenticator};
+use crate::boundaries;
 use crate::config::Config;
+use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
+use crate::raster;
 use crate::telemetry;
 
 #[derive(Clone)]
@@ -32,6 +35,10 @@ pub struct AppState {
 #[derive(Serialize, ToSchema)]
 pub struct HealthResponse {
     pub status: String,
+    /// `up` or `down` for the raster sidecar, present only when `GEO_RASTER_URL` is set.
+    /// It never carries the sidecar URL or any error text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raster: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -40,7 +47,8 @@ pub struct VersionResponse {
     pub git_sha: String,
 }
 
-/// Liveness and database readiness. Open: no token needed.
+/// Liveness and database readiness, plus the raster sidecar when it is configured. Open: no token
+/// needed. A down sidecar is reported, not fatal: the answer stays 200 while the database is up.
 #[utoipa::path(
     get,
     path = "/health",
@@ -52,9 +60,16 @@ pub struct VersionResponse {
 )]
 pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
     match sqlx::query("SELECT 1").execute(&state.pool).await {
-        Ok(_) => Ok(Json(HealthResponse {
-            status: "ok".into(),
-        })),
+        Ok(_) => {
+            let raster = match state.config.raster_url.as_deref() {
+                Some(base) => Some(crate::raster::sidecar_status(base).await.to_string()),
+                None => None,
+            };
+            Ok(Json(HealthResponse {
+                status: "ok".into(),
+                raster,
+            }))
+        }
         Err(e) => {
             tracing::warn!(error = %e, "health check failed");
             Err(ApiError::unavailable())
@@ -107,7 +122,8 @@ async fn not_found() -> ApiError {
 }
 
 /// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
+/// `boundary_max_bytes` is the body limit of the boundary upload route.
+fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
@@ -118,13 +134,24 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        (
+            "/v1/boundaries",
+            get(boundaries::list)
+                .post(boundaries::register)
+                .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
+        ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
+        ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
 }
 
 pub fn route_paths() -> Vec<&'static str> {
-    route_table().into_iter().map(|(p, _)| p).collect()
+    route_table(DEFAULT_BOUNDARY_MAX_BYTES as usize)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
 }
 
 fn valid_request_id(s: &str) -> bool {
@@ -181,7 +208,7 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table() {
+    for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
         router = router.route(path, handler);
     }
     router

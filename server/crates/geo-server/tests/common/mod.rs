@@ -89,6 +89,8 @@ pub fn assert_error_shape(bytes: &[u8], code: &str) {
 /// A throwaway migrated database; call `drop_db` at the end.
 pub struct TestDb {
     pub pool: sqlx::PgPool,
+    /// The URL of this test's database, as the server would use it.
+    pub url: String,
     admin_url: String,
     name: String,
 }
@@ -112,6 +114,7 @@ impl TestDb {
         geo_server::db::migrate(&pool).await.unwrap();
         Self {
             pool,
+            url: format!("{base}/{name}"),
             admin_url,
             name,
         }

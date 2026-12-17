@@ -20,6 +20,12 @@ services:
     environment:
       # Names as in .env.example.
       GEO_DATABASE_URL: postgres://geo:geo@postgis:5432/geo
+      # libpq defaults, so a bare `psql` reaches the run's PostGIS instead of a local socket that doesn't exist.
+      PGHOST: postgis
+      PGPORT: "5432"
+      PGUSER: geo
+      PGPASSWORD: geo
+      PGDATABASE: geo
       GEO_S3_ENDPOINT_URL: http://rustfs:9000
       GEO_S3_BUCKET: openui-geo
       GEO_S3_REGION: us-east-1
