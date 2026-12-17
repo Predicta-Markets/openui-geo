@@ -22,6 +22,28 @@ pub struct RegisterConfig {
     pub fetch: FetchConfig,
 }
 
+/// The extension GDAL needs to pick a driver (GeoParquet is only recognised by name), when the name
+/// ends in one of the formats boundaries are supplied in. Anything else gives an empty string.
+pub fn known_extension(name: &str) -> &'static str {
+    let lower = name
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    const KNOWN: [&str; 6] = [
+        ".geojson",
+        ".json",
+        ".geoparquet",
+        ".parquet",
+        ".gpkg",
+        ".fgb",
+    ];
+    KNOWN
+        .into_iter()
+        .find(|ext| lower.ends_with(ext))
+        .unwrap_or("")
+}
+
 /// Where the file comes from.
 #[derive(Debug, Clone)]
 pub enum Input {
@@ -68,7 +90,7 @@ pub async fn register(
     };
     let path = match input {
         Input::Url(url) => {
-            let dest = work.join("source");
+            let dest = work.join(format!("source{}", known_extension(&url)));
             boundary_fetch::fetch_to(&url, &cfg.fetch, &dest).await?;
             dest
         }

@@ -22,6 +22,9 @@ impl fmt::Debug for TokenEntry {
     }
 }
 
+/// Default largest boundary file, 256 MiB. Overridden by `GEO_BOUNDARY_MAX_BYTES`.
+pub const DEFAULT_BOUNDARY_MAX_BYTES: u64 = 256 * 1024 * 1024;
+
 #[derive(Clone, Default)]
 pub struct S3Config {
     pub endpoint_url: Option<String>,
@@ -172,7 +175,7 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
-        let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", 256 * 1024 * 1024);
+        let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
         let scratch_dir = get("GEO_SCRATCH_DIR")
             .map(PathBuf::from)

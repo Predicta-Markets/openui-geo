@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -15,7 +15,9 @@ use tower_http::trace::TraceLayer;
 use utoipa::{OpenApi, ToSchema};
 
 use crate::auth::{self, Authenticator};
+use crate::boundaries;
 use crate::config::Config;
+use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::openapi::ApiDoc;
@@ -107,7 +109,8 @@ async fn not_found() -> ApiError {
 }
 
 /// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
+/// `boundary_max_bytes` is the body limit of the boundary upload route.
+fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
@@ -118,13 +121,22 @@ fn route_table() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        (
+            "/v1/boundaries",
+            get(boundaries::list)
+                .post(boundaries::register)
+                .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
 }
 
 pub fn route_paths() -> Vec<&'static str> {
-    route_table().into_iter().map(|(p, _)| p).collect()
+    route_table(DEFAULT_BOUNDARY_MAX_BYTES as usize)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
 }
 
 fn valid_request_id(s: &str) -> bool {
@@ -181,7 +193,7 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table() {
+    for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
         router = router.route(path, handler);
     }
     router
