@@ -47,5 +47,16 @@ RUN mkdir -p /cache/cargo /cache/uv /cache/home /cache/pnpm-store /cache/npm-glo
  && rustup component add clippy rustfmt \
  && rustc --version && cargo --version && ogr2ogr --version
 
+# DuckDB's spatial extension for geo-query, downloaded at build time because the server only ever runs
+# LOAD (never INSTALL) and runs have no extension mirror. The version must match the `duckdb` crate pinned
+# in server/crates/geo-query/Cargo.toml (1.20001.0 bundles DuckDB v2.0.1); geo-query reads GEO_DUCKDB_EXTENSION_DIR.
+RUN python -m venv /tmp/duckdb-venv \
+ && /tmp/duckdb-venv/bin/pip install --no-cache-dir duckdb==2.0.1 \
+ && mkdir -p /opt/duckdb/extensions \
+ && /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL spatial')" \
+ && chmod -R a+rX /opt/duckdb \
+ && rm -rf /tmp/duckdb-venv
+ENV GEO_DUCKDB_EXTENSION_DIR=/opt/duckdb/extensions
+
 WORKDIR /work
 CMD ["sleep", "infinity"]
