@@ -437,7 +437,11 @@ pub async fn reaggregate(
             ));
         }
         let view = dataset.id.clone();
-        let conn = prepare(&opts, std::slice::from_ref(&dataset), std::slice::from_ref(&path))?;
+        let conn = prepare(
+            &opts,
+            std::slice::from_ref(&dataset),
+            std::slice::from_ref(&path),
+        )?;
         let timed_out = Arc::new(AtomicBool::new(false));
         let handle = conn.interrupt_handle();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -506,7 +510,9 @@ fn reaggregate_on(
     ))
     .map_err(engine)?;
     let duplicates: i64 = conn
-        .query_row("SELECT count(*) - count(DISTINCT _k) FROM src", [], |r| r.get(0))
+        .query_row("SELECT count(*) - count(DISTINCT _k) FROM src", [], |r| {
+            r.get(0)
+        })
         .map_err(engine)?;
     if duplicates > 0 {
         return Err(QueryError::rejected(format!(

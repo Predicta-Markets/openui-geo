@@ -116,7 +116,8 @@ impl FileStore for S3FileStore {
             .await
             .map_err(|e| RegistryError::Store(format!("creating {}: {e}", dest.display())))?;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+            let chunk = chunk
+                .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
             out.write_all(&chunk)
                 .await
                 .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;

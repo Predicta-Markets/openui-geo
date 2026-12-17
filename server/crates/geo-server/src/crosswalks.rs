@@ -8,9 +8,9 @@
 use axum::Json;
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::{StatusCode, header};
-use geo_registry::crosswalk::{self, Crosswalk, NewCrosswalk, WeightRow};
 use geo_registry::boundary::{self, Boundary};
 use geo_registry::boundary_ingest::WorkDir;
+use geo_registry::crosswalk::{self, Crosswalk, NewCrosswalk, WeightRow};
 use geo_registry::crosswalk_area;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -215,7 +215,9 @@ pub async fn register(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let (from, to, weights, rows, approximate, zoom) = if content_type.starts_with("multipart/form-data") {
+    let (from, to, weights, rows, approximate, zoom) = if content_type
+        .starts_with("multipart/form-data")
+    {
         let form = read_form(req, &state).await?;
         let from = form
             .from
@@ -253,7 +255,14 @@ pub async fn register(
             ));
         }
         let area = area_weights(&state, &host, &body.from, &body.to).await?;
-        (body.from, body.to, "area".to_string(), area.rows, true, Some(area.zoom))
+        (
+            body.from,
+            body.to,
+            "area".to_string(),
+            area.rows,
+            true,
+            Some(area.zoom),
+        )
     } else {
         return Err(ApiError::bad_request(
             "send application/json for an area crosswalk, or multipart/form-data with a file",

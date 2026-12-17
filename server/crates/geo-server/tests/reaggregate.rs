@@ -49,7 +49,10 @@ impl Env {
         let settings = s3();
         let config = config_with(&[
             ("GEO_DATABASE_URL", db.url.as_str()),
-            ("GEO_S3_ENDPOINT_URL", settings.endpoint_url.as_deref().unwrap()),
+            (
+                "GEO_S3_ENDPOINT_URL",
+                settings.endpoint_url.as_deref().unwrap(),
+            ),
             ("GEO_S3_BUCKET", settings.bucket.as_str()),
             ("GEO_S3_REGION", settings.region.as_str()),
             ("AWS_ACCESS_KEY_ID", settings.access_key_id.as_str()),
@@ -59,7 +62,13 @@ impl Env {
         ]);
         let store = Arc::new(S3FileStore::new(settings).unwrap());
         let app = router_with_pool(config, db.pool.clone(), store);
-        Self { app, db, _scratch: scratch, _derived: derived, tag: unique() }
+        Self {
+            app,
+            db,
+            _scratch: scratch,
+            _derived: derived,
+            tag: unique(),
+        }
     }
 
     async fn boundary(&self, name: &str, squares: &[(&str, f64, f64)]) -> String {
@@ -74,20 +83,33 @@ impl Env {
             .collect();
         let file = json!({"type": "FeatureCollection", "features": feats}).to_string();
         let fields = [
-            ("id", id.as_str()), ("level", "adm3"), ("vintage", "2020"),
-            ("code_field", "pcode"), ("code_system", "pcode"),
-            ("source", "Test"), ("licence", "CC-BY-4.0"),
+            ("id", id.as_str()),
+            ("level", "adm3"),
+            ("vintage", "2020"),
+            ("code_field", "pcode"),
+            ("code_system", "pcode"),
+            ("source", "Test"),
+            ("licence", "CC-BY-4.0"),
         ];
         let (ct, body) = multipart(&fields, Some(("units.geojson", file.as_bytes())));
         let (res, bytes) = send(&self.app, post("/v1/boundaries", "tok-levdex", ct, body)).await;
-        assert_eq!(res.status(), StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
+        assert_eq!(
+            res.status(),
+            StatusCode::CREATED,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
         id
     }
 
     /// The Pair A boundaries: old O1 [0,3], O2 [3,4]; new N1 [0,2], N2 [2,4].
     async fn pair_a(&self) -> (String, String) {
-        let from = self.boundary("old", &[("O1", 0.0, 3.0), ("O2", 3.0, 4.0)]).await;
-        let to = self.boundary("new", &[("N1", 0.0, 2.0), ("N2", 2.0, 4.0)]).await;
+        let from = self
+            .boundary("old", &[("O1", 0.0, 3.0), ("O2", 3.0, 4.0)])
+            .await;
+        let to = self
+            .boundary("new", &[("N1", 0.0, 2.0), ("N2", 2.0, 4.0)])
+            .await;
         (from, to)
     }
 
@@ -126,14 +148,20 @@ impl Env {
     }
 
     async fn file_dataset(&self, boundary: &str) -> String {
-        self.dataset(boundary, Source::Duckdb, fixture().to_str().unwrap()).await
+        self.dataset(boundary, Source::Duckdb, fixture().to_str().unwrap())
+            .await
     }
 
     async fn crosswalk_file(&self, from: &str, to: &str, csv: &str) -> String {
         let fields = [("from", from), ("to", to), ("weights", "custom")];
         let (ct, body) = multipart(&fields, Some(("w.csv", csv.as_bytes())));
         let (res, bytes) = send(&self.app, post("/v1/crosswalks", "tok-levdex", ct, body)).await;
-        assert_eq!(res.status(), StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
+        assert_eq!(
+            res.status(),
+            StatusCode::CREATED,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
         json(&bytes)["id"].as_str().unwrap().to_string()
     }
 
@@ -146,7 +174,14 @@ impl Env {
             .body(Body::from(body.to_string()))
             .unwrap();
         let (res, bytes) = send(&self.app, req).await;
-        (res.status(), if bytes.is_empty() { Value::Null } else { json(&bytes) })
+        (
+            res.status(),
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                json(&bytes)
+            },
+        )
     }
 
     /// The rows of a result dataset, read back through the guarded query endpoint.
@@ -157,10 +192,17 @@ impl Env {
             .uri("/v1/query")
             .header("authorization", "Bearer tok-levdex")
             .header("content-type", "application/json")
-            .body(Body::from(json!({"sql": sql, "format": "json"}).to_string()))
+            .body(Body::from(
+                json!({"sql": sql, "format": "json"}).to_string(),
+            ))
             .unwrap();
         let (res, bytes) = send(&self.app, req).await;
-        assert_eq!(res.status(), StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
         json(&bytes)["rows"].as_array().unwrap().clone()
     }
 }
@@ -179,7 +221,10 @@ fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> (String, V
     let b = "oug31-reaggregate-boundary";
     let mut body = Vec::new();
     for (k, v) in fields {
-        body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+        body.extend(
+            format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                .as_bytes(),
+        );
     }
     if let Some((name, bytes)) = file {
         body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
@@ -195,10 +240,13 @@ fn close(got: f64, want: f64) -> bool {
 }
 
 fn num(row: &Value, col: &str) -> f64 {
-    row[col].as_f64().unwrap_or_else(|| panic!("{col} is not a number in {row}"))
+    row[col]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{col} is not a number in {row}"))
 }
 
-const EXACT: &str = "from_code,to_code,weight\nO1,N1,0.666666666666667\nO1,N2,0.333333333333333\nO2,N2,1\n";
+const EXACT: &str =
+    "from_code,to_code,weight\nO1,N1,0.666666666666667\nO1,N2,0.333333333333333\nO2,N2,1\n";
 
 #[tokio::test]
 async fn sum_of_counts_preserves_the_total_through_a_file_crosswalk() {
@@ -211,7 +259,9 @@ async fn sum_of_counts_preserves_the_total_through_a_file_crosswalk() {
     assert_eq!(body["estimated"], true);
     assert_eq!(body["label"], "Estimated (custom weights)");
     assert_eq!(body["unmatched"], 0);
-    let rows = env.rows(body["dataset_id"].as_str().unwrap(), "pcode, people").await;
+    let rows = env
+        .rows(body["dataset_id"].as_str().unwrap(), "pcode, people")
+        .await;
     assert_eq!(rows.len(), 2, "{rows:?}");
     // The same rows keyed by target: N1 = 30 * 2/3 = 20, N2 = 30 * 1/3 + 10 = 20.
     assert!(close(num(&rows[0], "people"), 20.0), "{rows:?}");
@@ -228,10 +278,16 @@ async fn mean_of_rates_is_the_area_weighted_mean_not_a_sum() {
     let (from, to) = env.pair_a().await;
     let ds = env.file_dataset(&from).await;
     // No crosswalk named: the area crosswalk for the pair is computed.
-    let (status, body) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "mean", "columns": ["rate"]})).await;
+    let (status, body) = env
+        .reaggregate(
+            json!({"dataset": ds, "from": from, "to": to, "method": "mean", "columns": ["rate"]}),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["label"], "Estimated (area-weighted)");
-    let rows = env.rows(body["dataset_id"].as_str().unwrap(), "pcode, rate").await;
+    let rows = env
+        .rows(body["dataset_id"].as_str().unwrap(), "pcode, rate")
+        .await;
     // N1 is covered by O1 only: 0.2. N2 is covered by O1 and O2 equally: (0.2 + 0.5) / 2 = 0.35.
     assert!((num(&rows[0], "rate") - 0.2).abs() < 1e-3, "{rows:?}");
     assert!((num(&rows[1], "rate") - 0.35).abs() < 1e-3, "{rows:?}");
@@ -241,17 +297,32 @@ async fn mean_of_rates_is_the_area_weighted_mean_not_a_sum() {
 #[tokio::test]
 async fn a_gap_is_reported_as_uncovered_and_mean_uses_covered_sources_only() {
     let env = Env::new().await;
-    let from = env.boundary("gapold", &[("O1", 0.0, 3.0), ("O2", 3.0, 4.0)]).await;
+    let from = env
+        .boundary("gapold", &[("O1", 0.0, 3.0), ("O2", 3.0, 4.0)])
+        .await;
     let to = env.boundary("gapnew", &[("N1", 0.0, 2.0)]).await;
     let ds = env.file_dataset(&from).await;
-    let (status, body) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["people"]})).await;
+    let (status, body) = env
+        .reaggregate(
+            json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["people"]}),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     // O1 keeps 2/3 of 30 = 20; O2 (10) and the other third of O1 (10) land nowhere.
     // Area weights come from tiles, so this is close to 20 rather than exact.
-    assert!((body["uncovered"]["people"].as_f64().unwrap() - 20.0).abs() < 0.01, "{body}");
-    let (status, body) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "mean", "columns": ["rate"]})).await;
+    assert!(
+        (body["uncovered"]["people"].as_f64().unwrap() - 20.0).abs() < 0.01,
+        "{body}"
+    );
+    let (status, body) = env
+        .reaggregate(
+            json!({"dataset": ds, "from": from, "to": to, "method": "mean", "columns": ["rate"]}),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    let rows = env.rows(body["dataset_id"].as_str().unwrap(), "pcode, rate").await;
+    let rows = env
+        .rows(body["dataset_id"].as_str().unwrap(), "pcode, rate")
+        .await;
     assert!((num(&rows[0], "rate") - 0.2).abs() < 1e-3, "{rows:?}");
     env.db.drop_db().await;
 }
@@ -262,7 +333,13 @@ async fn units_without_a_crosswalk_row_are_counted_as_unmatched() {
     let (from, to) = env.pair_a().await;
     let ds = env.file_dataset(&from).await;
     // O2 has no row: it is unmatched, so N2 holds only O1's share.
-    let cw = env.crosswalk_file(&from, &to, "from_code,to_code,weight\nO1,N1,0.666666666666667\nO1,N2,0.333333333333333\n").await;
+    let cw = env
+        .crosswalk_file(
+            &from,
+            &to,
+            "from_code,to_code,weight\nO1,N1,0.666666666666667\nO1,N2,0.333333333333333\n",
+        )
+        .await;
     let (status, body) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "crosswalk": cw, "method": "sum", "columns": ["people"]})).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["unmatched"], 1);
@@ -275,21 +352,35 @@ async fn refusals_say_what_to_change() {
     let (from, to) = env.pair_a().await;
     let ds = env.file_dataset(&from).await;
     // Non-numeric column.
-    let (s, b) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["label"]})).await;
+    let (s, b) = env
+        .reaggregate(
+            json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["label"]}),
+        )
+        .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // A hostile column name is not in the schema, so it never reaches SQL.
     let (s, b) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["people\"; DROP TABLE x; --"]})).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // The dataset is keyed to `from`, so another `from` is refused.
-    let (s, b) = env.reaggregate(json!({"dataset": ds, "from": to, "to": from, "method": "sum"})).await;
+    let (s, b) = env
+        .reaggregate(json!({"dataset": ds, "from": to, "to": from, "method": "sum"}))
+        .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // A mean over a file crosswalk has no areas.
     let cw = env.crosswalk_file(&from, &to, EXACT).await;
-    let (s, b) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "crosswalk": cw, "method": "mean"})).await;
+    let (s, b) = env
+        .reaggregate(
+            json!({"dataset": ds, "from": from, "to": to, "crosswalk": cw, "method": "mean"}),
+        )
+        .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // A PostGIS dataset is not a file.
-    let pg = env.dataset(&from, Source::Postgis, "postgres://db/geo").await;
-    let (s, b) = env.reaggregate(json!({"dataset": pg, "from": from, "to": to, "method": "sum"})).await;
+    let pg = env
+        .dataset(&from, Source::Postgis, "postgres://db/geo")
+        .await;
+    let (s, b) = env
+        .reaggregate(json!({"dataset": pg, "from": from, "to": to, "method": "sum"}))
+        .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     env.db.drop_db().await;
 }

@@ -94,7 +94,12 @@ fn is_numeric(ty: &str) -> bool {
 }
 
 /// Ensures the host has an area crosswalk for the pair, computing and registering it when missing.
-async fn area_for_pair(state: &AppState, host: &str, from: &str, to: &str) -> Result<Crosswalk, ApiError> {
+async fn area_for_pair(
+    state: &AppState,
+    host: &str,
+    from: &str,
+    to: &str,
+) -> Result<Crosswalk, ApiError> {
     if let Some(cw) = crosswalk::find_latest(&state.pool, host, from, to, "area")
         .await
         .map_err(api_error)?

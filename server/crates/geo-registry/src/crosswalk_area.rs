@@ -75,8 +75,16 @@ pub async fn build(
     from: Side<'_>,
     to: Side<'_>,
 ) -> Result<Area, RegistryError> {
-    let zoom_from = from.boundary.spec.max_zoom.unwrap_or(boundary::DEFAULT_MAX_ZOOM);
-    let zoom_to = to.boundary.spec.max_zoom.unwrap_or(boundary::DEFAULT_MAX_ZOOM);
+    let zoom_from = from
+        .boundary
+        .spec
+        .max_zoom
+        .unwrap_or(boundary::DEFAULT_MAX_ZOOM);
+    let zoom_to = to
+        .boundary
+        .spec
+        .max_zoom
+        .unwrap_or(boundary::DEFAULT_MAX_ZOOM);
     let zoom = zoom_from.min(zoom_to);
 
     let now = now_secs();
@@ -134,9 +142,11 @@ async fn intersect(
     code_b: &str,
 ) -> Result<Vec<WeightRow>, RegistryError> {
     let mut tx = pool.begin().await?;
-    sqlx::query(&format!("SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(&format!(
+        "SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"
+    ))
+    .execute(&mut *tx)
+    .await?;
     for (raw, units, code) in [(raw_a, units_a, code_a), (raw_b, units_b, code_b)] {
         let sql = format!(
             "CREATE TABLE {SCRATCH_SCHEMA}.{u} AS \

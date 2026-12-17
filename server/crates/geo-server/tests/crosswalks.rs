@@ -35,22 +35,35 @@ struct Env {
     store: Arc<S3FileStore>,
 }
 
-fn base_config(db_url: &str, scratch: &str, extra: &[(String, String)]) -> geo_server::config::Config {
+fn base_config(
+    db_url: &str,
+    scratch: &str,
+    extra: &[(String, String)],
+) -> geo_server::config::Config {
     let settings = s3();
     let mut pairs: Vec<(String, String)> = vec![
         ("GEO_DATABASE_URL".into(), db_url.into()),
-        ("GEO_S3_ENDPOINT_URL".into(), settings.endpoint_url.clone().unwrap()),
+        (
+            "GEO_S3_ENDPOINT_URL".into(),
+            settings.endpoint_url.clone().unwrap(),
+        ),
         ("GEO_S3_BUCKET".into(), settings.bucket.clone()),
         ("GEO_S3_REGION".into(), settings.region.clone()),
         ("AWS_ACCESS_KEY_ID".into(), settings.access_key_id.clone()),
-        ("AWS_SECRET_ACCESS_KEY".into(), settings.secret_access_key.clone()),
+        (
+            "AWS_SECRET_ACCESS_KEY".into(),
+            settings.secret_access_key.clone(),
+        ),
         ("GEO_SCRATCH_DIR".into(), scratch.into()),
         ("GEO_BOUNDARY_MAX_BYTES".into(), "4194304".into()),
     ];
     for (k, v) in extra {
         pairs.push((k.clone(), v.clone()));
     }
-    let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let refs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     config_with(&refs)
 }
 
@@ -83,7 +96,13 @@ impl Env {
         self.area_via(&self.app, token, from, to).await
     }
 
-    async fn area_via(&self, app: &Router, token: &str, from: &str, to: &str) -> (StatusCode, Value) {
+    async fn area_via(
+        &self,
+        app: &Router,
+        token: &str,
+        from: &str,
+        to: &str,
+    ) -> (StatusCode, Value) {
         let body = json!({"from": from, "to": to, "weights": "area"}).to_string();
         let req = Request::builder()
             .method("POST")
@@ -93,7 +112,14 @@ impl Env {
             .body(Body::from(body))
             .unwrap();
         let (res, bytes) = send(app, req).await;
-        (res.status(), if bytes.is_empty() { Value::Null } else { json(&bytes) })
+        (
+            res.status(),
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                json(&bytes)
+            },
+        )
     }
 
     /// The stored weight rows of a crosswalk: (from, to, weight, overlap).
@@ -110,7 +136,10 @@ impl Env {
     }
 
     fn scratch_is_empty(&self) -> bool {
-        std::fs::read_dir(&self.scratch_path).unwrap().next().is_none()
+        std::fs::read_dir(&self.scratch_path)
+            .unwrap()
+            .next()
+            .is_none()
     }
 
     /// Registers a boundary of square units from an upload, as host `levdex`.
@@ -140,7 +169,12 @@ impl Env {
         ];
         let (ct, body) = multipart(&fields, Some(("units.geojson", file.as_bytes())));
         let (res, bytes) = send(&self.app, post("/v1/boundaries", "tok-levdex", ct, body)).await;
-        assert_eq!(res.status(), StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
+        assert_eq!(
+            res.status(),
+            StatusCode::CREATED,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
         id
     }
 
@@ -156,7 +190,14 @@ impl Env {
         let fields = [("from", from), ("to", to), ("weights", weights)];
         let (ct, body) = multipart(&fields, Some(("weights.csv", csv.as_bytes())));
         let (res, bytes) = send(&self.app, post("/v1/crosswalks", token, ct, body)).await;
-        (res.status(), if bytes.is_empty() { Value::Null } else { json(&bytes) })
+        (
+            res.status(),
+            if bytes.is_empty() {
+                Value::Null
+            } else {
+                json(&bytes)
+            },
+        )
     }
 }
 
@@ -176,7 +217,8 @@ fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> (String, V
     let mut body = Vec::new();
     for (k, v) in fields {
         body.extend(
-            format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes(),
+            format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                .as_bytes(),
         );
     }
     if let Some((name, bytes)) = file {
@@ -227,13 +269,25 @@ async fn unknown_codes_and_bad_weights_are_refused() {
     let env = Env::new().await;
     let (from, to) = pair_a(&env).await;
     let (status, body) = env
-        .crosswalk("tok-levdex", &from, &to, "custom", "from_code,to_code,weight\nO9,N1,1\n")
+        .crosswalk(
+            "tok-levdex",
+            &from,
+            &to,
+            "custom",
+            "from_code,to_code,weight\nO9,N1,1\n",
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"]["message"].as_str().unwrap().contains("O9"));
 
     let (status, _) = env
-        .crosswalk("tok-levdex", &from, &to, "custom", "from_code,to_code,weight\nO1,N1,-0.5\n")
+        .crosswalk(
+            "tok-levdex",
+            &from,
+            &to,
+            "custom",
+            "from_code,to_code,weight\nO1,N1,-0.5\n",
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
@@ -256,7 +310,13 @@ async fn another_hosts_boundary_is_hidden() {
     let env = Env::new().await;
     let (from, to) = pair_a(&env).await;
     let (status, body) = env
-        .crosswalk("tok-other", &from, &to, "custom", "from_code,to_code,weight\nO1,N1,1\n")
+        .crosswalk(
+            "tok-other",
+            &from,
+            &to,
+            "custom",
+            "from_code,to_code,weight\nO1,N1,1\n",
+        )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     env.db.drop_db().await;
@@ -298,10 +358,16 @@ async fn an_area_crosswalk_of_a_full_cover_has_the_hand_computed_weights() {
     assert!(close(weight_of(&rows, "O1", "N2").unwrap(), 1.0 / 3.0));
     assert!(close(weight_of(&rows, "O2", "N2").unwrap(), 1.0));
     // Full cover: every source's weights sum to 1.
-    assert!(close(weight_of(&rows, "O1", "N1").unwrap() + weight_of(&rows, "O1", "N2").unwrap(), 1.0));
+    assert!(close(
+        weight_of(&rows, "O1", "N1").unwrap() + weight_of(&rows, "O1", "N2").unwrap(),
+        1.0
+    ));
     // Overlap is stored, in square metres, and is positive.
     assert!(rows.iter().all(|r| r.3.unwrap_or(0.0) > 0.0));
-    assert!(env.scratch_is_empty(), "the work directory is removed after the request");
+    assert!(
+        env.scratch_is_empty(),
+        "the work directory is removed after the request"
+    );
     env.db.drop_db().await;
 }
 

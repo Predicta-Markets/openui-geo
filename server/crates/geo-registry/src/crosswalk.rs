@@ -13,8 +13,8 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashSet};
 
-use crate::boundary::LIST_LIMIT;
 use crate::RegistryError;
+use crate::boundary::LIST_LIMIT;
 
 pub const WEIGHTS: [&str; 3] = ["area", "population", "custom"];
 /// Most weight rows one crosswalk may hold.

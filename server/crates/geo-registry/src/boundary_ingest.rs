@@ -310,9 +310,12 @@ pub async fn load_tiles(
         RegistryError::Unavailable,
     )
     .await?;
-    let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {SCRATCH_SCHEMA}.{}", ident(table)))
-        .fetch_one(pool)
-        .await?;
+    let n: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM {SCRATCH_SCHEMA}.{}",
+        ident(table)
+    ))
+    .fetch_one(pool)
+    .await?;
     Ok(n)
 }
 
