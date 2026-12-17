@@ -1102,6 +1102,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo-llm"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "geo-query"
 version = "0.0.0"
 dependencies = [
@@ -1143,6 +1153,7 @@ dependencies = [
  "axum",
  "clap",
  "form_urlencoded",
+ "geo-llm",
  "geo-query",
  "geo-registry",
  "http-body-util",
