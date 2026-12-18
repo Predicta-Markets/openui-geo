@@ -211,8 +211,15 @@ pub fn csv_open_options(text: &str) -> Option<Vec<String>> {
     find(&["wkt", "geometry", "geom"]).map(|g| vec![format!("GEOM_POSSIBLE_NAMES={g}")])
 }
 
-/// Reject a zip that would be unsafe to read: too many entries, unsafe names, symlinks or more
-/// unpacked bytes than allowed. Sizes are the ones the archive declares.
+/// The only files a Shapefile zip may hold. Anything else (an OGR VRT, another format) could make
+/// GDAL read files or URLs the upload names, so it is refused before GDAL opens the archive.
+const SHAPEFILE_PARTS: &[&str] = &[
+    "shp", "shx", "dbf", "prj", "cpg", "qix", "sbn", "sbx", "xml",
+];
+
+/// Reject a zip that would be unsafe to read: too many entries, unsafe names, symlinks, files
+/// that are not Shapefile parts, or more unpacked bytes than allowed. Sizes are the ones the
+/// archive declares.
 fn zip_guard(path: &Path, max_unpacked: u64) -> Result<(), ApiError> {
     let fail = |m: &str| ApiError::conversion_failed(m);
     let file = std::fs::File::open(path).map_err(|_| ApiError::internal())?;
@@ -231,6 +238,17 @@ fn zip_guard(path: &Path, max_unpacked: u64) -> Result<(), ApiError> {
         }
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(fail("The zip archive contains a symbolic link."));
+        }
+        if !entry.is_dir() {
+            let ext = Path::new(entry.name())
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if !ext.is_some_and(|e| SHAPEFILE_PARTS.contains(&e.as_str())) {
+                return Err(fail(
+                    "The zip archive may only hold Shapefile parts (.shp, .shx, .dbf, .prj, .cpg, .qix, .sbn, .sbx, .xml).",
+                ));
+            }
         }
         total = total.saturating_add(entry.size());
         if total > max_unpacked {
@@ -315,7 +333,7 @@ pub async fn prepare_upload(
     match fmt {
         Format::Parquet => {
             let path = input.to_string_lossy().to_string();
-            let info = gdal::ogrinfo(&path, &[], t)
+            let info = gdal::ogrinfo(&path, gdal::PARQUET, &[], t)
                 .await
                 .map_err(ApiError::conversion_failed)?;
             let kind = kind_of(&info);
@@ -438,8 +456,16 @@ async fn convert_vector(
     declared: Option<Kind>,
     format: &str,
 ) -> Result<Prepared, ApiError> {
+    // The only driver GDAL may open the input with: an upload never picks its own reader.
+    let driver = match format {
+        "shapefile_zip" => gdal::SHAPEFILE,
+        "geopackage" => gdal::GPKG,
+        "geojson" => gdal::GEOJSON,
+        "csv" => gdal::CSV,
+        _ => return Err(ApiError::internal()),
+    };
     let t = Duration::from_secs(state.config.gdal_timeout_secs);
-    let input_info = gdal::ogrinfo(input, open_options, t)
+    let input_info = gdal::ogrinfo(input, driver, open_options, t)
         .await
         .map_err(ApiError::conversion_failed)?;
     let crs = if assign_wgs84 {
@@ -456,10 +482,10 @@ async fn convert_vector(
         ));
     }
     let out = work.join("data.parquet");
-    gdal::to_geoparquet(input, &out, open_options, assign_wgs84, t)
+    gdal::to_geoparquet(input, driver, &out, open_options, assign_wgs84, t)
         .await
         .map_err(ApiError::conversion_failed)?;
-    let info = gdal::ogrinfo(&out.to_string_lossy(), &[], t)
+    let info = gdal::ogrinfo(&out.to_string_lossy(), gdal::PARQUET, &[], t)
         .await
         .map_err(ApiError::conversion_failed)?;
     let kind = kind_of(&info);
@@ -502,7 +528,7 @@ async fn prepare_registered(
     };
     match detect(&head, &tail) {
         Format::Parquet => {
-            let info = gdal::ogrinfo(&local.to_string_lossy(), &[], t)
+            let info = gdal::ogrinfo(&local.to_string_lossy(), gdal::PARQUET, &[], t)
                 .await
                 .map_err(|_| mismatch())?;
             let kind = kind_of(&info);

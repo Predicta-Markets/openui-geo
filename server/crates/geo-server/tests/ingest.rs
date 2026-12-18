@@ -271,6 +271,49 @@ async fn non_geo_upload_and_corrupt_vector_return_conversion_failed_with_gdal_de
     db.drop_db().await;
 }
 
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in entries {
+        w.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn zip_holding_a_vrt_is_refused_and_registers_nothing() {
+    let (db, app, _) = app(&[]).await;
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/parcels_sample.geojson")
+        .canonicalize()
+        .unwrap();
+    // An OGR VRT that makes GDAL read a file the upload names, outside the upload.
+    let vrt = format!(
+        "<OGRVRTDataSource><OGRVRTLayer name=\"x\"><SrcDataSource>{}</SrcDataSource></OGRVRTLayer></OGRVRTDataSource>",
+        fixture.display()
+    );
+    let shp = testdata("parcels_utm37s.zip");
+    for (name, zip) in [
+        ("only_vrt.zip", zip_of(&[("layer.vrt", vrt.as_bytes())])),
+        (
+            "shp_and_vrt.zip",
+            zip_of(&[("layer.vrt", vrt.as_bytes()), ("parcels.shp", &shp[..64])]),
+        ),
+    ] {
+        let (res, body) = send(&app, upload(vec![file(name, zip)])).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert_error_shape(&body, "conversion_failed");
+    }
+    let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM datasets")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    db.drop_db().await;
+}
+
 #[tokio::test]
 async fn upload_over_two_megabytes_succeeds() {
     let (db, app, _) = app(&[]).await;
@@ -421,6 +464,12 @@ async fn guard_refuses_each_unsafe_or_unlisted_url_with_422_and_no_network_call(
         "https://elsewhere.example.org/x.pmtiles",
         &format!("s3://{bucket}/tests-other/x.geoparquet"),
         "https://data.example.com/database/x.pmtiles",
+        "https://data.example.com/levdex/..\\secret/x.pmtiles",
+        "https://data.example.com/levdex/.\t./x.pmtiles",
+        "https://data.example.com/levdex/..%5csecret/x.pmtiles",
+        &format!("s3://{bucket}/tests/..\\tests-other/x.geoparquet"),
+        &format!("s3://{bucket}/tests/.\t./tests-other/x.geoparquet"),
+        &format!("s3://{bucket}/tests/..%5ctests-other/x.geoparquet"),
     ];
     for url in cases {
         let (res, body) = send(&app, post_url(url, "vector", json!({}))).await;

@@ -3,21 +3,50 @@
 //! Arguments are passed as a list and never through a shell. GDAL only ever reads local files
 //! that this server wrote: it is never given a URL (`ingest::fetch` is the only network path).
 //! Each process is killed when it runs past the timeout.
+//!
+//! An uploaded file could still name other files or URLs from inside (an OGR VRT, a GeoPackage
+//! view on an attached database). So every run gets `GDAL_ENV` (no VRT drivers, no network reads,
+//! no external SQLite access), the server's own secrets are removed from its environment, and
+//! each read pins the input driver for the detected format.
 
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use geo_registry::boundary_ingest::GDAL_ENV;
 use serde_json::Value;
 use tokio::process::Command;
 
 const MESSAGE_MAX_CHARS: usize = 2000;
 
+/// True for a variable of the server's environment that GDAL must not see: database and S3
+/// credentials and the server's own settings and tokens.
+fn secret_var(name: &str) -> bool {
+    name.starts_with("GEO_")
+        || name.starts_with("AWS_")
+        || name.starts_with("PG")
+        || name == "DATABASE_URL"
+}
+
+/// Driver names for `-if`, one per detected input format.
+pub const SHAPEFILE: &str = "ESRI Shapefile";
+pub const GEOJSON: &str = "GeoJSON";
+pub const GPKG: &str = "GPKG";
+pub const CSV: &str = "CSV";
+pub const PARQUET: &str = "Parquet";
+pub const GTIFF: &str = "GTiff";
+
 /// Run one GDAL tool and return its stdout. A failure carries GDAL's own message (stderr).
 pub async fn run(tool: &str, args: Vec<OsString>, timeout: Duration) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(tool);
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_none_or(secret_var) {
+            cmd.env_remove(&name);
+        }
+    }
     cmd.args(&args)
+        .envs(GDAL_ENV.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -68,12 +97,14 @@ pub struct LayerInfo {
     pub fields: Vec<(String, String)>,
 }
 
+/// `driver` is the only driver GDAL may open the input with (`-if`).
 pub async fn ogrinfo(
     gdal_path: &str,
+    driver: &str,
     open_options: &[String],
     timeout: Duration,
 ) -> Result<LayerInfo, String> {
-    let mut args: Vec<OsString> = vec![os("-json"), os("-so"), os("-al")];
+    let mut args: Vec<OsString> = vec![os("-json"), os("-so"), os("-al"), os("-if"), os(driver)];
     for opt in open_options {
         args.push(os("-oo"));
         args.push(os(opt));
@@ -129,7 +160,8 @@ pub struct RasterInfo {
 }
 
 pub async fn gdalinfo(path: &Path, timeout: Duration) -> Result<RasterInfo, String> {
-    let out = run("gdalinfo", vec![os("-json"), os(path)], timeout).await?;
+    let args = vec![os("-json"), os("-if"), os(GTIFF), os(path)];
+    let out = run("gdalinfo", args, timeout).await?;
     let v: Value = serde_json::from_slice(&out).map_err(|e| format!("gdalinfo output: {e}"))?;
     let is_cog = v["metadata"]["IMAGE_STRUCTURE"]["LAYOUT"].as_str() == Some("COG");
     let bands = v["bands"].as_array().map(Vec::len).unwrap_or(0);
@@ -179,6 +211,7 @@ pub async fn epsg_of_wkt(wkt: &str, timeout: Duration) -> Option<String> {
 /// first, for inputs that carry none (CSV). `open_options` are GDAL open options for the input.
 pub async fn to_geoparquet(
     input: &str,
+    driver: &str,
     output: &Path,
     open_options: &[String],
     assign_wgs84: bool,
@@ -186,6 +219,8 @@ pub async fn to_geoparquet(
 ) -> Result<(), String> {
     // -unsetFid: a GeoPackage's fid must not become a column; the PMTiles step then fails on it.
     let mut args: Vec<OsString> = vec![
+        os("-if"),
+        os(driver),
         os("-f"),
         os("Parquet"),
         os("-t_srs"),
@@ -211,6 +246,8 @@ pub async fn to_geoparquet(
 /// Drawing tiles for a GeoParquet file: PMTiles, zoom up to 12.
 pub async fn to_pmtiles(input: &Path, output: &Path, timeout: Duration) -> Result<(), String> {
     let args = vec![
+        os("-if"),
+        os(PARQUET),
         os("-f"),
         os("PMTiles"),
         os("-dsco"),
@@ -226,6 +263,8 @@ pub async fn to_pmtiles(input: &Path, output: &Path, timeout: Duration) -> Resul
 /// A plain GeoTIFF as a Cloud-Optimized GeoTIFF.
 pub async fn to_cog(input: &Path, output: &Path, timeout: Duration) -> Result<(), String> {
     let args = vec![
+        os("-if"),
+        os(GTIFF),
         os("-of"),
         os("COG"),
         os("-co"),
@@ -261,7 +300,7 @@ mod tests {
     #[tokio::test]
     async fn ingest_utm_shapefile_is_reprojected_and_keeps_its_crs() {
         let zip = testdata("parcels_utm37s.zip");
-        let info = ogrinfo(&zip_path(&zip), &[], T).await.unwrap();
+        let info = ogrinfo(&zip_path(&zip), SHAPEFILE, &[], T).await.unwrap();
         assert_eq!(info.feature_count, Some(3));
         assert_eq!(info.geometry_type.as_deref(), Some("Polygon"));
         let crs = epsg_of_wkt(info.crs_wkt.as_deref().unwrap(), T).await;
@@ -269,10 +308,12 @@ mod tests {
 
         let dir = scratch("utm");
         let out = dir.join("out.parquet");
-        to_geoparquet(&zip_path(&zip), &out, &[], false, T)
+        to_geoparquet(&zip_path(&zip), SHAPEFILE, &out, &[], false, T)
             .await
             .unwrap();
-        let converted = ogrinfo(out.to_str().unwrap(), &[], T).await.unwrap();
+        let converted = ogrinfo(out.to_str().unwrap(), PARQUET, &[], T)
+            .await
+            .unwrap();
         let e = converted.extent.unwrap();
         // Parcels are near 39.2 E, 6.8 S: degrees, not UTM metres.
         assert!(e[0] > 39.1 && e[2] < 39.4, "{e:?}");
@@ -286,11 +327,52 @@ mod tests {
         let dir = scratch("corrupt");
         let bad = dir.join("bad.geojson");
         std::fs::write(&bad, b"{\"type\": \"FeatureCollection\", \"features\": [").unwrap();
-        let err = to_geoparquet(bad.to_str().unwrap(), &dir.join("x.parquet"), &[], false, T)
-            .await
-            .unwrap_err();
+        let err = to_geoparquet(
+            bad.to_str().unwrap(),
+            GEOJSON,
+            &dir.join("x.parquet"),
+            &[],
+            false,
+            T,
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("ERROR"), "{err}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn vrt_drivers_are_off_for_every_run() {
+        let dir = scratch("vrt");
+        let vrt = dir.join("layer.vrt");
+        let src = testdata("parcels_sample.geojson").canonicalize().unwrap();
+        std::fs::write(
+            &vrt,
+            format!(
+                "<OGRVRTDataSource><OGRVRTLayer name=\"x\"><SrcDataSource>{}</SrcDataSource></OGRVRTLayer></OGRVRTDataSource>",
+                src.display()
+            ),
+        )
+        .unwrap();
+        // No -if: only GDAL_ENV stands between the VRT and the file it names.
+        let res = run("ogrinfo", vec![os("-so"), os("-al"), os(&vrt)], T).await;
+        assert!(res.is_err(), "a VRT must not open: {res:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn server_secrets_are_not_passed_to_gdal() {
+        for name in [
+            "GEO_DATABASE_URL",
+            "GEO_SERVER_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "PGPASSWORD",
+        ] {
+            assert!(secret_var(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "PROJ_DATA", "GDAL_DATA"] {
+            assert!(!secret_var(name), "{name}");
+        }
     }
 
     #[tokio::test]
