@@ -2,6 +2,7 @@
 import { createLibrary, type DefinedComponent, type Library } from "@openuidev/react-lang";
 // Layer and control modules register themselves with `registerGeoChild` when imported, before
 // GeoMap is defined, so the GeoMap `children` union includes them. Keep these imports above GeoMap.
+import { defineFeatureTable } from "./FeatureTable";
 import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
 import { TimeSlider } from "./TimeSlider";
@@ -14,6 +15,7 @@ import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
 export { MAX_LAYERS } from "./children";
+export { useGeoSelectAction } from "./actions";
 
 registerGeoChild(PointLayerDefinition, "layer");
 
@@ -27,6 +29,7 @@ export const geoComponents: DefinedComponent<any>[] = [
   MapLegend,
   LayerControl,
   TimeSlider,
+  defineFeatureTable(),
   GeographyMatchReview,
 ];
 

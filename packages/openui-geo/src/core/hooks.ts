@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import type { DatasetRecord, QueryResult } from "./api-types";
+import type { DatasetRecord, QueryResult, Row } from "./api-types";
 import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
 import { PERIODS_BRIEF_DETAIL, parsePeriods, type PeriodSet } from "./periods";
-import { queryKey } from "./sql";
+import { datasetRowsSql, queryKey } from "./sql";
 import { tileJsonQuery, type RasterTileJsonParams, type TileJson } from "./tilejson";
 
 export type Status = "idle" | "loading" | "success" | "error";
@@ -83,6 +83,34 @@ export function useQuery(
   return useAsync(!!sql, `${client.endpoint}|${queryKey(sql ?? "", datasets)}`, () =>
     client.query(sql as string, [...datasets]),
   );
+}
+
+/** Rows for a table: a dataset (built into SQL by `datasetRowsSql`) or SQL as written. */
+export type RowsSource =
+  | {
+      dataset: string;
+      columns: readonly string[];
+      sortBy?: string;
+      idField?: string;
+      limit: number;
+    }
+  | { query: string; datasets?: readonly string[]; limit: number };
+
+export function useRows(source: RowsSource | null): AsyncState<Row[]> {
+  const client = useGeoClient();
+  const key = source ? JSON.stringify(source) : "";
+  return useAsync(!!source, `${client.endpoint}|rows|${key}`, async () => {
+    const s = source as RowsSource;
+    if ("query" in s) return client.rows(s.query, [...(s.datasets ?? [])], { limit: s.limit });
+    let sql: string;
+    try {
+      sql = datasetRowsSql(s);
+    } catch (e) {
+      // Rejected before any request: a readable error, never a network call.
+      throw new GeoError("query_rejected", (e as Error).message);
+    }
+    return client.rows(sql, [s.dataset], { limit: s.limit });
+  });
 }
 
 /**

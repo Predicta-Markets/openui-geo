@@ -1,10 +1,24 @@
 // Map core: components, layers, controls and the geo-server client. No OpenUI imports.
 export * from "./api-types";
-export { GeoError } from "./errors";
+export { GeoError, readableError, QUERY_ERROR_MESSAGES } from "./errors";
 export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
-export { useDataset, useLayerData, usePeriods, useQuery, usePointQuery, useTileJson, type AsyncState, type Status } from "./hooks";
+export {
+  useDataset,
+  useLayerData,
+  usePeriods,
+  useQuery,
+  useRows,
+  usePointQuery,
+  useTileJson,
+  type AsyncState,
+  type RowsSource,
+  type Status,
+} from "./hooks";
+export { GeoAnswer, useFeatureInteraction, type GeoSelectParams, type SelectExtra } from "./interaction";
+export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from "./sql";
+export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";

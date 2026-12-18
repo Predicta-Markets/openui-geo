@@ -19,4 +19,8 @@ rm -f "$OUT/wards_sample.pmtiles" "$OUT/rainfall_sample.tif"
 ogr2ogr -f PMTiles "$OUT/wards_sample.pmtiles" "$WORK/wards.geojson" -nln wards -dsco MINZOOM=8 -dsco MAXZOOM=12
 gdal_translate -q -of COG -a_srs EPSG:4326 -co COMPRESS=DEFLATE "$WORK/rainfall.asc" "$OUT/rainfall_sample.tif"
 
+# Upload fixtures for registration tests (stdlib Python plus GDAL; no network).
+python3 -I scripts/make_ingest_fixtures.py "$OUT" "$WORK"
+gdal_translate -q -of GTiff -a_srs EPSG:4326 "$WORK/plain.asc" "$OUT/rainfall_plain.tif"
+
 sh scripts/check-fixtures.sh "$OUT"

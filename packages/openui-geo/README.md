@@ -30,6 +30,61 @@ not show it: it is stated in the component description and enforced when the map
 `basemap` is one of `light`, `dark`, `streets`, `minimal`. Hosts using the core `GeoMap` directly
 may also pass a style URL.
 
+## FeatureTable
+
+`FeatureTable(dataset, query, columns, sortBy, limit, idField)` shows numbers behind a map as a plain
+accessible table. Give a `dataset` (geo-server reads its declared columns, sorted and limited),
+a `query` (SQL as written, read-only; the query does its own ORDER BY and LIMIT), or both: a
+`dataset` with a `query` links the rows to that dataset, and the query is what is shown.
+
+- `columns`: `name`, `label?`, `format` (`text`, `number`, `percent`, `signed percent`, `range`),
+  `highField?` (for `range`: the column with the high end; it is not shown on its own), and
+  `projected?` (a dashed header and a "Projected" tag). A percent format reads a fraction: 0.41
+  shows as 41%.
+- `sortBy?` sorts descending and must name a listed column. `limit?` is 1 to 100, default 10.
+- `idField?` names the feature id column. A query defaults to `feature_id`, then `id`. A dataset
+  needs `idField` set to link its rows. Without a usable id the rows still show, unlinked, with a
+  note.
+
+### Linking rows and features
+
+Wrap each answer's Renderer in `GeoAnswer`, exported from `@predicta-markets/openui-geo/core`:
+
+```tsx
+import { GeoAnswer, GeoProvider } from "@predicta-markets/openui-geo/core";
+
+<GeoProvider endpoint={endpoint} getToken={getToken}>
+  <GeoAnswer>
+    <Renderer response={answer} library={library} onAction={onAction} />
+  </GeoAnswer>
+</GeoProvider>;
+```
+
+Hovering a row highlights its feature on any layer of the same dataset in the same answer, and
+hovering a feature highlights its row. Two answers never link to each other. Without `GeoAnswer`
+a component highlights only itself, and clicks still send `geo.select`.
+
+### The `geo.select` action
+
+A click on a map feature sends an OpenUI action. A layer gets the sender from
+`useGeoSelectAction()` and passes it to `useFeatureInteraction(dataset, onSelect)`:
+
+```ts
+const { select } = useFeatureInteraction(dataset, useGeoSelectAction());
+select(featureId); // or select(featureId, { period, scenario })
+```
+
+The host receives:
+
+- `event.type === "geo.select"`
+- `event.params`: `{ dataset, feature_id, period?, scenario? }`. `period` and `scenario` are
+  absent until TimeSlider and ScenarioCompare exist.
+- `event.humanFriendlyMessage`: `Selected <feature_id>`. A host can forward it to its agent as the
+  user's message.
+
+The fields sit under `params` because react-lang rebuilds the action with only `type` and `params`.
+`geo.retry` is unchanged.
+
 ## Contract
 
 `pnpm schema:gen` writes `contract/components.schema.json`; `pnpm schema:check` fails when it is

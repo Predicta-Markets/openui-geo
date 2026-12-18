@@ -390,6 +390,7 @@ async fn materialize_result(
         name: "Query result".into(),
         location: m.path.to_string_lossy().to_string(),
         geometry_ref: None,
+        tiles_path: None,
         crs_source: None,
         schema: json!({ "columns": m.columns.iter().map(|(n, t)| json!({"name": n, "type": t.to_ascii_lowercase()})).collect::<Vec<_>>() }),
         provenance: json!({ "derived_from": ids, "query": validated.sql() }),
