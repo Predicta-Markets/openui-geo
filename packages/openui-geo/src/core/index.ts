@@ -4,7 +4,7 @@ export { GeoError } from "./errors";
 export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
-export { useDataset, useLayerData, useQuery, usePointQuery, useTileJson, type AsyncState, type Status } from "./hooks";
+export { useDataset, useLayerData, usePeriods, useQuery, usePointQuery, useTileJson, type AsyncState, type Status } from "./hooks";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
@@ -13,6 +13,8 @@ export { GeoMap, type GeoMapProps } from "./GeoMap";
 export { VectorLayer, type VectorLayerProps, type VectorLayerMeta } from "./VectorLayer";
 export { MapLegend, type MapLegendProps } from "./MapLegend";
 export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
+export { TimeSlider, type TimeSliderProps } from "./TimeSlider";
+export { parsePeriods, stepPeriods, type PeriodSet, type PeriodOption, type PeriodStep, type PeriodKind } from "./periods";
 export type { ScaleKind, Scale } from "./scale";
 export { BASEMAP_NAMES, BASEMAP_STYLES, resolveBasemap, type BasemapName } from "./basemaps";
 export { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
@@ -22,6 +24,7 @@ export {
   useGeoMapLayers,
   useLayerMeta,
   useLayerStatuses,
+  usePeriod,
   useRegisterLayer,
   useReportLayerStatus,
   type LayerStatus,

@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => {
     layout = new Map<string, Record<string, unknown>>();
     zoomRange = new Map<string, [number, number]>();
     /** The spec each layer was added with, by id. */
-    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }>();
+    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }>();
     sources = new Map<string, unknown>();
     constructor() {
       maps.push(this);
@@ -77,7 +77,7 @@ const fake = vi.hoisted(() => {
       this.calls.push(`removeSource ${id}`);
       this.sources.delete(id);
     }
-    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }, before?: string) {
+    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }, before?: string) {
       this.calls.push(`addLayer ${spec.id}`);
       this.specs.set(spec.id, spec);
       this.layout.set(spec.id, { ...spec.layout });
