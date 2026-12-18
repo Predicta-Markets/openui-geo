@@ -9,8 +9,8 @@ pub mod boundary_fetch;
 pub mod boundary_ingest;
 pub mod boundary_register;
 pub mod brief;
-pub mod jobs;
 pub mod geomatch;
+pub mod jobs;
 pub mod s3;
 
 pub use s3::{MANAGED_PREFIX, S3FileStore, S3Settings};
