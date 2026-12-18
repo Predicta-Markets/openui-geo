@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
+use crate::geographies;
 use crate::llm;
 use crate::openapi::ApiDoc;
 use crate::raster;
@@ -150,8 +151,14 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ),
         (
             "/v1/geographies/spatial-join",
-            post(crate::geographies::spatial_join),
+            post(geographies::spatial_join),
         ),
+        ("/v1/geographies/match", post(geographies::create)),
+        (
+            "/v1/geographies/match/{join_id}",
+            get(geographies::get_one).patch(geographies::patch),
+        ),
+        ("/v1/boundaries/{id}/codes", get(geographies::codes)),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
         ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
@@ -214,7 +221,13 @@ pub fn build_router(state: AppState) -> Router {
     let cors = (!origins.is_empty()).then(|| {
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(origins))
-            .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
             .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
             .expose_headers([HeaderName::from_static("x-request-id")])
     });

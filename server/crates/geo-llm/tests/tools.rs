@@ -138,6 +138,7 @@ fn tools_are_sorted_and_stable() {
         [
             "describe_dataset",
             "list_datasets",
+            "match_geography",
             "register_projection",
             "run_sql",
             "spatial_join"

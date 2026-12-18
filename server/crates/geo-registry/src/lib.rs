@@ -9,6 +9,7 @@ pub mod boundary_fetch;
 pub mod boundary_ingest;
 pub mod boundary_register;
 pub mod brief;
+pub mod geomatch;
 pub mod s3;
 
 pub use s3::{S3FileStore, S3Settings};
@@ -448,6 +449,11 @@ pub async fn remove(
     // be removed, the record stays and the caller can retry.
     if let Some(path) = geometry {
         boundary_register::remove_geometry(&path).map_err(RegistryError::Store)?;
+    }
+    // A geography join's table goes with its record, in the same transaction; its match rows
+    // follow through ON DELETE CASCADE.
+    if geomatch::store::is_join(&d) {
+        geomatch::store::drop_table(&mut tx, &d).await?;
     }
     sqlx::query("DELETE FROM datasets WHERE id = $1")
         .bind(id)
