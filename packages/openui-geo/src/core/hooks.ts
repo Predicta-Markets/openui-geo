@@ -4,6 +4,7 @@ import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
+import { parsePeriods, type PeriodSet } from "./periods";
 import { queryKey } from "./sql";
 import type { TileJson } from "./tilejson";
 
@@ -56,6 +57,17 @@ export function useDataset(id: string | null | undefined): AsyncState<DatasetRec
 export function useTileJson(id: string | null | undefined): AsyncState<TileJson> {
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|tilejson|${id}`, () => client.getTileJson(id as string));
+}
+
+/**
+ * The periods of a dataset, read once from its brief (the client caches the brief per dataset).
+ * Throws a GeoError into the state when the brief has no periods in a known shape.
+ */
+export function usePeriods(id: string | null | undefined): AsyncState<PeriodSet> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|periods|${id}`, async () =>
+    parsePeriods(await client.getBrief(id as string)),
+  );
 }
 
 export function useQuery(

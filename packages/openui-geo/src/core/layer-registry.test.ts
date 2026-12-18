@@ -136,3 +136,45 @@ describe("LayerRegistry shared props and overrides", () => {
     expect(r.stack()[0]).toMatchObject({ id: "low", beforeLabels: true, beforeId: undefined });
   });
 });
+
+describe("LayerRegistry period", () => {
+  it("stores a non-default period field and returns it with its value", () => {
+    const r = new LayerRegistry();
+    r.setPeriod("proj_x", { field: "year", value: "2024" });
+    expect(r.period("proj_x")).toEqual({ field: "year", value: "2024" });
+    expect(r.period("ds_other")).toBeUndefined();
+  });
+
+  it("returns the same object until the period changes", () => {
+    const r = new LayerRegistry();
+    r.setPeriod("proj_x", { field: "period", value: "2019" });
+    const first = r.period("proj_x");
+    expect(r.period("proj_x")).toBe(first);
+    r.setPeriod("proj_x", { field: "period", value: "2019" });
+    expect(r.period("proj_x")).toBe(first);
+    r.setPeriod("proj_x", { field: "period", value: "2020" });
+    expect(r.period("proj_x")).not.toBe(first);
+  });
+
+  it("notifies subscribers on change only, and clears on undefined", () => {
+    const r = new LayerRegistry();
+    const fn = vi.fn();
+    r.subscribe(fn);
+    r.setPeriod("proj_x", undefined);
+    expect(fn).not.toHaveBeenCalled();
+    r.setPeriod("proj_x", { field: "period", value: "2019" });
+    expect(fn).toHaveBeenCalledTimes(1);
+    r.setPeriod("proj_x", { field: "period", value: "2019" });
+    expect(fn).toHaveBeenCalledTimes(1);
+    r.setPeriod("proj_x", undefined);
+    expect(r.period("proj_x")).toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the period apart from the user's overrides", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null });
+    r.setPeriod("proj_x", { field: "period", value: "2019" });
+    expect(r.override("a")).toBeUndefined();
+  });
+});
