@@ -106,6 +106,75 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "autoplay": {
+                      "description": "Start playing on load, stepping to the last period. Default false. Autoplay is off when reduced motion is requested.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "dataset": {
+                      "description": "The dataset ID to step through: a projection (proj_) or any dataset with a period column. Never coordinates.",
+                      "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                      "type": "string"
+                    },
+                    "initial": {
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                              "type": "string"
+                            },
+                            {
+                              "maximum": 9999,
+                              "minimum": 1000,
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The period to start on, as a year (2024) or an ISO date. Default: the last period."
+                    },
+                    "periodField": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The column the layers' tiles carry the period in. Default period."
+                    },
+                    "step": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "year",
+                            "month"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How far one step goes: year or month. For periods that are years, each step is one period, so month means the same as year. Default year."
+                    }
+                  },
+                  "required": [
+                    "dataset"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "beforeLabels": {
                       "description": "Draw under the basemap's place labels. Default false.",
                       "type": [
@@ -735,6 +804,80 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "A slider on the map that steps through a dataset's periods (years, or ISO dates) and sets the period on every layer bound to that dataset. Observed periods are solid and projected ones dashed. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
+      "name": "TimeSlider",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "autoplay": {
+            "description": "Start playing on load, stepping to the last period. Default false. Autoplay is off when reduced motion is requested.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dataset": {
+            "description": "The dataset ID to step through: a projection (proj_) or any dataset with a period column. Never coordinates.",
+            "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "initial": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9999,
+                    "minimum": 1000,
+                    "type": "integer"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period to start on, as a year (2024) or an ISO date. Default: the last period."
+          },
+          "periodField": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The column the layers' tiles carry the period in. Default period."
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "year",
+                  "month"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far one step goes: year or month. For periods that are years, each step is one period, so month means the same as year. Default year."
+          }
+        },
+        "required": [
+          "dataset"
         ],
         "type": "object"
       }
