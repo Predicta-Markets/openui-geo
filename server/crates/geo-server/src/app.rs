@@ -137,7 +137,7 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
-        ("/v1/datasets", get(datasets::list)),
+        ("/v1/datasets", get(datasets::list).post(datasets::register)),
         (
             "/v1/datasets/{id}",
             get(datasets::get_one).delete(datasets::delete_one),
