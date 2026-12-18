@@ -4,8 +4,9 @@
 import type { CSSProperties } from "react";
 import { useGeoMapLayers, useLayerMeta } from "./layer-registry";
 import { LEGEND_TEXT, LEGEND_TEXT_STRONG, NO_DATA } from "./palette";
-import { breakLabels, type NumericScale } from "./scale";
-import type { VectorLayerMeta } from "./VectorLayer";
+import { colormapGradient } from "./raster-colormaps";
+import type { LayerMeta, RasterLayerMeta } from "./RasterLayer";
+import { breakLabels, formatValue, type NumericScale } from "./scale";
 
 /** The card width in pixels. */
 export const LEGEND_WIDTH = 212;
@@ -17,9 +18,9 @@ export const ATTRIBUTION_HEIGHT = 24;
 export interface MapLegendProps {
   /** Heading of the card. */
   title: string;
-  /** The VectorLayer's `id`. The card reads that layer's scale and breaks. */
+  /** The VectorLayer's or RasterLayer's `id`. The card reads that layer's scale, or its range. */
   layer: string;
-  /** A short unit such as `%`, shown on the first and last label. */
+  /** A short unit such as `%`, shown on the first and last label. Overrides a raster layer's own units. */
   units?: string;
 }
 
@@ -47,7 +48,7 @@ const swatch: CSSProperties = { width: 12, height: 12, borderRadius: 2, flex: "n
 
 export function MapLegend({ title, layer, units }: MapLegendProps) {
   const stack = useGeoMapLayers();
-  const meta = useLayerMeta<VectorLayerMeta>(layer);
+  const meta = useLayerMeta<LayerMeta>(layer);
   const onStack = stack.some((item) => item.id === layer);
 
   if (!onStack) {
@@ -63,7 +64,9 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
   return (
     <div role="region" aria-label={title} style={frame}>
       <div style={{ fontWeight: 600 }}>{title}</div>
-      {meta.scale.kind === "categorical" ? (
+      {meta.kind === "raster" ? (
+        <RasterRamp meta={meta} units={units} />
+      ) : meta.scale.kind === "categorical" ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px 12px" }}>
           {meta.scale.categories.map((c, i) => (
             <span key={String(c)} style={swatchRow}>
@@ -75,7 +78,7 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
       ) : (
         <Ramp scale={meta.scale} units={units} />
       )}
-      {meta.projected && (
+      {meta.kind === "vector" && meta.projected && (
         <span style={swatchRow}>
           <span
             aria-hidden="true"
@@ -84,12 +87,40 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
           Projected values
         </span>
       )}
-      {meta.hasNoData && (
+      {meta.kind === "vector" && meta.hasNoData && (
         <span style={swatchRow}>
           <span aria-hidden="true" style={{ ...swatch, background: NO_DATA }} />
           No data
         </span>
       )}
+    </div>
+  );
+}
+
+/**
+ * A raster's continuous gradient, with the range's minimum, midpoint and maximum underneath. The
+ * legend's `units` overrides the layer's own; units go on the first and last label only.
+ */
+function RasterRamp({ meta, units }: { meta: RasterLayerMeta; units?: string }) {
+  const [min, max] = meta.range;
+  const unit = units ?? meta.units;
+  const scale = { kind: "sequential" as const };
+  const labels = [
+    formatValue(min, scale, unit),
+    formatValue((min + max) / 2, scale),
+    formatValue(max, scale, unit),
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div
+        aria-hidden="true"
+        style={{ height: 12, borderRadius: 3, background: colormapGradient(meta.colormap) }}
+      />
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: LEGEND_TEXT }}>
+        {labels.map((l, i) => (
+          <span key={i}>{l}</span>
+        ))}
+      </div>
     </div>
   );
 }
