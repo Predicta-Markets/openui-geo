@@ -69,6 +69,50 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "allowReorder": {
+                      "description": "Whether users can reorder layers. Default true.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "layers": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                            "type": "string"
+                          },
+                          "maxItems": 8,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Ids of the layers to list, in any order. Default: every layer on the map."
+                    },
+                    "showOpacity": {
+                      "description": "Whether each layer has an opacity slider. Default true.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "breaks": {
                       "description": "Class boundaries, both outer ends included, ascending. Sequential: 3 to 6. Diverging: 3 to 7, with 0 among them. Use breaks or classes, not both",
                       "items": {
@@ -210,6 +254,52 @@
                       "pattern": "^[a-z_][a-z0-9_]{0,62}$",
                       "type": "string"
                     },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "scale": {
                       "description": "Colour scale: sequential, diverging (centred on 0) or categorical",
                       "enum": [
@@ -218,6 +308,13 @@
                         "categorical"
                       ],
                       "type": "string"
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -231,6 +328,13 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "colorBy": {
                       "anyOf": [
                         {
@@ -259,6 +363,52 @@
                       "description": "Layer ID, unique within the map",
                       "minLength": 1,
                       "type": "string"
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "query": {
                       "anyOf": [
@@ -322,6 +472,13 @@
                         }
                       ],
                       "description": "Columns to show when a point is hovered; the first is the heading"
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -338,6 +495,48 @@
             "maximum": 22,
             "minimum": 0,
             "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "description": "A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
+      "name": "LayerControl",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowReorder": {
+            "description": "Whether users can reorder layers. Default true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ids of the layers to list, in any order. Default: every layer on the map."
+          },
+          "showOpacity": {
+            "description": "Whether each layer has an opacity slider. Default true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -381,6 +580,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "colorBy": {
             "anyOf": [
               {
@@ -409,6 +615,52 @@
             "description": "Layer ID, unique within the map",
             "minLength": 1,
             "type": "string"
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "query": {
             "anyOf": [
@@ -472,6 +724,13 @@
               }
             ],
             "description": "Columns to show when a point is hovered; the first is the heading"
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -487,6 +746,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "breaks": {
             "description": "Class boundaries, both outer ends included, ascending. Sequential: 3 to 6. Diverging: 3 to 7, with 0 among them. Use breaks or classes, not both",
             "items": {
@@ -628,6 +894,52 @@
             "pattern": "^[a-z_][a-z0-9_]{0,62}$",
             "type": "string"
           },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "scale": {
             "description": "Colour scale: sequential, diverging (centred on 0) or categorical",
             "enum": [
@@ -636,6 +948,13 @@
               "categorical"
             ],
             "type": "string"
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [

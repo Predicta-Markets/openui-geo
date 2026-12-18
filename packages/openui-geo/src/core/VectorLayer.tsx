@@ -6,7 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useTileJson } from "./hooks";
 import { filterExpression, highlightFilter, NO_MATCH, type VectorFilter } from "./filter";
-import { useGeoMap, useRegisterLayer, useReportLayerStatus, type LayerStatus } from "./layer-registry";
+import { useGeoMap, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -20,7 +20,7 @@ import {
 } from "./scale";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
 
-export interface VectorLayerProps {
+export interface VectorLayerProps extends LayerOptions {
   /** Layer id, unique on the map. MapLegend refers to the layer by it. */
   id: string;
   /** Dataset ID (`ds_` or `proj_`). */
@@ -168,11 +168,15 @@ export function VectorLayer(props: VectorLayerProps) {
   // The registration reads the latest bundle and props when GeoMap asks for the layer.
   const latest = useRef({ bundle, props });
   latest.current = { bundle, props };
+  // The shared props go in `style`: GeoMap draws them from the effective state, and a change
+  // updates the layer in place (see useRegisterLayer), without rebuilding its sources.
   useRegisterLayer({
     id: props.id,
     kind: "maplibre",
+    order: props.order,
     version,
     meta,
+    style: { visible: props.visible, opacity: props.opacity, minZoom: props.minZoom, maxZoom: props.maxZoom, beforeLabels: props.beforeLabels },
     create: () => latest.current.bundle ?? NO_LAYERS,
   });
 

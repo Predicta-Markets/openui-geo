@@ -1,14 +1,14 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import { ScatterplotLayer } from "@deck.gl/layers";
+import { ScatterplotLayer, type ScatterplotLayerProps } from "@deck.gl/layers";
 import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { usePointQuery } from "./hooks";
-import { useRegisterLayer, useReportLayerStatus, type LayerStatus } from "./layer-registry";
+import { useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
 import { datasetSql } from "./query-contract";
 import { SizeLegend } from "./SizeLegend";
 import { buildPointAttributes, DEFAULT_RADIUS_RANGE, type PointAttributes } from "./point-data";
 
-export interface PointLayerProps {
+export interface PointLayerProps extends LayerOptions {
   /** Layer ID, unique within the map. */
   id: string;
   /** Dataset ID such as `ds_stages_sample`. Use this or `query`, not both. */
@@ -93,24 +93,39 @@ export function PointLayer(props: PointLayerProps) {
     [pd, radiusBy, radiusRange[0], radiusRange[1], colorBy, missing.length],
   );
 
+  // The deck data is memoised on the attributes, so a toggle or fade passes the same object and
+  // deck does not process the attributes again.
+  const data = useMemo(
+    (): ScatterplotLayerProps<unknown>["data"] =>
+      attrs
+        ? {
+            length: attrs.length,
+            attributes: {
+              getPosition: { value: attrs.positions, size: 2 },
+              getRadius: { value: attrs.radii, size: 1 },
+              getFillColor: { value: attrs.colors, size: 4 },
+            },
+          }
+        : { length: 0, attributes: {} },
+    [attrs],
+  );
+
   const pickable = tooltip.length > 0;
   useRegisterLayer(
     {
       id,
       kind: "deck",
-      create: () =>
+      order: props.order,
+      style: { visible: props.visible, opacity: props.opacity, minZoom: props.minZoom, maxZoom: props.maxZoom, beforeLabels: props.beforeLabels },
+      // `beforeId` puts the deck layer in the shared stack (interleaved mode); without it deck draws
+      // on top of every MapLibre layer.
+      create: ({ beforeId, visible, opacity }) =>
         new ScatterplotLayer({
           id,
-          data: attrs
-            ? {
-                length: attrs.length,
-                attributes: {
-                  getPosition: { value: attrs.positions, size: 2 },
-                  getRadius: { value: attrs.radii, size: 1 },
-                  getFillColor: { value: attrs.colors, size: 4 },
-                },
-              }
-            : { length: 0, attributes: {} },
+          beforeId,
+          data,
+          visible,
+          opacity,
           radiusUnits: "pixels",
           stroked: true,
           lineWidthUnits: "pixels",
@@ -121,7 +136,7 @@ export function PointLayer(props: PointLayerProps) {
             setHover(info.index >= 0 ? { index: info.index, x: info.x, y: info.y } : null),
         }),
     },
-    [attrs, pickable],
+    [attrs, data, pickable],
   );
 
   const tooltipRows = hover && pd && tooltip.length > 0 ? readTooltip(pd, hover.index, tooltip) : undefined;

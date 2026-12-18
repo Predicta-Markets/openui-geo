@@ -9,17 +9,25 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => {
   const maps: FakeMap[] = [];
+  /** Basemap symbol layer ids the next fake map starts with; a test sets it before rendering. */
+  const basemap = { labels: [] as string[] };
   class FakeMap {
     calls: string[] = [];
     /** Layer ids, bottom to top. */
     layers: string[] = [];
     /** The `style.load` callback GeoMap registered after its last setStyle. */
     styleLoad?: () => void;
+    /** Listeners added with `on("style.load")`; they stay across setStyle, as MapLibre's do. */
+    loadListeners: (() => void)[] = [];
+    zoom = 2;
+    layout = new Map<string, Record<string, unknown>>();
+    zoomRange = new Map<string, [number, number]>();
     /** The spec each layer was added with, by id. */
-    specs = new Map<string, { paint?: Record<string, unknown> }>();
+    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }>();
     sources = new Map<string, unknown>();
     constructor() {
       maps.push(this);
+      this.layers = [...basemap.labels];
     }
     addControl() {}
     remove() {}
@@ -27,15 +35,28 @@ const fake = vi.hoisted(() => {
     once(ev: string, fn: () => void) {
       if (ev === "style.load") this.styleLoad = fn;
     }
+    /** As MapLibre does: every style.load listener runs, then the one-off callback. */
+    loadStyle() {
+      this.loadListeners.forEach((fn) => fn());
+      this.styleLoad?.();
+    }
+    getStyle() {
+      return { layers: basemap.labels.map((id) => ({ id, type: "symbol" })) };
+    }
+    getZoom() {
+      return this.zoom;
+    }
     /** As MapLibre does: a new style drops every custom layer and source. */
     setStyle() {
       this.calls.push("setStyle");
-      this.layers = [];
+      this.layers = [...basemap.labels];
       this.sources.clear();
     }
     zoomIn() {}
     zoomOut() {}
-    on() {}
+    on(ev: string, fn: () => void) {
+      if (ev === "style.load") this.loadListeners.push(fn);
+    }
     off() {}
     setFilter() {}
     getLayer(id: string) {
@@ -52,9 +73,10 @@ const fake = vi.hoisted(() => {
       this.calls.push(`removeSource ${id}`);
       this.sources.delete(id);
     }
-    addLayer(spec: { id: string; paint?: Record<string, unknown> }, before?: string) {
+    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }, before?: string) {
       this.calls.push(`addLayer ${spec.id}`);
       this.specs.set(spec.id, spec);
+      this.layout.set(spec.id, { ...spec.layout });
       const at = before ? this.layers.indexOf(before) : -1;
       if (at < 0) this.layers.push(spec.id);
       else this.layers.splice(at, 0, spec.id);
@@ -70,8 +92,21 @@ const fake = vi.hoisted(() => {
       if (at < 0) this.layers.push(id);
       else this.layers.splice(at, 0, id);
     }
+    setLayoutProperty(id: string, name: string, value: unknown) {
+      this.calls.push(`setLayoutProperty ${id} ${name}`);
+      this.layout.set(id, { ...this.layout.get(id), [name]: value });
+    }
+    setPaintProperty(id: string, name: string, value: unknown) {
+      this.calls.push(`setPaintProperty ${id} ${name}`);
+      const spec = this.specs.get(id);
+      if (spec) spec.paint = { ...spec.paint, [name]: value };
+    }
+    setLayerZoomRange(id: string, min: number, max: number) {
+      this.calls.push(`setLayerZoomRange ${id}`);
+      this.zoomRange.set(id, [min, max]);
+    }
   }
-  return { maps, FakeMap };
+  return { maps, FakeMap, basemap };
 });
 
 vi.mock("maplibre-gl", () => ({ Map: fake.FakeMap, Popup: class {} }));
@@ -79,7 +114,15 @@ vi.mock("@deck.gl/mapbox", () => ({ MapboxOverlay: class { setProps = vi.fn(); }
 
 import { GeoMap } from "./GeoMap";
 import { GeoProvider } from "./provider";
-import { useLayerMeta, useRegisterLayer, useReportLayerStatus, type LayerStatus } from "./layer-registry";
+import {
+  useGeoMapContext,
+  useLayerMeta,
+  useRegisterLayer,
+  useReportLayerStatus,
+  type LayerRegistry,
+  type LayerStatus,
+  type LayerStyle,
+} from "./layer-registry";
 import { VectorLayer, type VectorLayerMeta, type VectorLayerProps } from "./VectorLayer";
 
 const tilejson = JSON.parse(readFileSync(join(__dirname, "../../../../testdata/tilejson/wards_change.json"), "utf8"));
@@ -92,6 +135,9 @@ afterEach(() => {
   if (root) act(() => root!.unmount());
   root = undefined;
   fake.maps.length = 0;
+  fake.basemap.labels = [];
+  requests = [];
+  registry = undefined;
   document.body.innerHTML = "";
 });
 
@@ -108,11 +154,14 @@ function MetaProbe() {
 }
 
 /** Base layer: a background drawn beneath or above the vector layer, with a controllable status. */
-function Base({ order, status }: { order?: number; status?: LayerStatus["status"] }) {
+function Base({ order, status, style }: { order?: number; status?: LayerStatus["status"]; style?: LayerStyle }) {
   useRegisterLayer({
     id: "base",
     kind: "maplibre",
     order,
+    style,
+    // A fixed version: the background never changes, so a rebuild of it would be noise here.
+    version: "static",
     create: () => ({ id: "base", type: "background", paint: { "background-color": "#ffffff" } }),
   });
   useReportLayerStatus("base", status ? { status } : undefined);
@@ -122,7 +171,9 @@ function Base({ order, status }: { order?: number; status?: LayerStatus["status"
 interface Harness {
   vector?: Partial<VectorLayerProps> | null;
   basemap?: string;
-  base?: { order?: number; status?: LayerStatus["status"] };
+  /** Basemap symbol layer ids present before the map draws (the labels). */
+  labels?: string[];
+  base?: { order?: number; status?: LayerStatus["status"]; style?: LayerStyle };
   kind?: string;
   gate?: Promise<void>;
   /** Holds the dataset record back until it resolves. */
@@ -137,9 +188,18 @@ const BASE_VECTOR: VectorLayerProps = {
   breaks: [-5, 0, 10],
 };
 
+/** Every request the fake geo-server saw, so a test can assert none was made. */
+let requests: string[] = [];
+let registry: LayerRegistry | undefined;
+function Probe() {
+  registry = useGeoMapContext().registry;
+  return null;
+}
+
 function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>) {
   return async (input: RequestInfo | URL) => {
     const url = String(input);
+    requests.push(url);
     if (url.endsWith("/v1/datasets/ds_wards")) {
       if (datasetGate) await datasetGate;
       return json(dataset(kind));
@@ -155,12 +215,15 @@ function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<voi
 type FakeMapLike = (typeof fake.maps)[number];
 
 async function render(h: Harness): Promise<FakeMapLike> {
+  fake.basemap.labels = h.labels ?? [];
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
     root!.render(tree(h));
   });
+  // MapLibre emits style.load once the style is in; GeoMap reads the basemap's labels then.
+  await act(async () => fake.maps[fake.maps.length - 1]!.loadStyle());
   await flush();
   return fake.maps[fake.maps.length - 1]!;
 }
@@ -179,6 +242,7 @@ function tree(h: Harness) {
       : createElement(VectorLayer, { key: "vector", ...BASE_VECTOR, ...h.vector } as VectorLayerProps),
     createElement(Base, { key: "base", ...h.base }),
     createElement(MetaProbe, { key: "meta" }),
+    createElement(Probe, { key: "probe" }),
   ];
   return createElement(
     GeoProvider,
@@ -189,6 +253,10 @@ function tree(h: Harness) {
 
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 const adds = (calls: string[], id: string) => calls.filter((c) => c === `addLayer ${id}`).length;
+/** A layer's visibility as it was last added or set on the fake map. */
+const visibilityOf = (map: FakeMapLike, id: string) => map.layout.get(id)?.visibility;
+/** Calls that rebuild or remove a source or layer. A toggle, fade or reorder must make none. */
+const rebuilds = (calls: string[]) => calls.filter((c) => /^(add|remove)(Source|Layer) /.test(c));
 
 describe("GeoMap with VectorLayer", () => {
   it("adds the vector source and its three layers once the TileJSON resolves, not before", async () => {
@@ -272,7 +340,7 @@ describe("GeoMap with VectorLayer", () => {
     expect(map.calls).toContain("setStyle");
     // The style has not loaded yet: nothing is drawn into it.
     expect(map.layers).toEqual([]);
-    await act(async () => map.styleLoad?.());
+    await act(async () => map.loadStyle());
     await flush();
     expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
     expect(adds(map.calls, "change-fill")).toBe(2);
@@ -290,3 +358,77 @@ describe("GeoMap with VectorLayer", () => {
     expect(seenMeta?.scale.kind).toBe("diverging");
   });
 });
+
+describe("GeoMap shared layer props", () => {
+  it("draws a beforeLabels layer under the basemap labels and the upper layer above them", async () => {
+    const map = await render({ labels: ["basemap-labels"], base: { style: { beforeLabels: true } } });
+    expect(map.layers).toEqual(["base", "basemap-labels", "change-fill", "change-line", "change-highlight"]);
+  });
+
+  it("keeps a beforeLabels layer in its band after a reorder and a style reload", async () => {
+    const map = await render({ labels: ["basemap-labels"], base: { style: { beforeLabels: true } } });
+    const before = [...map.layers];
+    await act(async () => registry!.moveTo("base", 99));
+    expect(map.layers).toEqual(before);
+    await update({ basemap: "dark", labels: ["basemap-labels"], base: { style: { beforeLabels: true } } });
+    await act(async () => map.loadStyle());
+    await flush();
+    expect(map.layers).toEqual(before);
+  });
+
+  it("falls back to the bottom of the upper band when the basemap has no labels", async () => {
+    const map = await render({ base: { style: { beforeLabels: true } } });
+    expect(map.layers).toEqual(["base", "change-fill", "change-line", "change-highlight"]);
+  });
+
+  it("draws a hidden, faded layer hidden and faded on its first draw", async () => {
+    const map = await render({ vector: { visible: false, opacity: 0.5 } });
+    expect(visibilityOf(map, "change-fill")).toBe("none");
+    expect(map.specs.get("change-fill")?.paint).toMatchObject({ "fill-opacity": expect.closeTo(0.4) });
+    expect(map.specs.get("change-line")?.paint).toMatchObject({ "line-opacity": 0.5 });
+  });
+
+  it("toggles, fades and reorders without a request, a rebuild or a new version", async () => {
+    const map = await render({ base: { status: "ready" } });
+    const version = registry!.entry("change")?.version;
+    const fetched = requests.length;
+    const calls = map.calls.length;
+
+    await update({ vector: { visible: false }, base: { status: "ready" } });
+    expect(map.calls.slice(calls)).toContain("setLayoutProperty change-fill visibility");
+    expect(visibilityOf(map, "change-fill")).toBe("none");
+
+    await update({ vector: { visible: true, opacity: 0.25 }, base: { status: "ready" } });
+    expect(map.calls.slice(calls)).toEqual(expect.arrayContaining(["setPaintProperty change-fill fill-opacity", "setPaintProperty change-line line-opacity", "setPaintProperty change-highlight line-opacity"]));
+    expect(map.specs.get("change-fill")?.paint).toBeDefined();
+    expect(map.layout.get("change-fill")?.visibility).toBe("visible");
+
+    await act(async () => registry!.moveTo("change", 1));
+    expect(map.calls.slice(calls)).toContain("moveLayer change-fill top");
+
+    expect(rebuilds(map.calls.slice(calls))).toEqual([]);
+    expect(registry!.entry("change")?.version).toBe(version);
+    expect(requests.length).toBe(fetched);
+  });
+
+  it("keeps a user-hidden layer hidden after a version change and a style reload", async () => {
+    const map = await render({});
+    await act(async () => registry!.setOverride("change", { visible: false }));
+    expect(visibilityOf(map, "change-fill")).toBe("none");
+    await update({ vector: { colorBy: "pop" } });
+    expect(adds(map.calls, "change-fill")).toBe(2);
+    expect(visibilityOf(map, "change-fill")).toBe("none");
+    await update({ vector: { colorBy: "pop" }, basemap: "dark" });
+    await act(async () => map.loadStyle());
+    await flush();
+    expect(visibilityOf(map, "change-fill")).toBe("none");
+  });
+
+  it("fades every layer of a VectorLayer bundle, not only the fill", async () => {
+    const map = await render({});
+    await update({ vector: { opacity: 0.5 } });
+    expect(map.specs.get("change-fill")?.paint).toBeDefined();
+    expect(map.calls).toEqual(expect.arrayContaining(["setPaintProperty change-fill fill-opacity", "setPaintProperty change-line line-opacity", "setPaintProperty change-highlight line-opacity"]));
+  });
+});
+
