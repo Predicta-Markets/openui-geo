@@ -16,6 +16,10 @@ vi.mock("maplibre-gl", () => ({
     jumpTo = vi.fn();
     setStyle = vi.fn();
     getLayer = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
     once = vi.fn((ev: string, fn: () => void) => {
       if (ev === "idle") idleFns.push(fn);
     });
@@ -63,11 +67,10 @@ describe("GeoMap through the OpenUI Renderer", () => {
 
   it("reports a table inside the map", () => {
     const errors: OpenUIError[][] = [];
-    show(`t = Table("x")\nroot = GeoMap([0, 20], 3, "light", [t])`, (e) => errors.push(e));
-    // OpenUI 1.3.0 wording when the children slot names no component (nothing registered yet).
-    // Once layers are registered the slot admits several components and OpenUI leaves it
-    // unchecked; GeoMap then reports the problem itself (see geomap-schema.test.tsx).
-    expect(errors.flat()[0]).toMatchObject({ code: "type-mismatch", path: "/children/0" });
-    expect(errors.flat()[0]?.message).toContain('"Table"');
+    const h = show(`t = Table("x")\nroot = GeoMap([0, 20], 3, "light", [t])`, (e) => errors.push(e));
+    // The geo layers are registered (VectorLayer, PointLayer), so the children slot admits several
+    // components and OpenUI leaves it unchecked. GeoMap reports the problem itself, in its alert
+    // (see geomap-schema.test.tsx).
+    expect(h.querySelector('[role="alert"]')?.textContent).toContain('"Table" cannot go inside a map');
   });
 });

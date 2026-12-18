@@ -70,6 +70,10 @@ dataset schema and shown in the summary.
 
 - Every `feature_id` must exist in the `geometry_ref` dataset (the `join_key` column of that
   dataset). The error reports how many rows do not match and the first 20 unmatched IDs.
+- When `geometry_ref` is a boundary from the catalog, `join_key` must be the boundary's code
+  field, and `feature_id` is checked against the boundary's codes. The boundary cannot be deleted
+  while a projection names it.
+- A vector or points `geometry_ref` is read from its GeoParquet file under `GEO_LOCAL_DATA_DIR`.
 
 ## Limits
 

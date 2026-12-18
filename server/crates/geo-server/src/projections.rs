@@ -2,6 +2,7 @@
 //! the projection contract (docs/projection-contract.md) and registers it. It never computes a
 //! projection.
 
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 
@@ -14,9 +15,9 @@ use geo_projection::{
     Limits, RegisterProjectionInput, Summary, Violation, detect_format, read_join_keys, read_table,
     validate,
 };
-use geo_registry::{Dataset, Kind, NewDataset, Source};
+use geo_registry::{Dataset, Kind, NewDataset, RegistryError, Source};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::app::AppState;
@@ -50,7 +51,7 @@ fn violations_error(message: &str, violations: Vec<Violation>) -> ApiError {
 /// The canonical local path of a geometry_ref dataset. Only local files under
 /// `GEO_LOCAL_DATA_DIR` are read; anything else answers 400 until OUG-8 adds storage.
 fn local_geometry_path(config: &Config, d: &Dataset) -> Result<PathBuf, ApiError> {
-    if !matches!(d.kind, Kind::Vector | Kind::Points | Kind::Boundary) {
+    if !matches!(d.kind, Kind::Vector | Kind::Points) {
         return Err(ApiError::bad_request(
             "geometry_ref must be a vector, points or boundary dataset.",
         ));
@@ -83,6 +84,66 @@ fn local_geometry_path(config: &Config, d: &Dataset) -> Result<PathBuf, ApiError
         return Err(outside());
     }
     Ok(path)
+}
+
+/// A registry error as an API error: a join the catalog rejects is the caller's problem.
+fn registry_error(e: RegistryError) -> ApiError {
+    match e {
+        RegistryError::Invalid(m) => ApiError::bad_request(m),
+        RegistryError::NotFound(m) => ApiError::not_found_with(m),
+        other => internal(other),
+    }
+}
+
+/// The codes of a boundary from the catalog, and the geometry_ref the registry stores for it.
+/// `join_key` must be the boundary's code field.
+async fn boundary_codes(
+    state: &AppState,
+    boundary: &Dataset,
+    join_key: &str,
+) -> Result<(HashSet<String>, Value), ApiError> {
+    let spec = geo_registry::boundary::get(&state.pool, &boundary.id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ApiError::not_found_with("no such boundary"))?
+        .spec;
+    if join_key != spec.code_field {
+        return Err(ApiError::bad_request(format!(
+            "join_key must be the boundary's code field {}, got {join_key:?}",
+            spec.code_field
+        )));
+    }
+    let codes = geo_registry::boundary::codes_of(&state.pool, &boundary.id)
+        .await
+        .map_err(internal)?;
+    Ok((
+        codes.into_iter().collect(),
+        json!({ "boundary": boundary.id, "join_key": join_key }),
+    ))
+}
+
+/// The `join_key` values of a local GeoParquet file, read through Arrow (no SQL).
+async fn local_join_keys(
+    path: PathBuf,
+    join_key: String,
+    limits: Limits,
+) -> Result<HashSet<String>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&path).map_err(|e| {
+            vec![Violation::new(format!(
+                "the geometry_ref file could not be opened: {e}"
+            ))]
+        })?;
+        read_join_keys(file, &join_key, limits)
+    })
+    .await
+    .map_err(internal)?
+    .map_err(|v| {
+        violations_error(
+            "The geometry_ref file could not be read for its join key.",
+            v,
+        )
+    })
 }
 
 /// Register a projection file a host published at `url`, joined to a geometry_ref dataset.
@@ -120,30 +181,18 @@ pub async fn register(
     check_url(&url).map_err(|e| ApiError::bad_request(format!("url rejected: {e}")))?;
 
     let geometry = readable(&state, &input.geometry_ref.dataset_id, &host).await?;
-    let path = local_geometry_path(&state.config, &geometry)?;
     let limits = Limits {
         max_bytes: state.config.projection_max_bytes,
         max_rows: state.config.projection_max_rows,
     };
     let join_key = input.join_key.trim().to_string();
-    let ids = {
-        let join_key = join_key.clone();
-        tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&path).map_err(|e| {
-                vec![Violation::new(format!(
-                    "the geometry_ref file could not be opened: {e}"
-                ))]
-            })?;
-            read_join_keys(file, &join_key, limits)
-        })
-        .await
-        .map_err(internal)?
-        .map_err(|v| {
-            violations_error(
-                "The geometry_ref file could not be read for its join key.",
-                v,
-            )
-        })?
+    let (ids, geometry_ref) = if geometry.kind == Kind::Boundary {
+        boundary_codes(&state, &geometry, &join_key).await?
+    } else {
+        let path = local_geometry_path(&state.config, &geometry)?;
+        let ids = local_join_keys(path, join_key.clone(), limits).await?;
+        let geometry_ref = json!({ "dataset_id": geometry.id, "join_key": join_key });
+        (ids, geometry_ref)
     };
 
     let bytes = state
@@ -174,7 +223,7 @@ pub async fn register(
         source: Source::Duckdb,
         name: format!("Projection: {}", input.provenance.method.trim()),
         location: url,
-        geometry_ref: Some(json!({ "dataset_id": geometry.id, "join_key": join_key })),
+        geometry_ref: Some(geometry_ref),
         crs_source: geometry.crs_source.clone(),
         schema: json!({ "columns": summary.columns }),
         provenance: serde_json::to_value(&input.provenance).map_err(internal)?,
@@ -188,6 +237,6 @@ pub async fn register(
     };
     geo_registry::insert(&state.pool, &record)
         .await
-        .map_err(internal)?;
+        .map_err(registry_error)?;
     Ok((StatusCode::CREATED, Json(RegisterResponse { id, summary })))
 }

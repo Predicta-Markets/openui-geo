@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::*;
-use geo_registry::{Dataset, FileStore, Kind, NewDataset, Source};
+use geo_registry::{
+    Blocker, BoundarySpec, CodeRow, Dataset, FileStore, Kind, NewBoundary, NewDataset, Removal,
+    Source,
+};
 use serde_json::{Value, json};
 
 const TESTDATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../testdata");
@@ -245,6 +248,106 @@ async fn registers_the_fixture_and_stores_the_contract_fields() {
     let expires = chrono::DateTime::parse_from_rfc3339(d.expires_at.as_deref().unwrap()).unwrap();
     let days = (expires.with_timezone(&chrono::Utc) - before).num_hours() as f64 / 24.0;
     assert!((6.9..=7.1).contains(&days), "expires in {days} days");
+    env.db.drop_db().await;
+}
+
+/// Registers the sample wards as boundary `id` in the catalog, with the codes read from the
+/// GeoParquet fixture.
+async fn ward_boundary(pool: &sqlx::PgPool, id: &str) {
+    let file = std::fs::File::open(format!("{TESTDATA}/nairobi_wards_sample.geoparquet")).unwrap();
+    let limits = geo_projection::Limits {
+        max_bytes: 64 * 1024 * 1024,
+        max_rows: 100_000,
+    };
+    let mut codes: Vec<String> = geo_projection::read_join_keys(file, "pcode", limits)
+        .unwrap()
+        .into_iter()
+        .collect();
+    codes.sort();
+    let rows: Vec<CodeRow> = codes
+        .into_iter()
+        .map(|code| CodeRow {
+            code,
+            name: None,
+            parent_code: None,
+        })
+        .collect();
+    let nb = NewBoundary {
+        dataset: NewDataset {
+            source: Source::Pmtiles,
+            location: format!("s3://openui-geo/boundaries/{id}.pmtiles"),
+            managed: true,
+            row_count: Some(rows.len() as i64),
+            ..dataset(id, Kind::Boundary, "levdex", String::new())
+        },
+        spec: BoundarySpec {
+            code_field: "pcode".into(),
+            code_system: "pcode".into(),
+            level: "adm3".into(),
+            parent: None,
+            parent_code_field: None,
+            vintage: "2022".into(),
+            name_field: None,
+            unit_label: Some("ward".into()),
+            source_name: "Host survey".into(),
+            licence: "CC-BY-4.0".into(),
+            min_zoom: None,
+            max_zoom: None,
+            repaired_count: 0,
+        },
+    };
+    geo_registry::boundary::insert(pool, &nb, &rows)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn joins_to_a_catalog_boundary_by_its_codes() {
+    // No GEO_LOCAL_DATA_DIR: a boundary's codes come from the catalog, not a file.
+    let env = setup(
+        false,
+        &[],
+        vec![(PROJ_URL, fixture_bytes("projection_sample.parquet"))],
+    )
+    .await;
+    ward_boundary(&env.db.pool, "bnd_ke_wards_2022").await;
+    let geometry_ref = json!({"geometry_ref": {"dataset_id": "bnd_ke_wards_2022"}});
+
+    // The join key must be the boundary's code field.
+    let mut wrong = body(geometry_ref.clone());
+    wrong["join_key"] = json!("ward_name");
+    let (status, v) = register(&env, "tok-levdex", &wrong).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("join_key must be the boundary's code field pcode"),
+        "{v}"
+    );
+
+    let (status, v) = register(&env, "tok-levdex", &body(geometry_ref)).await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let d = geo_registry::get(&env.db.pool, &id).await.unwrap().unwrap();
+    assert_eq!(
+        d.geometry_ref,
+        Some(json!({"boundary": "bnd_ke_wards_2022", "join_key": "pcode"}))
+    );
+
+    // The boundary cannot go while the projection names it.
+    let removal = geo_registry::remove(
+        &env.db.pool,
+        &geo_registry::LoggingFileStore,
+        "bnd_ke_wards_2022",
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(removal, Removal::Blocked(Blocker::Referenced)),
+        "{removal:?}"
+    );
     env.db.drop_db().await;
 }
 

@@ -15,13 +15,20 @@ path = "src/main.rs"
 name = "geo_server"
 path = "src/lib.rs"
 
+[features]
+# A geo-server binary with DuckDB compiled in (no libduckdb.so beside it): `cargo build --release -F bundled`.
+bundled = ["geo-query/bundled"]
+
 [dependencies]
 async-trait = "0.1"
 axum.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 geo-projection = { path = "../geo-projection" }
 geo-registry = { path = "../geo-registry" }
+geo-query = { path = "../geo-query" }
+geo-llm = { path = "../geo-llm" }
 reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
+rmcp.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true
 serde.workspace = true
@@ -40,4 +47,7 @@ uuid.workspace = true
 url = "2"
 
 [dev-dependencies]
+arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 http-body-util = "0.1"
+object_store = { version = "0.12", default-features = false, features = ["aws"] }
+tempfile = "3"
