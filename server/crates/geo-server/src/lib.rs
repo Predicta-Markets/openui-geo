@@ -1,3 +1,4 @@
+pub mod access;
 pub mod app;
 pub mod auth;
 pub mod boundaries;
@@ -16,7 +17,9 @@ pub mod projection_source;
 pub mod projections;
 pub mod query;
 pub mod raster;
+pub mod sign;
 pub mod telemetry;
+pub mod tiles;
 
 use std::sync::Arc;
 
@@ -72,6 +75,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
         pool,
         store,
         projections,
+        tiles: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

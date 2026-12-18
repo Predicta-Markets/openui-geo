@@ -60,8 +60,9 @@ pub struct Config {
     pub s3: S3Config,
     /// Sidecar base URL, reached only by geo-server. Never sent to clients.
     pub raster_url: Option<String>,
-    /// Public base URL of geo-server, used in TileJSON `tiles`. Optional at startup; TileJSON
-    /// answers 503 while it is unset.
+    /// Public base URL of geo-server, used in TileJSON `tiles`, without a trailing slash.
+    /// Optional at startup: vector TileJSON then uses the request `Host` header, raster TileJSON
+    /// answers 503.
     pub public_url: Option<String>,
     pub query_max_rows: u32,
     pub query_timeout_ms: u64,
@@ -79,6 +80,10 @@ pub struct Config {
     pub projection_ttl_max_days: u32,
     /// Root for local geometry_ref files (`GEO_LOCAL_DATA_DIR`). Unset: no local reads.
     pub local_data_dir: Option<PathBuf>,
+    /// HMAC key for signed tile URLs. A secret: `Debug` never prints it.
+    pub tile_signing_secret: String,
+    /// How long a signed tile URL stays valid.
+    pub tile_sig_ttl_secs: u64,
     /// Directory with the pre-installed DuckDB spatial extension (`GEO_DUCKDB_EXTENSION_DIR`).
     pub duckdb_extension_dir: Option<String>,
     /// Where materialized query results are written (`GEO_QUERY_DERIVED_DIR`).
@@ -112,6 +117,8 @@ impl fmt::Debug for Config {
             .field("projection_max_rows", &self.projection_max_rows)
             .field("projection_ttl_max_days", &self.projection_ttl_max_days)
             .field("local_data_dir", &self.local_data_dir)
+            .field("tile_signing_secret", &"<redacted>")
+            .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
             .field("duckdb_extension_dir", &self.duckdb_extension_dir)
             .field("query_derived_dir", &self.query_derived_dir)
             .field("query_derived_ttl_days", &self.query_derived_ttl_days)
@@ -166,6 +173,7 @@ impl Config {
         let bind_raw = required("GEO_SERVER_BIND");
         let token_raw = required("GEO_SERVER_TOKEN");
         let database_url = required("GEO_DATABASE_URL");
+        let tile_signing_secret = required("GEO_TILE_SIGNING_SECRET");
 
         let bind = bind_raw.and_then(|v| match v.parse::<SocketAddr>() {
             Ok(a) => Some(a),
@@ -205,6 +213,7 @@ impl Config {
             number("GEO_PROJECTION_TTL_MAX_DAYS", 365).min(u32::MAX as u64) as u32;
         let projection_max_bytes = number("GEO_PROJECTION_MAX_BYTES", 64 * 1024 * 1024);
         let projection_max_rows = number("GEO_PROJECTION_MAX_ROWS", 1_000_000) as usize;
+        let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
         let query_derived_ttl_days =
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
@@ -276,7 +285,7 @@ impl Config {
                 secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
             },
             raster_url: get("GEO_RASTER_URL"),
-            public_url,
+            public_url: public_url.map(|u| u.trim_end_matches('/').to_string()),
             query_max_rows,
             query_timeout_ms,
             projection_ttl_days,
@@ -287,6 +296,8 @@ impl Config {
             projection_max_rows,
             projection_ttl_max_days,
             local_data_dir,
+            tile_signing_secret: tile_signing_secret.expect("checked above"),
+            tile_sig_ttl_secs,
             duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
             query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
                 .unwrap_or_else(|| "./data/derived".into()),
@@ -414,6 +425,7 @@ mod tests {
         ("GEO_SERVER_BIND", "127.0.0.1:8080"),
         ("GEO_SERVER_TOKEN", "secret-one"),
         ("GEO_DATABASE_URL", "postgres://geo:hunter2@db:5432/geo"),
+        ("GEO_TILE_SIGNING_SECRET", "sign-secret-value"),
     ];
 
     #[test]
@@ -423,7 +435,8 @@ mod tests {
         assert!(msg.contains("GEO_SERVER_BIND"));
         assert!(msg.contains("GEO_SERVER_TOKEN"));
         assert!(msg.contains("GEO_DATABASE_URL"));
-        assert_eq!(err.problems.len(), 3);
+        assert!(msg.contains("GEO_TILE_SIGNING_SECRET"));
+        assert_eq!(err.problems.len(), 4);
     }
 
     #[test]
@@ -436,6 +449,8 @@ mod tests {
         assert!(c.cors_origins.is_empty());
         assert_eq!(c.tokens[0].host, "default");
         assert_eq!(c.expiry_interval_secs, 300);
+        assert_eq!(c.tile_sig_ttl_secs, 3600);
+        assert!(!format!("{c:?}").contains("sign-secret-value"));
     }
 
     #[test]
