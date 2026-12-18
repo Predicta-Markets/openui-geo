@@ -12,6 +12,7 @@ and need the host's bearer token, like every `/v1` route.
 | `GET /v1/llm/tools?format=openai` | A JSON array of tool definitions, sorted by name. `format` is `openai` (default), `anthropic` or `mcp`. Any other value is a 400. |
 | `POST /v1/llm/tools/{name}` | The result of one tool call. The body is the tool's arguments as JSON. |
 | `GET /v1/version` | Also reports `contract_version`. |
+| `POST /mcp` | The same tools, prompt and briefs over MCP. See [MCP endpoint](#mcp-endpoint). |
 
 Unknown component names, an empty `components` list, and unknown formats are 400s in the usual
 error shape. Unknown tool names are 404s. `register_projection` answers 501 until the projections
@@ -40,6 +41,41 @@ Arguments are strict: an unknown field is a 400.
 - `mcp`: `{"name", "description", "inputSchema"}`.
 
 All three come from one definition list in `server/crates/geo-llm/src/tools.rs`.
+
+## MCP endpoint
+
+The same tools, prompt and briefs are served over MCP at `/mcp` (Streamable HTTP, JSON responses),
+for agents that speak MCP and need no HTTP glue.
+
+- **Auth**: the host's bearer token, as on `/v1`. No token, a malformed `Authorization` header or a
+  wrong token is a 401 in the usual error shape with `WWW-Authenticate: Bearer`. Each POST carries
+  its own token, so the server keeps no session: it runs in stateless mode and a request's host is
+  always the one its token names. The `Host` header is never used for identity.
+- **Host allow-list**: DNS-rebinding protection. Loopback names (`localhost`, `127.0.0.1`, `::1`)
+  are always allowed. When `GEO_PUBLIC_URL` is set, its host (with its port, if it has one) is
+  allowed too. When it is unset, only the loopback names are allowed. Any other `Host` is a 403.
+- **Body size**: one POST may carry at most 1 MiB (`MCP_BODY_MAX_BYTES` in `src/mcp.rs`). A larger
+  body is a 413 and the call never runs.
+- **Tools**: `tools/list` gives the `mcp` tool definitions (`name`, `description`, `inputSchema`).
+  `tools/call` runs the same executor as `POST /v1/llm/tools/{name}`, so the results are the same.
+  A success is a text content holding the JSON result. A failure is a result with `isError: true`
+  whose text is the HTTP error envelope (`{"error": {code, message, detail}}`). An unknown tool
+  name is that envelope with code `not_found`.
+- **Prompt**: `prompts/list` offers one prompt, `geo_map_prompt`, with one required argument,
+  `components` (comma-separated, as in `GET /v1/llm/prompt`). `prompts/get` returns the same text
+  as that route, as one user message. Empty or unknown components give the invalid-params error
+  (`-32602`) with the same message the HTTP 400 carries.
+- **Resources**: `resources/list` gives `geo://datasets/{id}/brief` for each dataset the host may
+  read. `resources/read` returns the same JSON body as `GET /v1/datasets/{id}/brief` (the short
+  brief), as `application/json`.
+- **Errors**: JSON-RPC errors for protocol and resource failures use these codes: `-32001`
+  unauthorized, `-32002` resource not found (HTTP 404), `-32003` forbidden (HTTP 403), `-32602`
+  invalid params, `-32603` internal. The `data.code` field carries the HTTP error code (for example
+  `forbidden`). A cross-host brief read is a 403, the same as HTTP, so the brief's contents never
+  appear for another host.
+- **Not in OpenAPI**: `/mcp` is not in the document at `/openapi.json`. The route table that builds
+  the OpenAPI document has no state, and MCP needs the application state, so `/mcp` is mounted
+  beside the table rather than in it. A utoipa path for `/mcp` is a follow-up.
 
 ## Host scoping and auth
 

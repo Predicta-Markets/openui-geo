@@ -25,6 +25,7 @@ geo-registry = { path = "../geo-registry" }
 geo-query = { path = "../geo-query" }
 geo-llm = { path = "../geo-llm" }
 reqwest.workspace = true
+rmcp.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true
 serde.workspace = true

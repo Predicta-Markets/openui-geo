@@ -219,7 +219,10 @@ pub fn build_router(state: AppState) -> Router {
     for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
         router = router.route(path, handler);
     }
+    // `/mcp` is not in the route table: that table is state-free and the OpenAPI test reads it
+    // without state. Mounted here, the layers below (auth, panic, trace, request id, CORS) wrap it.
     router
+        .nest_service("/mcp", crate::mcp::service(state.clone()))
         .fallback(not_found)
         .layer(middleware::map_response(shape_method_not_allowed))
         .layer(middleware::from_fn_with_state(auth, auth::require_token))
