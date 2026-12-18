@@ -94,6 +94,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git curl ca-certificates build-essential pkg-config \
             libssl-dev clang protobuf-compiler python3-venv
+      # The folder belongs to the runner's user, not root: let git work in it.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
