@@ -23,6 +23,7 @@ bundled = ["geo-query/bundled"]
 axum.workspace = true
 geo-registry = { path = "../geo-registry" }
 geo-query = { path = "../geo-query" }
+geo-llm = { path = "../geo-llm" }
 reqwest.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true

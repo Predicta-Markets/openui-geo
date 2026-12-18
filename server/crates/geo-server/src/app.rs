@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
+use crate::llm;
 use crate::openapi::ApiDoc;
 use crate::raster;
 use crate::telemetry;
@@ -45,6 +46,8 @@ pub struct HealthResponse {
 pub struct VersionResponse {
     pub version: String,
     pub git_sha: String,
+    /// The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
+    pub contract_version: String,
 }
 
 /// Liveness and database readiness, plus the raster sidecar when it is configured. Open: no token
@@ -92,6 +95,7 @@ pub async fn version() -> Json<VersionResponse> {
     Json(VersionResponse {
         version: env!("CARGO_PKG_VERSION").to_string(),
         git_sha: env!("GEO_BUILD_SHA").to_string(),
+        contract_version: geo_llm::CONTRACT_VERSION.to_string(),
     })
 }
 
@@ -135,6 +139,9 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
         ("/v1/query", post(crate::query::query)),
+        ("/v1/llm/prompt", get(llm::prompt)),
+        ("/v1/llm/tools", get(llm::tools)),
+        ("/v1/llm/tools/{name}", post(llm::call_tool)),
         (
             "/v1/boundaries",
             get(boundaries::list)

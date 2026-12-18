@@ -7,6 +7,7 @@ pub mod datasets;
 pub mod db;
 pub mod error;
 pub mod expiry;
+pub mod llm;
 pub mod openapi;
 pub mod query;
 pub mod raster;
