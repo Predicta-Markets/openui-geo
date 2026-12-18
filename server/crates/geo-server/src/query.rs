@@ -139,13 +139,92 @@ pub async fn query(
     Json(req): Json<QueryRequest>,
 ) -> Result<Response, ApiError> {
     let cfg = &state.config;
-    let (max_rows, timeout_ms) = (cfg.query_max_rows, cfg.query_timeout_ms);
-    let api = |e: QueryError| to_api(e, max_rows, timeout_ms);
+    let max_rows = cfg.query_max_rows;
     let format = match req.format.as_deref() {
         None | Some("arrow") => "arrow",
         Some("json") => "json",
         Some(_) => return Err(ApiError::bad_request("format must be arrow or json.")),
     };
+
+    let out = match run_guarded(&state, &host, &req, max_rows).await? {
+        QueryOutcome::Derived(d) => {
+            return Ok(Json(Materialized {
+                dataset_id: d.dataset_id,
+                row_count: d.row_count,
+                expires_at: d.expires_at,
+            })
+            .into_response());
+        }
+        QueryOutcome::OverLimit => {
+            return Err(to_api(
+                QueryError::RowLimit(max_rows),
+                max_rows,
+                cfg.query_timeout_ms,
+            ));
+        }
+        QueryOutcome::Rows(out) => out,
+    };
+
+    if format == "json" {
+        let rows = to_json_rows(&out.schema, &out.batches)
+            .map_err(|e| to_api(e, max_rows, cfg.query_timeout_ms))?;
+        return Ok(Json(JsonResult {
+            columns: out
+                .schema
+                .fields()
+                .iter()
+                .map(|f| f.name().clone())
+                .collect(),
+            geometry_columns: out.geometry_columns.clone(),
+            row_count: rows.len(),
+            rows,
+        })
+        .into_response());
+    }
+    let body =
+        to_ipc(&out.schema, &out.batches).map_err(|e| to_api(e, max_rows, cfg.query_timeout_ms))?;
+    Ok((
+        [(header::CONTENT_TYPE, "application/vnd.apache.arrow.stream")],
+        body,
+    )
+        .into_response())
+}
+
+/// A result written as a derived dataset.
+#[derive(Debug)]
+pub struct Derived {
+    pub dataset_id: String,
+    pub row_count: i64,
+    pub expires_at: String,
+}
+
+/// What the guarded path produced for one query.
+#[derive(Debug)]
+pub enum QueryOutcome {
+    /// At most `max_rows` rows, with the engine's schema and batches.
+    Rows(Output),
+    /// Over `max_rows` on a file dataset: the full result was written as a derived dataset.
+    Derived(Derived),
+    /// Over `max_rows` where nothing can be written: PostGIS (never materialized), or a file
+    /// query with `materialize: false`. No rows are returned.
+    OverLimit,
+}
+
+/// The one guarded path to SQL over datasets: validation, dataset access, the engine with its row
+/// cap and timeout, and derived datasets. `/v1/query` and the `run_sql` tool both call it; nothing
+/// else in geo-server runs request SQL.
+///
+/// `max_rows` is the row cap given to the engine. `/v1/query` passes `query_max_rows`; the tool
+/// passes its inline limit, so the engine stops one row past it and reports `overflow`.
+pub async fn run_guarded(
+    state: &AppState,
+    host: &str,
+    req: &QueryRequest,
+    max_rows: u32,
+) -> Result<QueryOutcome, ApiError> {
+    let cfg = &state.config;
+    let timeout_ms = cfg.query_timeout_ms;
+    let api = |e: QueryError| to_api(e, max_rows, timeout_ms);
 
     let validated = geo_query::validate(&req.sql).map_err(api)?;
     let mut ids: BTreeSet<String> = validated.datasets.clone();
@@ -159,7 +238,7 @@ pub async fn query(
     }
     let mut records = Vec::new();
     for id in &ids {
-        let d = readable(&state, id, &host).await?;
+        let d = readable(state, id, host).await?;
         if !matches!(d.kind, Kind::Vector | Kind::Points | Kind::Table)
             || !matches!(d.source, Source::Duckdb | Source::Postgis)
         {
@@ -185,7 +264,7 @@ pub async fn query(
         )));
     }
 
-    let out: Output = if postgis > 0 {
+    if postgis > 0 {
         let mut mapping = HashMap::new();
         for d in &records {
             if validated.datasets.contains(&d.id) {
@@ -195,7 +274,7 @@ pub async fn query(
                 );
             }
         }
-        geo_query::pg::run(
+        let out = geo_query::pg::run(
             &state.pool,
             timeout_ms,
             max_rows,
@@ -203,62 +282,46 @@ pub async fn query(
             &mapping,
         )
         .await
-        .map_err(api)?
-    } else {
-        let Some(dir) = cfg.duckdb_extension_dir.as_deref() else {
-            return Err(ApiError::unavailable());
-        };
-        let opts = duck::Options {
-            extension_dir: PathBuf::from(dir),
-            timeout_ms,
-            max_rows,
-        };
-        let sets: Vec<duck::Dataset> = records
-            .iter()
-            .map(|d| duck::Dataset {
-                id: d.id.clone(),
-                location: d.location.clone(),
-            })
-            .collect();
-        if materialize == Some(true) {
-            return materialize_result(&state, &host, &opts, sets, &validated, &ids).await;
-        }
-        let out = duck::run(&opts, sets.clone(), validated.sql())
-            .await
-            .map_err(api)?;
-        if out.overflow {
-            if materialize == Some(false) {
-                return Err(api(QueryError::RowLimit(max_rows)));
-            }
-            return materialize_result(&state, &host, &opts, sets, &validated, &ids).await;
-        }
-        out
-    };
-    if out.overflow {
-        return Err(api(QueryError::RowLimit(max_rows)));
+        .map_err(api)?;
+        return Ok(if out.overflow {
+            QueryOutcome::OverLimit
+        } else {
+            QueryOutcome::Rows(out)
+        });
     }
 
-    if format == "json" {
-        let rows = to_json_rows(&out.schema, &out.batches).map_err(api)?;
-        return Ok(Json(JsonResult {
-            columns: out
-                .schema
-                .fields()
-                .iter()
-                .map(|f| f.name().clone())
-                .collect(),
-            geometry_columns: out.geometry_columns.clone(),
-            row_count: rows.len(),
-            rows,
+    let Some(dir) = cfg.duckdb_extension_dir.as_deref() else {
+        return Err(ApiError::unavailable());
+    };
+    let opts = duck::Options {
+        extension_dir: PathBuf::from(dir),
+        timeout_ms,
+        max_rows,
+    };
+    let sets: Vec<duck::Dataset> = records
+        .iter()
+        .map(|d| duck::Dataset {
+            id: d.id.clone(),
+            location: d.location.clone(),
         })
-        .into_response());
+        .collect();
+    if materialize == Some(true) {
+        return materialize_result(state, host, &opts, sets, &validated, &ids)
+            .await
+            .map(QueryOutcome::Derived);
     }
-    let body = to_ipc(&out.schema, &out.batches).map_err(api)?;
-    Ok((
-        [(header::CONTENT_TYPE, "application/vnd.apache.arrow.stream")],
-        body,
-    )
-        .into_response())
+    let out = duck::run(&opts, sets.clone(), validated.sql())
+        .await
+        .map_err(api)?;
+    if !out.overflow {
+        return Ok(QueryOutcome::Rows(out));
+    }
+    if materialize == Some(false) {
+        return Ok(QueryOutcome::OverLimit);
+    }
+    materialize_result(state, host, &opts, sets, &validated, &ids)
+        .await
+        .map(QueryOutcome::Derived)
 }
 
 async fn materialize_result(
@@ -268,7 +331,7 @@ async fn materialize_result(
     sets: Vec<duck::Dataset>,
     validated: &geo_query::Validated,
     ids: &BTreeSet<String>,
-) -> Result<Response, ApiError> {
+) -> Result<Derived, ApiError> {
     let cfg = &state.config;
     let api = |e: QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
     let id = format!("ds_{}", uuid::Uuid::new_v4().simple());
@@ -313,10 +376,9 @@ async fn materialize_result(
         let _ = std::fs::remove_file(&m.path);
         return Err(internal(e));
     }
-    Ok(Json(Materialized {
+    Ok(Derived {
         dataset_id: id,
         row_count: m.rows,
         expires_at,
     })
-    .into_response())
 }

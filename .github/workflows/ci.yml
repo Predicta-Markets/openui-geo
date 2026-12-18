@@ -74,7 +74,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|\.github/)'; then
+          if git diff --name-only origin/main...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -108,6 +108,16 @@ jobs:
           done
           ogrinfo --formats | grep -q 'Parquet -vector-'
           ogrinfo --formats | grep -q 'PMTiles -vector-'
+      # geo-query only ever LOADs DuckDB's spatial extension (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
+      # the Arya image bakes it in (.arya/Dockerfile). Same DuckDB version as the duckdb crate (v2.0.1).
+      - name: DuckDB spatial extension
+        if: steps.paths.outputs.run == 'true'
+        run: |
+          dir="$RUNNER_TEMP/duckdb-extensions"
+          python3 -m venv "$RUNNER_TEMP/duckdb-venv"
+          "$RUNNER_TEMP/duckdb-venv/bin/pip" install -q duckdb==2.0.1
+          "$RUNNER_TEMP/duckdb-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
+          echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         if: steps.paths.outputs.run == 'true'
         with:

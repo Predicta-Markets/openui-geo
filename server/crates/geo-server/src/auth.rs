@@ -60,8 +60,9 @@ impl Authenticator {
     }
 }
 
+/// `/v1` and `/mcp` need a host token. `/mcpx` is not `/mcp`, so it stays an unknown path.
 pub fn is_protected(path: &str) -> bool {
-    path == "/v1" || path.starts_with("/v1/")
+    path == "/v1" || path.starts_with("/v1/") || path == "/mcp" || path.starts_with("/mcp/")
 }
 
 fn bearer(req: &Request) -> Option<&str> {
@@ -123,6 +124,16 @@ mod tests {
         assert_eq!(auth.authenticate("tok-"), None);
         assert_eq!(auth.authenticate(""), None);
         assert_eq!(auth.authenticate("tok-a-and-more"), None);
+    }
+
+    #[test]
+    fn mcp_is_protected_and_mcpx_is_not() {
+        assert!(is_protected("/mcp"));
+        assert!(is_protected("/mcp/x"));
+        assert!(!is_protected("/mcpx"));
+        assert!(!is_protected("/mcp-other"));
+        assert!(is_protected("/v1/datasets"));
+        assert!(!is_protected("/health"));
     }
 
     #[test]

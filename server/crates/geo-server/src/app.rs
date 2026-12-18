@@ -21,6 +21,7 @@ use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::crosswalks;
 use crate::datasets;
 use crate::error::ApiError;
+use crate::llm;
 use crate::openapi::ApiDoc;
 use crate::raster;
 use crate::telemetry;
@@ -46,6 +47,8 @@ pub struct HealthResponse {
 pub struct VersionResponse {
     pub version: String,
     pub git_sha: String,
+    /// The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
+    pub contract_version: String,
 }
 
 /// Liveness and database readiness, plus the raster sidecar when it is configured. Open: no token
@@ -93,6 +96,7 @@ pub async fn version() -> Json<VersionResponse> {
     Json(VersionResponse {
         version: env!("CARGO_PKG_VERSION").to_string(),
         git_sha: env!("GEO_BUILD_SHA").to_string(),
+        contract_version: geo_llm::CONTRACT_VERSION.to_string(),
     })
 }
 
@@ -136,6 +140,9 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
         ("/v1/query", post(crate::query::query)),
+        ("/v1/llm/prompt", get(llm::prompt)),
+        ("/v1/llm/tools", get(llm::tools)),
+        ("/v1/llm/tools/{name}", post(llm::call_tool)),
         (
             "/v1/geographies/reaggregate",
             post(crate::reaggregate::reaggregate),
@@ -221,7 +228,10 @@ pub fn build_router(state: AppState) -> Router {
     for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
         router = router.route(path, handler);
     }
+    // `/mcp` is not in the route table: that table is state-free and the OpenAPI test reads it
+    // without state. Mounted here, the layers below (auth, panic, trace, request id, CORS) wrap it.
     router
+        .nest_service("/mcp", crate::mcp::service(state.clone()))
         .fallback(not_found)
         .layer(middleware::map_response(shape_method_not_allowed))
         .layer(middleware::from_fn_with_state(auth, auth::require_token))
