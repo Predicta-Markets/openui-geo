@@ -131,6 +131,16 @@ export const DEFAULT_ZOOM = 2;
 
 /** Two cameras this close are the same view (degrees and zoom levels). */
 const VIEW_EPSILON = { center: 1e-6, zoom: 1e-4 };
+/** How many reported views are kept while waiting for the parent to echo them. */
+const MAX_ECHOES = 32;
+
+function sameView(a: MapView, b: MapView): boolean {
+  return (
+    Math.abs(a.center[0] - b.center[0]) < VIEW_EPSILON.center &&
+    Math.abs(a.center[1] - b.center[1]) < VIEW_EPSILON.center &&
+    Math.abs(a.zoom - b.zoom) < VIEW_EPSILON.zoom
+  );
+}
 
 export interface GeoMapProps {
   /** `[longitude, latitude]` of the view centre. */
@@ -195,6 +205,9 @@ export function GeoMap({
   onMoveRef.current = onMove;
   // True while GeoMap itself moves the camera, so its own jumpTo is not reported as a user move.
   const moving = useRef(false);
+  // Views GeoMap reported that the parent has not yet sent back. A parent echoes each move through
+  // state, a frame late; an echo of one of these must not move the map back to an older frame.
+  const echoes = useRef<MapView[]>([]);
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
@@ -235,7 +248,9 @@ export function GeoMap({
     const onUserMove = () => {
       if (moving.current || !onMoveRef.current) return;
       const c = map.getCenter();
-      onMoveRef.current({ center: [c.lng, c.lat], zoom: map.getZoom() });
+      const next = { center: [c.lng, c.lat], zoom: map.getZoom() } as MapView;
+      echoes.current = [...echoes.current.slice(-(MAX_ECHOES - 1)), next];
+      onMoveRef.current(next);
     };
     map.on("move", onUserMove);
     return () => {
@@ -250,11 +265,18 @@ export function GeoMap({
       firstView.current = false;
       return;
     }
-    // A controlled view that matches the live camera is already shown: do not move the map.
     if (view) {
+      // The parent echoing a view GeoMap reported: the map is already there or past it. Keep the
+      // user's latest camera and forget the echoes up to this one.
+      const echo = echoes.current.findIndex((e) => sameView(e, { center, zoom }));
+      if (echo >= 0) {
+        echoes.current = echoes.current.slice(echo + 1);
+        return;
+      }
+      // A controlled view that matches the live camera is already shown: do not move the map.
       const c = map.getCenter();
-      const sameCenter = Math.abs(c.lng - center[0]) < VIEW_EPSILON.center && Math.abs(c.lat - center[1]) < VIEW_EPSILON.center;
-      if (sameCenter && Math.abs(map.getZoom() - zoom) < VIEW_EPSILON.zoom) return;
+      if (sameView({ center: [c.lng, c.lat], zoom: map.getZoom() }, { center, zoom })) return;
+      echoes.current = [];
     }
     moving.current = true;
     try {

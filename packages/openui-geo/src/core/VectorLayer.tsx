@@ -6,7 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useTileJson } from "./hooks";
 import { filterExpression, highlightFilter, NO_MATCH, type VectorFilter } from "./filter";
-import { useGeoMap, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { useGeoMap, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -19,7 +19,7 @@ import {
   type ScaleKind,
 } from "./scale";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
-import type { ScenarioFilter } from "./scenario-source";
+import { scenarioFilter, type ScenarioFilter } from "./scenario-source";
 
 export interface VectorLayerProps extends LayerOptions {
   /** Layer id, unique on the map. MapLegend refers to the layer by it. */
@@ -129,11 +129,18 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
   return { sources: { [p.id]: toSource(tilejson) }, layers, scale };
 }
 
-export function VectorLayer(props: VectorLayerProps) {
+export function VectorLayer(callerProps: VectorLayerProps) {
   const map = useGeoMap();
-  const dataset = useDataset(props.dataset);
-  const tiles = useTileJson(props.dataset);
+  const dataset = useDataset(callerProps.dataset);
+  const tiles = useTileJson(callerProps.dataset);
   const projected = dataset.data?.kind === "projection";
+  // A projection layer with no scenario of its own follows the map's ScenarioControl. Other layers
+  // ignore the map's scenario, so a ScenarioControl never changes them.
+  const scenario = useScenario();
+  const props: VectorLayerProps =
+    callerProps.extraFilter === undefined && projected && scenario !== undefined
+      ? { ...callerProps, extraFilter: scenarioFilter({ scenario }) }
+      : callerProps;
 
   let bundle: VectorBundle | undefined;
   let problem: GeoError | undefined;

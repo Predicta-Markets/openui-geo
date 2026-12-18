@@ -135,6 +135,22 @@ describe("GeoMap controlled view", () => {
     expect(map.jumps).toHaveLength(0);
   });
 
+  it("does not move back when the parent echoes an older user move after a newer one", () => {
+    let view: MapView = { center: [0, 0], zoom: 3 };
+    const onMove = vi.fn((next: MapView) => {
+      view = next;
+    });
+    render(createElement(GeoMap, { view, onMove }));
+    const map = fake.maps[0]!;
+    // Two moves before the parent renders: its state is stale by the time the echoes arrive.
+    map.userMove([1, 0], 3);
+    map.userMove([2, 0], 3);
+    act(() => root!.render(createElement(GeoMap, { view: { center: [1, 0], zoom: 3 }, onMove })));
+    act(() => root!.render(createElement(GeoMap, { view: { center: [2, 0], zoom: 3 }, onMove })));
+    expect(map.jumps).toHaveLength(0);
+    expect(map.center).toEqual({ lng: 2, lat: 0 });
+  });
+
   it("keeps the uncontrolled center and zoom props working", () => {
     render(createElement(GeoMap, { center: [5, 5], zoom: 6 }));
     const map = fake.maps[0]!;
