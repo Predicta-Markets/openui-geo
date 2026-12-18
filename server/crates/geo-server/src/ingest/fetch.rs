@@ -44,8 +44,7 @@ pub async fn download(
             .await
             .map_err(map_get);
     }
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|_| unreadable("The URL is not valid."))?;
+    let parsed = reqwest::Url::parse(url).map_err(|_| unreadable("The URL is not valid."))?;
     let host = parsed
         .host_str()
         .ok_or_else(|| unreadable("The URL has no host."))?

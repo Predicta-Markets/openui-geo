@@ -477,7 +477,10 @@ mod tests {
     #[tokio::test]
     async fn a_private_literal_is_refused_before_any_connection() {
         let c = cfg(&["https://169.254.169.254/", "https://10.0.0.1/"]);
-        for raw in ["https://169.254.169.254/x.geojson", "https://10.0.0.1/x.geojson"] {
+        for raw in [
+            "https://169.254.169.254/x.geojson",
+            "https://10.0.0.1/x.geojson",
+        ] {
             let Target::Http { url, host, port } = parse_target(raw, &c).unwrap() else {
                 panic!("expected an http target");
             };

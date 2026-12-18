@@ -74,10 +74,15 @@ fn location_parsing() {
 async fn estimate_guard_refuses_cross_joins_and_passes_ordinary_queries() {
     let db = db().await;
     sqlx::query("CREATE TABLE geo_data.wards (name text, pop int, geom geometry(Point, 4326))")
-        .execute(&db.pool).await.unwrap();
+        .execute(&db.pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO geo_data.wards SELECT 'w' || g, g, ST_SetSRID(ST_MakePoint(36 + g, -1), 4326) FROM generate_series(1, 200) g")
         .execute(&db.pool).await.unwrap();
-    sqlx::query("ANALYZE geo_data.wards").execute(&db.pool).await.unwrap();
+    sqlx::query("ANALYZE geo_data.wards")
+        .execute(&db.pool)
+        .await
+        .unwrap();
 
     let v = validate("SELECT a.name FROM ds_wards a CROSS JOIN ds_wards b").unwrap();
     let started = std::time::Instant::now();

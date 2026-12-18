@@ -492,6 +492,7 @@ fn app_state(db: &TestDb, config: geo_server::config::Config) -> AppState {
         pg: Default::default(),
         store: Arc::new(LoggingFileStore),
         tiles: Default::default(),
+        limits: Default::default(),
     }
 }
 

@@ -55,12 +55,10 @@ fn serve(bytes: &[u8], method: &Method, headers: &HeaderMap) -> Response {
         .and_then(|v| parse_range(v, total));
     match range {
         Some((start, end)) => {
-            res = res
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(
-                    header::CONTENT_RANGE,
-                    format!("bytes {start}-{end}/{total}"),
-                );
+            res = res.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{total}"),
+            );
             res.header(header::CONTENT_LENGTH, end - start + 1)
                 .body(Body::from(bytes[start..=end].to_vec()))
                 .unwrap()
@@ -134,7 +132,10 @@ async fn app_with(base: &str, allow_fixture: bool) -> (TestDb, axum::Router) {
     let db = TestDb::new().await;
     for (id, location) in [
         ("ds_private", "http://10.0.0.1/x.pmtiles".to_string()),
-        ("ds_metadata", "http://169.254.169.254/x.pmtiles".to_string()),
+        (
+            "ds_metadata",
+            "http://169.254.169.254/x.pmtiles".to_string(),
+        ),
         ("ds_fixture", format!("{base}/wards.pmtiles")),
         ("ds_redirect", format!("{base}/redirect.pmtiles")),
     ] {
@@ -165,13 +166,18 @@ async fn private_and_metadata_pmtiles_sources_are_never_read() {
     let base = fixture_server().await;
     let (db, app) = app_with(&base, false).await;
     for id in ["ds_private", "ds_metadata"] {
-        for path in [format!("/v1/tiles/{id}.json"), format!("/v1/tiles/{id}/8/154/128")] {
+        for path in [
+            format!("/v1/tiles/{id}.json"),
+            format!("/v1/tiles/{id}/8/154/128"),
+        ] {
             let (res, body) = send(&app, get_with_token(&path, "tok-levdex")).await;
             assert_ne!(res.status(), StatusCode::OK, "{path}");
             // The response names neither the stored location nor the address.
             let text = String::from_utf8_lossy(&body);
             assert!(
-                !text.contains("10.0.0.1") && !text.contains("169.254") && !text.contains("x.pmtiles"),
+                !text.contains("10.0.0.1")
+                    && !text.contains("169.254")
+                    && !text.contains("x.pmtiles"),
                 "{path}: {text}"
             );
         }
@@ -183,9 +189,22 @@ async fn private_and_metadata_pmtiles_sources_are_never_read() {
 async fn a_host_on_the_private_sources_list_opens_and_serves_tiles() {
     let base = fixture_server().await;
     let (db, app) = app_with(&base, true).await;
-    let (res, body) = send(&app, get_with_token("/v1/tiles/ds_fixture.json", "tok-levdex")).await;
-    assert_eq!(res.status(), StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let (res, _) = send(&app, get_with_token("/v1/tiles/ds_fixture/8/154/128", "tok-levdex")).await;
+    let (res, body) = send(
+        &app,
+        get_with_token("/v1/tiles/ds_fixture.json", "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let (res, _) = send(
+        &app,
+        get_with_token("/v1/tiles/ds_fixture/8/154/128", "tok-levdex"),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["content-encoding"], "gzip");
     db.drop_db().await;
@@ -197,7 +216,11 @@ async fn redirects_are_not_followed_for_pmtiles_sources() {
     // The fixture is listed, so the redirect would reach an allowed host. It must still not be
     // followed: the source answers with a redirect, which is an error.
     let (db, app) = app_with(&base, true).await;
-    let (res, _) = send(&app, get_with_token("/v1/tiles/ds_redirect.json", "tok-levdex")).await;
+    let (res, _) = send(
+        &app,
+        get_with_token("/v1/tiles/ds_redirect.json", "tok-levdex"),
+    )
+    .await;
     assert_ne!(res.status(), StatusCode::OK);
     db.drop_db().await;
 }

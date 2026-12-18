@@ -490,7 +490,10 @@ async fn private_raster_sources_are_refused_before_the_sidecar_is_called() {
     let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
     for (id, location) in [
         ("ds_priv", "http://10.0.0.1/secret-location/rainfall.tif"),
-        ("ds_meta", "https://169.254.169.254/secret-location/rainfall.tif"),
+        (
+            "ds_meta",
+            "https://169.254.169.254/secret-location/rainfall.tif",
+        ),
     ] {
         let mut ds = raster(id, "levdex");
         ds.location = location.into();
@@ -504,7 +507,9 @@ async fn private_raster_sources_are_refused_before_the_sidecar_is_called() {
             assert_error_shape(&body, "source_private_address");
             let text = String::from_utf8_lossy(&body);
             assert!(
-                !text.contains("10.0.0.1") && !text.contains("169.254") && !text.contains("secret-location"),
+                !text.contains("10.0.0.1")
+                    && !text.contains("169.254")
+                    && !text.contains("secret-location"),
                 "{path}: {text}"
             );
         }

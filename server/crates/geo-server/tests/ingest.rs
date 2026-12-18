@@ -574,7 +574,10 @@ async fn private_and_metadata_urls_on_the_prefix_list_are_refused_with_422() {
         let (res, body) = send(&app, post_url(url, "vector", json!({}))).await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{url}");
         assert_eq!(error_code(&body), "source_private_address", "{url}");
-        let msg = json(&body)["error"]["message"].as_str().unwrap_or_default().to_string();
+        let msg = json(&body)["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         assert!(msg.contains("private"), "{msg}");
     }
     db.drop_db().await;

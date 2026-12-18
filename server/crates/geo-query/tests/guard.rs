@@ -143,15 +143,26 @@ fn malicious_corpus_is_rejected() {
 /// `(sql, payload)`: the guard accepts the SQL, and the payload from a comment is gone from what
 /// the engine runs. String-literal data (`'DROP TABLE ds_a'`) is allowed to stay: it is data.
 const BOUNDED: &[(&str, &str)] = &[
-    ("SELECT * FROM ds_a WHERE 1=1 -- ; COPY ds_a TO '/tmp/x'", "COPY"),
-    ("SELECT * FROM ds_a /* read_parquet('https://example.com/x') */ WHERE TRUE", "read_parquet"),
-    ("SELECT * FROM ds_a /* DROP TABLE ds_a */ WHERE TRUE", "DROP"),
+    (
+        "SELECT * FROM ds_a WHERE 1=1 -- ; COPY ds_a TO '/tmp/x'",
+        "COPY",
+    ),
+    (
+        "SELECT * FROM ds_a /* read_parquet('https://example.com/x') */ WHERE TRUE",
+        "read_parquet",
+    ),
+    (
+        "SELECT * FROM ds_a /* DROP TABLE ds_a */ WHERE TRUE",
+        "DROP",
+    ),
 ];
 
 #[test]
 fn comment_payloads_are_dropped_and_strings_stay_data() {
     for (sql, payload) in BOUNDED {
-        let out = validate(sql).unwrap_or_else(|e| panic!("{sql:?} rejected: {e}")).sql();
+        let out = validate(sql)
+            .unwrap_or_else(|e| panic!("{sql:?} rejected: {e}"))
+            .sql();
         assert!(!out.contains("/*") && !out.contains("--"), "{out}");
         assert!(!out.contains(payload), "{out}");
     }

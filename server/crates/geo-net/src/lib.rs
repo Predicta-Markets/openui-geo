@@ -123,14 +123,8 @@ fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     let nat64 = s[0] == 0x0064 && s[1] == 0xff9b && s[2..6].iter().all(|&x| x == 0);
     // IPv4-compatible ::/96 (deprecated); ::1 and :: are handled as IPv6 below.
     let compatible = head_zero && (s[6] != 0 || s[7] > 1);
-    (nat64 || compatible).then(|| {
-        Ipv4Addr::new(
-            (s[6] >> 8) as u8,
-            s[6] as u8,
-            (s[7] >> 8) as u8,
-            s[7] as u8,
-        )
-    })
+    (nat64 || compatible)
+        .then(|| Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8))
 }
 
 fn blocked_v4(ip: Ipv4Addr) -> bool {
@@ -162,7 +156,9 @@ fn blocked_v6(ip: Ipv6Addr) -> bool {
 pub enum Refusal {
     #[error("the host could not be resolved")]
     Unresolved,
-    #[error("the source resolves to a private, loopback, link-local or metadata address, which is not allowed")]
+    #[error(
+        "the source resolves to a private, loopback, link-local or metadata address, which is not allowed"
+    )]
     Private(IpAddr),
 }
 
@@ -292,7 +288,10 @@ mod tests {
             "bad host",
             "[10.0.0.1]",
         ] {
-            assert!(PrivateSources::parse([bad]).is_err(), "{bad} should be refused");
+            assert!(
+                PrivateSources::parse([bad]).is_err(),
+                "{bad} should be refused"
+            );
         }
     }
 
@@ -322,7 +321,9 @@ mod tests {
         let r = resolve_checked("localhost", Some(9), &none).await;
         assert!(matches!(r, Err(Refusal::Private(_))), "{r:?}");
         let listed = PrivateSources::parse(["localhost"]).unwrap();
-        let addrs = resolve_checked("localhost", Some(9), &listed).await.unwrap();
+        let addrs = resolve_checked("localhost", Some(9), &listed)
+            .await
+            .unwrap();
         assert!(!addrs.is_empty());
     }
 

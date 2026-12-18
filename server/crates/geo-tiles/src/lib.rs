@@ -28,7 +28,9 @@ pub enum TileError {
     NotAllowed(String),
     /// The host of an http(s) location resolves to a private, loopback, link-local or metadata
     /// address (see `geo_net`). The message names no location.
-    #[error("the source resolves to a private, loopback, link-local or metadata address, which is not allowed")]
+    #[error(
+        "the source resolves to a private, loopback, link-local or metadata address, which is not allowed"
+    )]
     PrivateAddress,
     #[error("cannot open tile source: {0}")]
     Open(String),
@@ -294,10 +296,8 @@ impl reqwest::dns::Resolve for CheckedResolver {
             let ips = geo_net::resolve_checked(&host, None, &allow)
                 .await
                 .map_err(|e| Box::new(e) as Box<dyn StdError + Send + Sync>)?;
-            let addrs: reqwest::dns::Addrs = Box::new(
-                ips.into_iter()
-                    .map(|ip| SocketAddr::new(ip, 0)),
-            );
+            let addrs: reqwest::dns::Addrs =
+                Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
             Ok(addrs)
         })
     }
@@ -369,7 +369,10 @@ mod tests {
             let (prefix, _) = loc.rsplit_once('/').unwrap();
             s.allowed_prefixes.push(format!("{prefix}/"));
             assert!(
-                matches!(TileSource::open("a", loc, &s).await, Err(TileError::PrivateAddress)),
+                matches!(
+                    TileSource::open("a", loc, &s).await,
+                    Err(TileError::PrivateAddress)
+                ),
                 "{loc} should be refused"
             );
         }

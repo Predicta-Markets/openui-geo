@@ -141,11 +141,10 @@ async fn estimate_rows(
     timeout_ms: u64,
     sql: &str,
 ) -> Result<Option<u64>, QueryError> {
-    let plan: serde_json::Value =
-        sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {sql}"))
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(|e| map_err(e, timeout_ms))?;
+    let plan: serde_json::Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {sql}"))
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| map_err(e, timeout_ms))?;
     Ok(estimate::largest(&plan, "Plan Rows"))
 }
 
@@ -162,7 +161,10 @@ async fn run_sql(
         .describe(&sql)
         .await
         .map_err(|e| map_err(e, timeout_ms))?;
-    estimate::check(estimate_rows(&mut tx, timeout_ms, &sql).await?, max_estimated_rows)?;
+    estimate::check(
+        estimate_rows(&mut tx, timeout_ms, &sql).await?,
+        max_estimated_rows,
+    )?;
     let mut select = Vec::new();
     let mut geometry = Vec::new();
     let mut kinds = Vec::new();

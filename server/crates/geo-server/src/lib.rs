@@ -18,6 +18,7 @@ pub mod openapi;
 pub mod postgis_sources;
 pub mod query;
 pub mod raster;
+pub mod ratelimit;
 pub mod sign;
 pub mod telemetry;
 pub mod tiles;
@@ -80,6 +81,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
         pg,
         store,
         tiles: Default::default(),
+        limits: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

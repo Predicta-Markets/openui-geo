@@ -133,6 +133,11 @@ pub struct Config {
     pub public_url: Option<String>,
     pub query_max_rows: u32,
     pub query_timeout_ms: u64,
+    /// Per-host rate limits, off when 0 (`ratelimit.rs`): API requests per minute, tile requests per
+    /// minute (its own bucket), and wall-clock seconds of guarded query per minute.
+    pub rate_limit_rpm: u32,
+    pub rate_limit_tile_rpm: u32,
+    pub rate_limit_query_seconds: u32,
     /// Cost guard: a query whose planner row estimate is above this is refused (0 = no guard).
     /// `GEO_QUERY_MAX_ESTIMATED_ROWS`; the default is high so ordinary queries pass.
     pub query_max_estimated_rows: u64,
@@ -184,6 +189,9 @@ impl fmt::Debug for Config {
             .field("query_max_rows", &self.query_max_rows)
             .field("query_timeout_ms", &self.query_timeout_ms)
             .field("query_max_estimated_rows", &self.query_max_estimated_rows)
+            .field("rate_limit_rpm", &self.rate_limit_rpm)
+            .field("rate_limit_tile_rpm", &self.rate_limit_tile_rpm)
+            .field("rate_limit_query_seconds", &self.rate_limit_query_seconds)
             .field("projection_ttl_days", &self.projection_ttl_days)
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("allow_private_sources", &self.allow_private_sources)
@@ -285,6 +293,10 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let query_max_estimated_rows = number("GEO_QUERY_MAX_ESTIMATED_ROWS", 100_000_000);
+        let rate_limit_rpm = number("GEO_RATE_LIMIT_RPM", 0).min(u32::MAX as u64) as u32;
+        let rate_limit_tile_rpm = number("GEO_RATE_LIMIT_TILE_RPM", 0).min(u32::MAX as u64) as u32;
+        let rate_limit_query_seconds =
+            number("GEO_RATE_LIMIT_QUERY_SECONDS", 0).min(u32::MAX as u64) as u32;
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
@@ -333,13 +345,14 @@ impl Config {
                 }
             })
             .collect();
-        let allow_private_sources = match geo_net::PrivateSources::parse(list("GEO_ALLOW_PRIVATE_SOURCES")) {
-            Ok(p) => p,
-            Err(e) => {
-                problems.push(format!("GEO_ALLOW_PRIVATE_SOURCES: {e}"));
-                geo_net::PrivateSources::default()
-            }
-        };
+        let allow_private_sources =
+            match geo_net::PrivateSources::parse(list("GEO_ALLOW_PRIVATE_SOURCES")) {
+                Ok(p) => p,
+                Err(e) => {
+                    problems.push(format!("GEO_ALLOW_PRIVATE_SOURCES: {e}"));
+                    geo_net::PrivateSources::default()
+                }
+            };
         let s3_bucket = get("GEO_S3_BUCKET");
         let s3_keys = (get("AWS_ACCESS_KEY_ID"), get("AWS_SECRET_ACCESS_KEY"));
         if s3_bucket.is_some() && (s3_keys.0.is_none() || s3_keys.1.is_none()) {
@@ -397,6 +410,9 @@ impl Config {
             query_max_rows,
             query_timeout_ms,
             query_max_estimated_rows,
+            rate_limit_rpm,
+            rate_limit_tile_rpm,
+            rate_limit_query_seconds,
             projection_ttl_days,
             allowed_source_prefixes,
             allow_private_sources,
@@ -625,6 +641,14 @@ mod tests {
         assert_eq!(c.query_max_rows, 5000);
         assert_eq!(c.query_timeout_ms, 10_000);
         assert_eq!(c.query_max_estimated_rows, 100_000_000);
+        assert_eq!(
+            (
+                c.rate_limit_rpm,
+                c.rate_limit_tile_rpm,
+                c.rate_limit_query_seconds
+            ),
+            (0, 0, 0)
+        );
         assert_eq!(c.projection_ttl_days, 7);
         assert!(c.allowed_source_prefixes.is_empty());
         assert!(c.cors_origins.is_empty());
@@ -681,7 +705,10 @@ mod tests {
         let mut pairs = BASE.to_vec();
         pairs.push(("GEO_ALLOW_PRIVATE_SOURCES", "http://rustfs:9000"));
         let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
-        assert!(err.to_string().contains("GEO_ALLOW_PRIVATE_SOURCES"), "{err}");
+        assert!(
+            err.to_string().contains("GEO_ALLOW_PRIVATE_SOURCES"),
+            "{err}"
+        );
     }
 
     #[test]

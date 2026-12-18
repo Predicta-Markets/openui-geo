@@ -55,6 +55,7 @@ pub fn router_with(config: Config) -> Router {
         pool,
         store: Arc::new(geo_registry::LoggingFileStore),
         tiles: Default::default(),
+        limits: Default::default(),
     })
 }
 
@@ -70,6 +71,7 @@ pub fn router_with_pool(
         pool,
         store,
         tiles: Default::default(),
+        limits: Default::default(),
     })
 }
 

@@ -226,6 +226,25 @@ pub async fn run_guarded(
     req: &QueryRequest,
     max_rows: u32,
 ) -> Result<QueryOutcome, ApiError> {
+    // Every query route (`/v1/query`, the `run_sql` tool, `/mcp`, geography matching) comes through
+    // here, so the query-seconds bucket is charged in one place (OUG-19).
+    if let Err(wait) = state.limits.query_allowed(host, std::time::Instant::now()) {
+        return Err(ApiError::rate_limited(wait));
+    }
+    let started = std::time::Instant::now();
+    let out = run_guarded_inner(state, host, req, max_rows).await;
+    state
+        .limits
+        .charge_query(host, started.elapsed(), std::time::Instant::now());
+    out
+}
+
+async fn run_guarded_inner(
+    state: &AppState,
+    host: &str,
+    req: &QueryRequest,
+    max_rows: u32,
+) -> Result<QueryOutcome, ApiError> {
     let cfg = &state.config;
     let timeout_ms = cfg.query_timeout_ms;
     let api = |e: QueryError| to_api(e, max_rows, timeout_ms);
@@ -429,10 +448,7 @@ mod tests {
         let api = to_api(QueryError::EstimateTooLarge(42), 5000, 10_000);
         assert_eq!(api.code, "query_estimate_too_large");
         assert_eq!(api.status, StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(
-            api.detail,
-            Some(json!({ "max_estimated_rows": 42 }))
-        );
+        assert_eq!(api.detail, Some(json!({ "max_estimated_rows": 42 })));
         // Not the timeout's code, and not the row limit's.
         assert_ne!(api.code, "query_timeout");
         assert_ne!(api.code, "row_limit");
