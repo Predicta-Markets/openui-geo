@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { act, createElement, StrictMode, useEffect } from "react";
+import { act, createElement, StrictMode, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-const created: { zoomIn: () => void; zoomOut: () => void; remove: () => void }[] = [];
+type FakeMapInstance = {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  remove: () => void;
+  on: ReturnType<typeof vi.fn>;
+  getZoom: ReturnType<typeof vi.fn>;
+};
+const created: FakeMapInstance[] = [];
 const idleFns: (() => void)[] = [];
 vi.mock("maplibre-gl", () => ({
   Map: class {
@@ -14,6 +21,10 @@ vi.mock("maplibre-gl", () => ({
     jumpTo = vi.fn();
     setStyle = vi.fn();
     getLayer = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
     once = vi.fn((ev: string, fn: () => void) => {
       if (ev === "idle") idleFns.push(fn);
     });
@@ -22,10 +33,18 @@ vi.mock("maplibre-gl", () => ({
     }
   },
 }));
-vi.mock("@deck.gl/mapbox", () => ({ MapboxOverlay: class { setProps = vi.fn(); } }));
+const overlays = vi.hoisted(() => [] as { setProps: ReturnType<typeof vi.fn> }[]);
+vi.mock("@deck.gl/mapbox", () => ({
+  MapboxOverlay: class {
+    setProps = vi.fn();
+    constructor() {
+      overlays.push(this as never);
+    }
+  },
+}));
 
 import { GeoMap } from "./GeoMap";
-import { useGeoMapLayers, useRegisterLayer } from "./layer-registry";
+import { useGeoMapContext, useGeoMapLayers, useRegisterLayer, type LayerRegistry } from "./layer-registry";
 import { computeStack } from "./layer-stack";
 
 beforeAll(() => {
@@ -111,3 +130,60 @@ describe("computeStack", () => {
     expect(stack.map((s) => s.id)).toEqual(["b", "a"]);
   });
 });
+
+describe("GeoMap deck layers and the shared props", () => {
+  /** A deck layer that records the visibility GeoMap gives it, and the data it was built with. */
+  const seen: { visible: boolean; opacity: number }[] = [];
+  let registry: LayerRegistry | undefined;
+  function Probe() {
+    registry = useGeoMapContext().registry;
+    return null;
+  }
+  function Points({ minZoom }: { minZoom?: number }) {
+    const data = useMemo(() => ({ length: 1 }), []);
+    useRegisterLayer({
+      id: "pts",
+      kind: "deck",
+      style: { minZoom },
+      create: ({ visible, opacity }) => {
+        seen.push({ visible, opacity });
+        return { id: "pts", data, visible, opacity };
+      },
+    });
+    return null;
+  }
+  const latest = () => seen[seen.length - 1]!;
+  const zoomend = () => created[0]!.on.mock.calls.find((c) => c[0] === "zoomend")![1] as () => void;
+
+  it("hides a deck layer outside its zoom range and shows it again when the zoom comes back in", () => {
+    seen.length = 0;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(createElement(GeoMap, null, createElement(Points, { minZoom: 5 }), createElement(Probe))));
+    expect(latest().visible).toBe(false);
+    created[0]!.getZoom.mockReturnValue(6);
+    act(() => zoomend()());
+    expect(latest().visible).toBe(true);
+    created[0]!.getZoom.mockReturnValue(1);
+    act(() => zoomend()());
+    expect(latest().visible).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it("gives a deck layer the user's visibility and opacity, through the same overlay data", () => {
+    seen.length = 0;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(createElement(GeoMap, null, createElement(Points), createElement(Probe))));
+    const overlay = overlays[overlays.length - 1]!;
+    const dataBefore = (overlay.setProps.mock.calls.at(-1)![0] as { layers: { data: unknown }[] }).layers[0]!.data;
+    act(() => registry!.setOverride("pts", { visible: false, opacity: 0.3 }));
+    expect(latest()).toMatchObject({ visible: false, opacity: 0.3 });
+    const last = overlay.setProps.mock.calls.at(-1)![0] as { layers: { data: unknown }[] };
+    expect(last.layers[0]!.data).toBe(dataBefore);
+    act(() => root.unmount());
+  });
+});
+

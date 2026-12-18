@@ -1,17 +1,35 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as maplibregl from "maplibre-gl";
 import { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
+import type { LayerState } from "./layer-style";
+
+/** The shared props a schema sets on a layer. Null and undefined both mean absent. */
+export interface LayerStyle {
+  visible?: boolean;
+  opacity?: number;
+  minZoom?: number;
+  maxZoom?: number;
+  beforeLabels?: boolean;
+}
+
+/** Every shared layer prop, including the stack position. */
+export interface LayerOptions extends LayerStyle {
+  order?: number;
+}
 
 export interface LayerRegistration {
   id: string;
   kind: LayerKind;
   /** Explicit position in the shared stack; omit to follow child order. */
   order?: number;
+  /** Shared props from the schema (visibility, opacity, zoom range, label band). */
+  style?: LayerStyle;
   /**
-   * Builds the layer. For `maplibre` it returns a layer spec for `map.addLayer`;
-   * for `deck` it returns a deck.gl layer (given its `beforeId` so it sits under labels).
+   * Builds the layer from its effective state. For `maplibre` it returns a layer spec (or a
+   * `{sources, layers}` bundle) for `map.addLayer`; for `deck` it returns a deck.gl layer, given
+   * its `beforeId` so it sits under labels when needed.
    */
-  create: (ctx: { beforeId: string | undefined }) => unknown;
+  create: (ctx: { beforeId: string | undefined } & LayerState) => unknown;
   /**
    * Changes whenever the layer's drawn content changes. GeoMap rebuilds the layer's sources and
    * layers only when this value changes; a stack move alone only reorders them. Layers without
@@ -33,15 +51,26 @@ export interface LayerStatus {
   error?: { code: string; message: string; httpStatus?: number };
 }
 
+/** A user's own changes to one layer on this map (from LayerControl). They survive re-registration. */
+export interface UserOverride {
+  visible?: boolean;
+  opacity?: number;
+  /** Stack position set by a reorder. Set for every layer at once, so it stays consistent. */
+  order?: number;
+}
+
 interface Stored extends StackEntry {
   create: LayerRegistration["create"];
   version?: string;
+  style: LayerStyle;
 }
 
 export class LayerRegistry {
   private entries = new Map<string, Stored>();
+  private overrides = new Map<string, UserOverride>();
   private listeners = new Set<() => void>();
   private seq = 0;
+  private labels: string | undefined;
   private snapshot: readonly StackItem[] = [];
   private statusMap = new Map<string, LayerStatus>();
   private statusSnapshot: ReadonlyMap<string, LayerStatus> = new Map();
@@ -50,7 +79,15 @@ export class LayerRegistry {
 
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
-    const stored: Stored = { ...reg, seq: prev?.seq ?? this.seq++ };
+    const stored: Stored = {
+      id: reg.id,
+      kind: reg.kind,
+      order: reg.order,
+      seq: prev?.seq ?? this.seq++,
+      create: reg.create,
+      version: reg.version,
+      style: reg.style ?? {},
+    };
     this.entries.set(reg.id, stored);
     if (reg.meta === undefined) this.metaMap.delete(reg.id);
     else this.metaMap.set(reg.id, reg.meta);
@@ -82,13 +119,14 @@ export class LayerRegistry {
   metas = (): ReadonlyMap<string, unknown> => this.metaSnapshot;
 
   /**
-   * Changes a registered layer's version or meta in place. Unlike re-registering, this keeps the
-   * layer's place in the stack, so a version change does not move it to the top.
+   * Changes a registered layer's version, meta or shared props in place. Unlike re-registering,
+   * this keeps the layer's place in the stack, so a version change does not move it to the top.
    */
-  update(id: string, patch: { version?: string; meta?: unknown }): void {
+  update(id: string, patch: { version?: string; meta?: unknown; style?: LayerStyle }): void {
     const e = this.entries.get(id);
     if (!e) return;
     e.version = patch.version;
+    e.style = patch.style ?? {};
     if (patch.meta === undefined) this.metaMap.delete(id);
     else this.metaMap.set(id, patch.meta);
     this.metaSnapshot = new Map(this.metaMap);
@@ -127,9 +165,74 @@ export class LayerRegistry {
     return this.snapshot;
   }
 
-  /** Builds the layer: a MapLibre layer spec, a `{sources, layers}` bundle, or a deck layer. */
-  create(id: string, beforeId: string | undefined): unknown {
-    return this.entries.get(id)?.create({ beforeId });
+  /** The effective state of a layer: schema props, overridden by the user. Undefined when unregistered. */
+  effective(id: string): LayerState | undefined {
+    const e = this.entries.get(id);
+    if (!e) return undefined;
+    const o = this.overrides.get(id);
+    return {
+      visible: o?.visible ?? e.style.visible ?? true,
+      opacity: o?.opacity ?? e.style.opacity ?? 1,
+      minZoom: e.style.minZoom,
+      maxZoom: e.style.maxZoom,
+    };
+  }
+
+  /** The user's own overrides for a layer, or undefined. */
+  override(id: string): UserOverride | undefined {
+    return this.overrides.get(id);
+  }
+
+  /** Sets the user's visibility or opacity for a layer. Changes nothing else. */
+  setOverride(id: string, patch: { visible?: boolean; opacity?: number }): void {
+    if (!this.entries.has(id)) return;
+    this.overrides.set(id, { ...this.overrides.get(id), ...patch });
+    this.changed();
+  }
+
+  /**
+   * The index a layer would land on when moved to `index`, kept inside its band (the lower band
+   * for `beforeLabels` layers, else the upper band). Returns the layer's own index when it cannot move.
+   */
+  clampMove(id: string, index: number): number {
+    const stack = this.snapshot;
+    const from = stack.findIndex((s) => s.id === id);
+    if (from < 0) return -1;
+    const lowerCount = stack.filter((s) => s.beforeLabels).length;
+    const lo = stack[from]!.beforeLabels ? 0 : lowerCount;
+    const hi = stack[from]!.beforeLabels ? lowerCount - 1 : stack.length - 1;
+    return Math.min(hi, Math.max(lo, index));
+  }
+
+  /** Moves a layer to `index` within its band. The user's order then holds for the whole stack. */
+  moveTo(id: string, index: number): void {
+    const stack = this.snapshot;
+    const from = stack.findIndex((s) => s.id === id);
+    if (from < 0) return;
+    const target = this.clampMove(id, index);
+    if (target === from) return;
+    const ids = stack.map((s) => s.id);
+    ids.splice(from, 1);
+    ids.splice(target, 0, id);
+    ids.forEach((x, k) => this.overrides.set(x, { ...this.overrides.get(x), order: k }));
+    this.changed();
+  }
+
+  /** The MapLibre layer id of the basemap's labels (its first symbol layer), or undefined. */
+  labelsId(): string | undefined {
+    return this.labels;
+  }
+
+  /** Sets where `beforeLabels` layers sit. GeoMap calls it on load and after every style load. */
+  setLabelsId(id: string | undefined): void {
+    if (this.labels === id) return;
+    this.labels = id;
+    this.changed();
+  }
+
+  /** Builds the layer with the given `beforeId` and state. */
+  create(id: string, beforeId: string | undefined, state: LayerState): unknown {
+    return this.entries.get(id)?.create({ beforeId, ...state });
   }
 
   subscribe = (fn: () => void): (() => void) => {
@@ -140,7 +243,14 @@ export class LayerRegistry {
   getSnapshot = (): readonly StackItem[] => this.snapshot;
 
   private changed(): void {
-    this.snapshot = computeStack([...this.entries.values()]);
+    const entries = [...this.entries.values()].map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      seq: e.seq,
+      order: this.overrides.get(e.id)?.order ?? e.order,
+      beforeLabels: e.style.beforeLabels,
+    }));
+    this.snapshot = computeStack(entries, this.labels);
     this.listeners.forEach((fn) => fn());
   }
 }
@@ -192,14 +302,16 @@ export function useLayerMeta<T = unknown>(id: string): T | undefined {
 
 /**
  * Register a layer with the enclosing GeoMap for as long as the caller is mounted. When any value
- * in `deps` changes, the map rebuilds the layer from the latest `create`.
+ * in `deps` changes, the map rebuilds the layer from the latest `create`. Changes to `version`,
+ * `meta` or the shared `style` props update the layer in place (no re-registration).
  */
 export function useRegisterLayer(reg: LayerRegistration, deps: readonly unknown[] = []): void {
   const { registry } = useGeoMapContext();
   const latest = useRef(reg);
   latest.current = reg;
-  // Meta is compared by value, so a new object with the same content changes nothing.
+  // Meta and style are compared by value, so a new object with the same content changes nothing.
   const metaKey = reg.meta === undefined ? "" : JSON.stringify(reg.meta);
+  const styleKey = JSON.stringify(reg.style ?? {});
   useEffect(
     () =>
       registry.register({
@@ -208,14 +320,19 @@ export function useRegisterLayer(reg: LayerRegistration, deps: readonly unknown[
         order: reg.order,
         version: latest.current.version,
         meta: latest.current.meta,
+        style: latest.current.style,
         create: (ctx) => latest.current.create(ctx),
       }),
     [registry, reg.id, reg.kind, reg.order],
   );
-  // Version and meta update in place (see `update`); the registration above is not torn down.
+  // Version, meta and style update in place (see `update`); the registration above is not torn down.
   useEffect(() => {
-    registry.update(reg.id, { version: reg.version, meta: metaKey === "" ? undefined : latest.current.meta });
-  }, [registry, reg.id, reg.version, metaKey]);
+    registry.update(reg.id, {
+      version: reg.version,
+      meta: metaKey === "" ? undefined : latest.current.meta,
+      style: latest.current.style,
+    });
+  }, [registry, reg.id, reg.version, metaKey, styleKey]);
   const mounted = useRef(false);
   useEffect(() => {
     // Registration already triggers a build; only later changes need an explicit rebuild.
