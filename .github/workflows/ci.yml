@@ -268,7 +268,7 @@ jobs:
         run: bash server/docker/licence-check.sh "$IMAGE" reports
       - name: SBOM (syft)
         if: steps.paths.outputs.run == 'true'
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE }}
           format: spdx-json
@@ -276,7 +276,9 @@ jobs:
           upload-artifact: false
       - name: Trivy (CRITICAL, unfixed ignored, reasons in .trivyignore)
         if: steps.paths.outputs.run == 'true'
-        uses: aquasecurity/trivy-action@0.28.0
+        # Pinned to the commit of v0.36.0: upstream dropped the unprefixed tags
+        # (0.28.0 no longer resolves) and tags have been rewritten before.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
           severity: CRITICAL
