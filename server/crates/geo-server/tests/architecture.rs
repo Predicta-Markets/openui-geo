@@ -13,10 +13,17 @@ use std::path::{Path, PathBuf};
 const NON_LITERAL_SQLX_ALLOW: &[&str] = &[
     // Registry queries built from fixed column lists.
     "crates/geo-registry/src/lib.rs",
+    // Boundary catalog (OUG-17): SELECT lists from `select_columns()` and the fixed visibility clause.
+    "crates/geo-registry/src/boundary.rs",
+    // Boundary ingest (OUG-17): the generated scratch table name, fixed column names, and the
+    // host-registered code/name/parent fields, checked against the file's columns and quoted by `ident`.
+    "crates/geo-registry/src/boundary_ingest.rs",
     // Test harnesses: CREATE/DROP DATABASE with a generated name.
     "crates/geo-registry/tests/common.rs",
     "crates/geo-server/tests/common/mod.rs",
     "crates/geo-server/tests/migrate.rs",
+    // Test harness: CREATE TABLE in the scratch schema with a generated name.
+    "crates/geo-registry/tests/boundary_ingest.rs",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
