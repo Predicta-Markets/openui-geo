@@ -430,7 +430,6 @@ pub async fn codes(
 /// Rows a tool result carries inline. A join is larger than that stays queryable by its ID.
 pub const TOOL_ROWS: usize = 200;
 
-
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpatialJoinRequest {

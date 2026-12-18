@@ -102,7 +102,7 @@ fn openai_tools_validate_against_the_function_calling_fixture() {
     let schema = fixture();
     let tools = render(Format::OpenAi);
     let list = tools.as_array().unwrap();
-    assert_eq!(list.len(), 5);
+    assert_eq!(list.len(), 6);
     for (i, tool) in list.iter().enumerate() {
         let mut errors = Vec::new();
         validate(&schema, tool, &format!("tools[{i}]"), &mut errors);
