@@ -643,7 +643,12 @@ mod tests {
         assert_eq!(c.pg_connections.len(), 2);
         assert_eq!(c.pg_connections["levdex_ro"].max_age, Some(30));
         assert_eq!(c.pg_connections["other"].max_age, None);
-        assert!(Config::from_lookup(lookup(BASE)).unwrap().pg_connections.is_empty());
+        assert!(
+            Config::from_lookup(lookup(BASE))
+                .unwrap()
+                .pg_connections
+                .is_empty()
+        );
     }
 
     #[test]

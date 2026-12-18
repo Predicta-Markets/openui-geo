@@ -4,24 +4,46 @@
 
 mod common;
 
+use std::io::Read;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{TestDb, exec, json, role_url, router_with_pool, send};
 use geo_server::config::Config;
 use serde_json::{Value, json as j};
 
+fn has(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|w| w == needle.as_bytes())
+}
+
+fn gunzip(b: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    flate2::read::GzDecoder::new(b)
+        .read_to_end(&mut out)
+        .unwrap();
+    out
+}
+
 fn password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
 fn role_name() -> String {
-    format!("geo_pg_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+    format!(
+        "geo_pg_{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
 }
 
 /// A router whose only configured connection is `levdex_ro`, logging in as `url`.
 async fn app_for(db: &TestDb, url: &str) -> geo_server::app::Router {
     let connections = j!({ "levdex_ro": { "url": url, "max_age": 30 } }).to_string();
-    let config: Config = common::config_with(&[("GEO_PG_CONNECTIONS", &connections)]);
+    let config: Config = common::config_with(&[
+        ("GEO_PG_CONNECTIONS", &connections),
+        ("GEO_PUBLIC_URL", "http://geo.test"),
+    ]);
     router_with_pool(
         config,
         db.pool.clone(),
@@ -115,7 +137,10 @@ async fn a_table_registers_with_estimates_and_a_short_brief() {
         .iter()
         .map(|c| c["name"].as_str().unwrap())
         .collect();
-    assert!(cols.contains(&"ward_name") && cols.contains(&"geom"), "{cols:?}");
+    assert!(
+        cols.contains(&"ward_name") && cols.contains(&"geom"),
+        "{cols:?}"
+    );
 
     let id = d["id"].as_str().unwrap();
     let (res, bytes) = send(
@@ -137,7 +162,8 @@ async fn refusals_name_the_problem_and_store_nothing() {
     let (role, pw) = login_role(&db, "SELECT").await;
     let app = app_for(&db, &role_url(&db.url, &role, &pw)).await;
     let t = |extra: Value| {
-        let mut b = j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"});
+        let mut b =
+            j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"});
         b.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -156,11 +182,20 @@ async fn refusals_name_the_problem_and_store_nothing() {
             j!({"source": "postgis", "connection": "levdex_ro"}),
         ),
         ("a system schema", t(j!({"table": "pg_catalog.pg_class"}))),
-        ("information_schema", t(j!({"table": "information_schema.tables"}))),
+        (
+            "information_schema",
+            t(j!({"table": "information_schema.tables"})),
+        ),
         ("a missing table", t(j!({"table": "public.nope"}))),
-        ("a bad identifier", t(j!({"table": "public.live_wards; drop table x"}))),
+        (
+            "a bad identifier",
+            t(j!({"table": "public.live_wards; drop table x"})),
+        ),
         ("max_age zero", t(j!({"max_age": 0}))),
-        ("an unknown source", j!({"source": "duckdb", "connection": "levdex_ro", "table": "public.live_wards"})),
+        (
+            "an unknown source",
+            j!({"source": "duckdb", "connection": "levdex_ro", "table": "public.live_wards"}),
+        ),
     ];
     for (what, body) in cases {
         let (status, v) = register(&app, body).await;
@@ -198,10 +233,11 @@ async fn superuser_and_server_file_roles_are_refused() {
     let db = TestDb::new().await;
     wards_table(&db).await;
     // The admin role of the run. Only meaningful when it is a superuser; the test says so if not.
-    let is_super: bool = sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let is_super: bool =
+        sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     if is_super {
         let app = app_for(&db, &db.url).await;
         let (status, v) = register(
@@ -210,7 +246,12 @@ async fn superuser_and_server_file_roles_are_refused() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
-        assert!(v["error"]["message"].as_str().unwrap().contains("superuser"));
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("superuser")
+        );
     }
 
     let (role, pw) = login_role(&db, "SELECT").await;
@@ -222,7 +263,12 @@ async fn superuser_and_server_file_roles_are_refused() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
-    assert!(v["error"]["message"].as_str().unwrap().contains("server files"));
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("server files")
+    );
     db.drop_db().await;
 }
 
@@ -261,7 +307,13 @@ async fn function_sources_must_have_the_tile_signature_and_be_invoker() {
     wards_table(&db).await;
     let (role, pw) = login_role(&db, "SELECT").await;
     tile_function(&db, "tile_ok", "z int, x int, y int, query json", "").await;
-    tile_function(&db, "tile_definer", "z int, x int, y int, query json", "SECURITY DEFINER").await;
+    tile_function(
+        &db,
+        "tile_definer",
+        "z int, x int, y int, query json",
+        "SECURITY DEFINER",
+    )
+    .await;
     tile_function(&db, "tile_wrong", "z int, x int, y int", "").await;
     exec(
         &db.pool,
@@ -280,9 +332,18 @@ async fn function_sources_must_have_the_tile_signature_and_be_invoker() {
     assert_eq!(d["location"], "public.tile_ok");
     assert_eq!(d["row_count"], Value::Null);
     assert_eq!(d["extent"], Value::Null);
-    assert!(d["schema"]["function"]["signature"].as_str().unwrap().contains("query json"));
+    assert!(
+        d["schema"]["function"]["signature"]
+            .as_str()
+            .unwrap()
+            .contains("query json")
+    );
 
-    for (fname, what) in [("tile_definer", "SECURITY DEFINER"), ("tile_wrong", "signature"), ("nope", "missing")] {
+    for (fname, what) in [
+        ("tile_definer", "SECURITY DEFINER"),
+        ("tile_wrong", "signature"),
+        ("nope", "missing"),
+    ] {
         let (status, v) = register(
             &app,
             j!({"source": "postgis", "connection": "levdex_ro", "function": format!("public.{fname}")}),
@@ -290,8 +351,195 @@ async fn function_sources_must_have_the_tile_signature_and_be_invoker() {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {v}");
         if what == "SECURITY DEFINER" {
-            assert!(v["error"]["message"].as_str().unwrap().contains("SECURITY DEFINER"));
+            assert!(
+                v["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("SECURITY DEFINER")
+            );
         }
     }
+    db.drop_db().await;
+}
+
+/// Tile coordinates over the fixture wards (z 8, the same tile as the geo_data tests).
+const TILE: &str = "8/154/128";
+
+#[tokio::test]
+async fn table_tiles_cache_headers_and_guarded_queries_run_on_the_connection() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let app = app_for(&db, &role_url(&db.url, &role, &pw)).await;
+    let (status, d) = register(
+        &app,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+
+    // Tiles: the connection's default max_age (30) is the cache age; the MVT has the live features.
+    let (res, body) = send(
+        &app,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(res.headers()["cache-control"], "private, max-age=30");
+    let mvt = gunzip(&body);
+    assert!(has(&mvt, "Live one"), "tile carries the table's rows");
+    let (res, body) = send(
+        &app,
+        common::get_with_token(&format!("/v1/tiles/{id}.json"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["cache-control"], "private, max-age=30");
+    assert_eq!(json(&body)["vector_layers"][0]["id"], "live_wards");
+
+    // A dataset max_age overrides the connection default.
+    let (status, d2) = register(
+        &app,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards", "max_age": 120}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d2}");
+    assert_eq!(d2["max_age"], 120);
+    let id2 = d2["id"].as_str().unwrap();
+    let (res, _) = send(
+        &app,
+        common::get_with_token(&format!("/v1/tiles/{id2}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.headers()["cache-control"], "private, max-age=120");
+
+    // Guarded query: the registered table answers, through the dataset ID only.
+    let (res, body) = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/query")
+            .header("authorization", "Bearer tok-levdex")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                j!({"sql": format!("SELECT ward_name FROM {id} ORDER BY id"), "format": "json"})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let rows = json(&body);
+    assert_eq!(rows["row_count"], 3, "{rows}");
+    assert_eq!(rows["rows"][0]["ward_name"], "Live one");
+
+    // Not a registered dataset, and not a table name: both refused.
+    for sql in [
+        "SELECT * FROM ds_nope".to_string(),
+        "SELECT * FROM public.live_wards".to_string(),
+        format!("SELECT * FROM {id}, public.live_wards"),
+    ] {
+        let (res, body) = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/v1/query")
+                .header("authorization", "Bearer tok-levdex")
+                .header("content-type", "application/json")
+                .body(Body::from(j!({"sql": sql, "format": "json"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            res.status().is_client_error(),
+            "{sql}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+
+    // A tile function is served as tiles, never queried.
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn function_tiles_are_served_and_not_queried() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    exec(
+        &db.pool,
+        "CREATE FUNCTION public.tile_live(z int, x int, y int, query json) RETURNS bytea LANGUAGE sql STABLE AS $$ \
+           SELECT COALESCE(ST_AsMVT(q, 'live_fn', 4096, 'geom'), ''::bytea) FROM ( \
+             SELECT ST_AsMVTGeom(ST_Transform(t.geom, 3857), ST_TileEnvelope($1, $2, $3), 4096, 64, true) AS geom, t.ward_name \
+             FROM public.live_wards t \
+             WHERE t.geom && ST_Transform(ST_TileEnvelope($1, $2, $3), 4326)) q \
+           WHERE q.geom IS NOT NULL $$",
+    )
+    .await;
+    let app = app_for(&db, &role_url(&db.url, &role, &pw)).await;
+    let (status, d) = register(
+        &app,
+        j!({"source": "postgis", "connection": "levdex_ro", "function": "public.tile_live"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+
+    let (res, body) = send(
+        &app,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(res.headers()["cache-control"], "private, max-age=30");
+    let mvt = gunzip(&body);
+    assert!(has(&mvt, "live_fn"), "the function's layer is in the tile");
+    assert!(has(&mvt, "Live one"));
+
+    let (res, _) = send(
+        &app,
+        common::get_with_token(&format!("/v1/tiles/{id}/1/0/0"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT, "an empty tile is 204");
+
+    let (res, body) = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/query")
+            .header("authorization", "Bearer tok-levdex")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                j!({"sql": format!("SELECT * FROM {id}")}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let v = json(&body);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("served as tiles, not queried"),
+        "{v}"
+    );
     db.drop_db().await;
 }
