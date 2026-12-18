@@ -35,6 +35,7 @@ function show(
 }
 
 const diverging: VectorLayerMeta = {
+  kind: "vector",
   colorBy: "change_pct",
   scale: numericScale("diverging", { breaks: [-20, -5, 0, 15, 30] }),
   projected: false,
@@ -70,6 +71,7 @@ describe("MapLegend", () => {
 
   it("names the category labels for a categorical scale", () => {
     const meta: VectorLayerMeta = {
+      kind: "vector",
       colorBy: "landuse",
       scale: categoricalScale(["Farmland", "Water"]),
       projected: false,

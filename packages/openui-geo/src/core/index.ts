@@ -11,6 +11,7 @@ export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
 export { GeoMap, type GeoMapProps } from "./GeoMap";
 export { VectorLayer, type VectorLayerProps, type VectorLayerMeta } from "./VectorLayer";
+export { RasterLayer, type RasterLayerProps, type RasterLayerMeta, type LayerMeta } from "./RasterLayer";
 export { MapLegend, type MapLegendProps } from "./MapLegend";
 export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
 export type { ScaleKind, Scale } from "./scale";

@@ -28,6 +28,39 @@ describe("geo client", () => {
     expect(tj.tiles[0]).toBe(tiles[0]);
   });
 
+  it("sends raster params in the TileJSON URL", async () => {
+    const f = vi.fn(async () => jsonRes({ tiles: ["t"] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.getTileJson("ds_rain", { colormap: "blues", rescale: "0,100", expression: "(b2-b1)/(b2+b1)" });
+    const [url] = f.mock.calls[0] as unknown as [string];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe("/v1/tiles/ds_rain.json");
+    expect(parsed.searchParams.get("colormap")).toBe("blues");
+    expect(parsed.searchParams.get("rescale")).toBe("0,100");
+    expect(parsed.searchParams.get("expression")).toBe("(b2-b1)/(b2+b1)");
+  });
+
+  it("keeps two layers on one COG with different params in separate cache entries", async () => {
+    const f = vi.fn(async (input: string) => jsonRes({ tiles: [input] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const blues = await c.getTileJson("ds_rain", { colormap: "blues", rescale: "0,100" });
+    const viridis = await c.getTileJson("ds_rain", { colormap: "viridis", rescale: "0,100" });
+    const again = await c.getTileJson("ds_rain", { colormap: "blues", rescale: "0,100" });
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(blues.tiles[0]).toContain("colormap=blues");
+    expect(viridis.tiles[0]).toContain("colormap=viridis");
+    expect(again).toBe(blues);
+  });
+
+  it("requests the bare path when no params are given, as before", async () => {
+    const f = vi.fn(async () => jsonRes({ tiles: ["t"] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.getTileJson("ds_rain");
+    await c.getTileJson("ds_rain", {});
+    expect(f).toHaveBeenCalledTimes(1);
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("http://x/v1/tiles/ds_rain.json");
+  });
+
   it("caches the TileJSON per dataset", async () => {
     const f = vi.fn(async () => jsonRes({ tiles: ["t"] }));
     const c = createGeoClient({ endpoint: "http://x", fetch: f as never });

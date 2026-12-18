@@ -44,6 +44,8 @@ export interface VectorLayerProps extends LayerOptions {
  * areas without a value, so VectorLayer leaves it unset (a follow-up).
  */
 export interface VectorLayerMeta {
+  /** Discriminator shared with RasterLayerMeta: a legend reads it to pick its layout. */
+  kind: "vector";
   colorBy: string;
   scale: Scale;
   projected: boolean;
@@ -162,7 +164,7 @@ export function VectorLayer(props: VectorLayerProps) {
       ])
     : "pending";
   const meta: VectorLayerMeta | undefined = bundle
-    ? { colorBy: props.colorBy, scale: bundle.scale, projected }
+    ? { kind: "vector", colorBy: props.colorBy, scale: bundle.scale, projected }
     : undefined;
 
   // The registration reads the latest bundle and props when GeoMap asks for the layer.
