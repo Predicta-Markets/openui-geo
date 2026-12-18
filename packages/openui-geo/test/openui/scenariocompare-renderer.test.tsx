@@ -12,6 +12,9 @@ const fake = vi.hoisted(() => {
     sources = new Set<string>();
     center = { lng: 0, lat: 20 };
     zoom = 2;
+    // GeoMap turns rotation off on maps with a controlled view, as ScenarioCompare's are.
+    touchZoomRotate = { disableRotation() {} };
+    keyboard = { disableRotation() {} };
     constructor() {
       maps.push(this);
     }
