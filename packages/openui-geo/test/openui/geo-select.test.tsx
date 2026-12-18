@@ -12,6 +12,10 @@ vi.mock("maplibre-gl", () => ({
     addControl = vi.fn();
     remove = vi.fn();
     getLayer = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
     once = vi.fn();
   },
 }));
