@@ -16,6 +16,8 @@ import { resolveBasemap } from "./basemaps";
 import { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 import { MapLoading } from "./MapLoading";
 import { GeoMapContext, LayerRegistry } from "./layer-registry";
+import type { StackItem } from "./layer-stack";
+import { DEFAULT_STATE, drawnLayers, restyle, sameState, styleLayers, zoomInRange, type DrawnLayer, type LayerState } from "./layer-style";
 
 /** Turns a thrown render error in one layer into that layer's error status. */
 class LayerBoundary extends Component<
@@ -36,6 +38,78 @@ class LayerBoundary extends Component<
   render() {
     return this.state.failed ? null : this.props.children;
   }
+}
+
+/** What GeoMap drew for one MapLibre registration, so it can update or remove exactly that. */
+interface Owned {
+  version: string | undefined;
+  /** The MapLibre layer this one is drawn under, or undefined for the top. */
+  beforeId: string | undefined;
+  layerIds: string[];
+  sourceIds: string[];
+  /** Each drawn layer's opacity property and base value, to change its state without a rebuild. */
+  layers: DrawnLayer[];
+  /** The state the layers were last drawn with. */
+  applied: LayerState;
+}
+
+interface Bundle {
+  sources: Record<string, unknown>;
+  layers: maplibregl.LayerSpecification[];
+}
+
+/** A registration may return a bundle, or one MapLibre layer spec (the original shape). */
+function asBundle(made: unknown): Bundle {
+  if (!made) return { sources: {}, layers: [] };
+  const m = made as Partial<Bundle>;
+  if (Array.isArray(m.layers)) return { sources: m.sources ?? {}, layers: m.layers };
+  return { sources: {}, layers: [made as maplibregl.LayerSpecification] };
+}
+
+function removeOwned(map: maplibregl.Map, rec: Owned): void {
+  for (const id of [...rec.layerIds].reverse()) if (map.getLayer(id)) map.removeLayer(id);
+  for (const id of rec.sourceIds) if (map.getSource(id)) map.removeSource(id);
+}
+
+/** The first drawn MapLibre layer above `stack[j]`, if one is drawn (not in error, not loading). */
+function drawnAt(stack: readonly StackItem[], j: number, records: Map<string, Owned>, map: maplibregl.Map): string | undefined {
+  const item = stack[j];
+  if (!item || item.kind !== "maplibre") return undefined;
+  const first = records.get(item.id)?.layerIds[0];
+  return first && map.getLayer(first) ? first : undefined;
+}
+
+/**
+ * The MapLibre layer that stack item `i` is drawn under. A lower-band item (beforeLabels) stays in
+ * the lower band: the first drawn layer above it there, else the basemap labels, else (with no
+ * labels in the style) the bottom of the upper band. An upper-band item uses the whole stack.
+ * Undefined means the top of the map.
+ */
+function resolveBefore(
+  stack: readonly StackItem[],
+  i: number,
+  records: Map<string, Owned>,
+  map: maplibregl.Map,
+  labelsId: string | undefined,
+): string | undefined {
+  if (stack[i]!.beforeLabels) {
+    for (let j = i + 1; j < stack.length && stack[j]!.beforeLabels; j++) {
+      const drawn = drawnAt(stack, j, records, map);
+      if (drawn) return drawn;
+    }
+    if (labelsId && map.getLayer(labelsId)) return labelsId;
+  }
+  for (let j = i + 1; j < stack.length; j++) {
+    const drawn = drawnAt(stack, j, records, map);
+    if (drawn) return drawn;
+  }
+  return undefined;
+}
+
+/** The first symbol layer of the basemap style, which is where `beforeLabels` layers go. */
+function firstSymbolLayer(map: maplibregl.Map): string | undefined {
+  const layers = (map.getStyle?.() as { layers?: { id: string; type: string }[] } | undefined)?.layers ?? [];
+  return layers.find((l) => l.type === "symbol")?.id;
 }
 
 function childName(child: ReactNode): string {
@@ -98,6 +172,7 @@ export function GeoMap({
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const registry = useMemo(() => new LayerRegistry(), []);
+  const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
   const [idle, setIdle] = useState(false);
   const initial = useRef({ center, zoom, style: resolveBasemap(basemap) });
@@ -117,13 +192,15 @@ export function GeoMap({
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;
     m.once("idle", () => setIdle(true));
+    // Where `beforeLabels` layers go. Looked up on every style load, before the layers are redrawn.
+    m.on("style.load", () => registry.setLabelsId(firstSymbolLayer(m)));
     setMap(m);
     return () => {
       overlayRef.current = null;
       setMap(null);
       m.remove();
     };
-  }, []);
+  }, [registry]);
 
   const firstView = useRef(true);
   useEffect(() => {
@@ -135,23 +212,114 @@ export function GeoMap({
     map.jumpTo({ center, zoom });
   }, [map, center[0], center[1], zoom]);
 
+  // setStyle removes every custom layer and source. They are drawn again once the new style loads.
   const appliedStyle = useRef(initial.current.style);
+  const styleLoading = useRef(false);
   useEffect(() => {
     if (!map || style === appliedStyle.current) return;
     appliedStyle.current = style;
+    styleLoading.current = true;
     map.setStyle(style);
-  }, [map, style]);
+    map.once("style.load", () => {
+      styleLoading.current = false;
+      registry.refresh();
+    });
+  }, [map, style, registry]);
 
-  // Push the shared stack to MapLibre and deck.
+  // Push the shared stack to MapLibre and deck. A MapLibre registration is rebuilt only when its
+  // `version` changes; a stack change moves its layers; an error or leaving the stack removes them.
   useEffect(() => {
     if (!map) return;
+    const records = owned.current;
     const apply = () => {
+      if (styleLoading.current) return;
+      const stack = registry.stack();
+      const statuses = registry.statuses();
+      const labelsId = registry.labelsId();
+      const live = new Set(stack.map((s) => s.id));
+      for (const [id, rec] of records) {
+        if (!live.has(id)) {
+          removeOwned(map, rec);
+          records.delete(id);
+        }
+      }
+      // Top to bottom, so every layer a lower one is drawn under already exists.
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const item = stack[i]!;
+        if (item.kind !== "maplibre") continue;
+        const rec = records.get(item.id);
+        if (statuses.get(item.id)?.status === "error") {
+          if (rec) removeOwned(map, rec);
+          records.delete(item.id);
+          continue;
+        }
+        const before = resolveBefore(stack, i, records, map, labelsId);
+        const state = registry.effective(item.id) ?? DEFAULT_STATE;
+        const version = registry.entry(item.id)?.version;
+        // Drawn already at this version, and still on the map (a style change removes them).
+        const intact =
+          !!rec &&
+          rec.layerIds.every((id) => map.getLayer(id)) &&
+          rec.sourceIds.every((id) => map.getSource(id));
+        if (rec && version !== undefined && rec.version === version && intact) {
+          if (rec.beforeId !== before) {
+            for (const id of rec.layerIds) map.moveLayer(id, before);
+            rec.beforeId = before;
+          }
+          // A toggle or fade changes the drawn layers in place; no source or layer is rebuilt.
+          if (!sameState(rec.applied, state)) {
+            restyle(map, rec.layers, state);
+            rec.applied = state;
+          }
+          continue;
+        }
+        let bundle: Bundle;
+        try {
+          bundle = asBundle(registry.create(item.id, before, state));
+        } catch (e) {
+          if (rec) removeOwned(map, rec);
+          records.delete(item.id);
+          registry.setStatus(item.id, {
+            status: "error",
+            component: item.id,
+            error: { code: "layer_failed", message: e instanceof Error ? e.message : String(e) },
+          });
+          continue;
+        }
+        if (rec) removeOwned(map, rec);
+        const sourceIds = Object.keys(bundle.sources);
+        for (const id of sourceIds) {
+          if (map.getSource(id)) map.removeSource(id);
+          map.addSource(id, bundle.sources[id] as maplibregl.SourceSpecification);
+        }
+        // The shared state goes into the spec, so a first draw or a rebuild shows it too.
+        const styled = styleLayers(bundle.layers, state);
+        for (const layer of styled) {
+          if (map.getLayer(layer.id)) map.removeLayer(layer.id);
+          map.addLayer(layer, before);
+        }
+        records.set(item.id, {
+          version,
+          beforeId: before,
+          layerIds: styled.map((l) => l.id),
+          sourceIds,
+          layers: drawnLayers(bundle.layers),
+          applied: state,
+        });
+      }
       const deckLayers: unknown[] = [];
-      for (const item of registry.stack()) {
-        if (registry.statuses().get(item.id)?.status === "error") continue;
+      // deck.gl has no zoom range, so the zoom check is made here and passed as `visible`.
+      const zoom = map.getZoom();
+      for (let i = 0; i < stack.length; i++) {
+        const item = stack[i]!;
+        if (item.kind !== "deck" || statuses.get(item.id)?.status === "error") continue;
+        const state = registry.effective(item.id) ?? DEFAULT_STATE;
         let made: unknown;
         try {
-          made = registry.create(item.id, item.beforeId);
+          made = registry.create(item.id, resolveBefore(stack, i, records, map, labelsId), {
+            ...state,
+            visible: state.visible && zoomInRange(zoom, state),
+          });
         } catch (e) {
           registry.setStatus(item.id, {
             status: "error",
@@ -160,20 +328,18 @@ export function GeoMap({
           });
           continue;
         }
-        if (item.kind === "deck") {
-          deckLayers.push(made);
-        } else if (made) {
-          if (map.getLayer(item.id)) map.removeLayer(item.id);
-          map.addLayer(
-            made as maplibregl.LayerSpecification,
-            item.beforeId && map.getLayer(item.beforeId) ? item.beforeId : undefined,
-          );
-        }
+        if (made) deckLayers.push(made);
       }
       overlayRef.current?.setProps({ layers: deckLayers as never[] });
     };
     apply();
-    return registry.subscribe(apply);
+    const onZoom = () => apply();
+    map.on("zoomend", onZoom);
+    const unsubscribe = registry.subscribe(apply);
+    return () => {
+      unsubscribe();
+      map.off("zoomend", onZoom);
+    };
   }, [map, registry]);
 
   const ctx = useMemo(() => ({ registry, map }), [registry, map]);

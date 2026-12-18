@@ -1,20 +1,47 @@
 import { tableFromArrays, tableToIPC } from "apache-arrow";
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { decodeArrow } from "./arrow";
 import { createGeoClient } from "./client";
 import { GeoError } from "./errors";
+import { datasetSql, queryBody } from "./query-contract";
 import { datasetRowsSql } from "./sql";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+
+vi.mock("./arrow", async (orig) => {
+  const m = await orig<typeof import("./arrow")>();
+  return { ...m, decodeArrow: vi.fn(m.decodeArrow) };
+});
 
 // Vitest runs from the package directory (pnpm -C packages/openui-geo).
 const top5 = JSON.parse(
-  readFileSync(resolve(process.cwd(), "../../testdata/rows/ward_top5_rows.json"), "utf8"),
+  readFileSync(join(process.cwd(), "../../testdata/rows/ward_top5_rows.json"), "utf8"),
 ) as { rows: unknown[] };
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("geo client", () => {
+  it("fetches the TileJSON with the bearer token and passes its tiles through unchanged", async () => {
+    const tiles = ["https://tiles.example.test/v1/tiles/ds_wards/{z}/{x}/{y}?exp=1&host=h&sig=s"];
+    const f = vi.fn(async () => jsonRes({ tiles, vector_layers: [{ id: "wards", fields: {} }] }));
+    const c = createGeoClient({ endpoint: "http://x/", token: "t1", fetch: f as never });
+    const tj = await c.getTileJson("ds_wards");
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/v1/tiles/ds_wards.json");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer t1");
+    expect(tj.tiles).toEqual(tiles);
+    expect(tj.tiles[0]).toBe(tiles[0]);
+  });
+
+  it("caches the TileJSON per dataset", async () => {
+    const f = vi.fn(async () => jsonRes({ tiles: ["t"] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.getTileJson("ds_a");
+    await c.getTileJson("ds_a");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the bearer token and trims the endpoint slash", async () => {
     const f = vi.fn(async () => jsonRes({ id: "d1" }));
     const c = createGeoClient({ endpoint: "http://x/", token: "t1", fetch: f as never });
@@ -71,7 +98,7 @@ describe("geo client", () => {
     expect(Array.from(cols.a ?? [])).toEqual([1, 2, 3]);
     expect(Array.from(cols.b ?? [])).toEqual([4, 5, 6]);
     const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect(JSON.parse(init.body as string)).toEqual({ sql: "select a, b from t", datasets: ["t"] });
+    expect(JSON.parse(init.body as string)).toEqual({ sql: "select a, b from t", datasets: ["t"], format: "arrow" });
   });
 
   it("passes JSON query results through", async () => {
@@ -93,6 +120,68 @@ describe("geo client", () => {
     const c = createGeoClient({ endpoint: "http://x/", fetch: f as never });
     expect(c.tileJsonUrl("d 1")).toBe("http://x/v1/tiles/d%201.json");
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it("sends format arrow and leaves out an empty datasets list", async () => {
+    const f = vi.fn(async () => jsonRes({ ok: 1 }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.query("select 1", []);
+    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body).toEqual({ sql: "select 1", format: "arrow" });
+    expect(body).not.toHaveProperty("datasets");
+  });
+
+  it("builds the exact SQL for a dataset ID and sends only that ID in datasets", async () => {
+    const sql = datasetSql("ds_stages_sample");
+    expect(sql).toBe("SELECT * FROM ds_stages_sample");
+    const f = vi.fn(async () => jsonRes({}));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.query(sql, ["ds_stages_sample"]);
+    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body).toEqual({ sql: "SELECT * FROM ds_stages_sample", datasets: ["ds_stages_sample"], format: "arrow" });
+  });
+
+  it("omits datasets for a raw query, and keeps the limit", () => {
+    expect(queryBody("SELECT 1", undefined, 50)).toEqual({ sql: "SELECT 1", format: "arrow", limit: 50 });
+  });
+
+  it("decodes point queries from the fixture without calling decodeArrow", async () => {
+    vi.mocked(decodeArrow).mockClear();
+    const bytes = readFileSync(join(__dirname, "..", "..", "..", "..", "testdata", "stages_sample.arrow"));
+    const f = vi.fn(
+      async () =>
+        new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } }),
+    );
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const pd = await c.queryPoints("SELECT * FROM ds_stages_sample", ["ds_stages_sample"], {
+      numericColumns: ["registrations"],
+    });
+    expect(pd.length).toBe(500);
+    expect(pd.positions).toBeInstanceOf(Float64Array);
+    expect(decodeArrow).not.toHaveBeenCalled();
+    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body).toEqual({ sql: "SELECT * FROM ds_stages_sample", datasets: ["ds_stages_sample"], format: "arrow" });
+  });
+
+  it("reads a points query for the same SQL once from the cache", async () => {
+    const bytes = readFileSync(join(__dirname, "..", "..", "..", "..", "testdata", "stages_sample.arrow"));
+    const f = vi.fn(async () => new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await Promise.all([c.queryPoints("select 1", undefined), c.queryPoints("select  1;", [])]);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a point query answered with JSON", async () => {
+    const c = createGeoClient({ endpoint: "http://x", fetch: (async () => jsonRes({ rows: 1 })) as never });
+    await expect(c.queryPoints("select 1", undefined)).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("passes query_rejected and dataset_forbidden through as server codes", async () => {
+    const c = createGeoClient({
+      endpoint: "http://x",
+      fetch: (async () => jsonRes({ error: { code: "dataset_forbidden", message: "no" } }, 403)) as never,
+    });
+    await expect(c.queryPoints("SELECT * FROM ds_x", ["ds_x"])).rejects.toMatchObject({ code: "dataset_forbidden" });
   });
 });
 

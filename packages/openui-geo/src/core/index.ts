@@ -3,19 +3,36 @@ export * from "./api-types";
 export { GeoError, readableError, QUERY_ERROR_MESSAGES } from "./errors";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
-export { useDataset, useLayerData, useQuery, useRows, type AsyncState, type RowsSource, type Status } from "./hooks";
+export {
+  useDataset,
+  useLayerData,
+  useQuery,
+  useRows,
+  usePointQuery,
+  useTileJson,
+  type AsyncState,
+  type RowsSource,
+  type Status,
+} from "./hooks";
 export { GeoAnswer, useFeatureInteraction, type GeoSelectParams, type SelectExtra } from "./interaction";
 export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from "./sql";
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
+export { PointLayer, type PointLayerProps } from "./PointLayer";
+export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
 export { GeoMap, type GeoMapProps } from "./GeoMap";
+export { VectorLayer, type VectorLayerProps, type VectorLayerMeta } from "./VectorLayer";
+export { MapLegend, type MapLegendProps } from "./MapLegend";
+export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
+export type { ScaleKind, Scale } from "./scale";
 export { BASEMAP_NAMES, BASEMAP_STYLES, resolveBasemap, type BasemapName } from "./basemaps";
 export { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
 export {
   LayerRegistry,
   useGeoMap,
   useGeoMapLayers,
+  useLayerMeta,
   useLayerStatuses,
   useRegisterLayer,
   useReportLayerStatus,

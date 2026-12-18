@@ -4,11 +4,15 @@ import {
   GeoAnswer,
   GeoMap,
   GeoProvider,
+  PointLayer,
   useFeatureInteraction,
   useLayerData,
   useRegisterLayer,
   type GeoSelectParams,
 } from "@predicta-markets/openui-geo/core";
+// Recorded Arrow responses from testdata/ (the shape /v1/query returns). Served to the points view below.
+import stagesArrow from "../../../testdata/stages_sample.arrow?url";
+import stagesWhereArrow from "../../../testdata/stages_sample_where_registrations_gt_100.arrow?url";
 
 // Minimal QA views for the loading and error states (OUG-11), and the FeatureTable answer (OUG-22).
 // The full canned fixtures are OUG-14. The layers below are local to this host app; they are not
@@ -35,6 +39,15 @@ const mockFetch: typeof fetch = async (input) => {
     return json(404, { error: { code: "dataset_not_found", message: "Dataset not found: missing-ds" } });
   }
   return json(404, { error: { code: "not_found", message: "Not found" } });
+};
+
+/** Answers /v1/query from the recorded fixtures: a dataset read, or the WHERE subset. */
+const pointsFetch: typeof fetch = async (input, init) => {
+  if (!String(input).endsWith("/v1/query")) return mockFetch(input, init);
+  const sql = String((JSON.parse(String(init?.body ?? "{}")) as { sql?: string }).sql ?? "");
+  const file = sql.includes("registrations > 100") ? stagesWhereArrow : stagesArrow;
+  const bytes = await (await fetch(file)).arrayBuffer();
+  return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
 };
 
 const neverFetch: typeof fetch = () => new Promise<Response>(() => {});
@@ -108,6 +121,33 @@ function App() {
               ]}
             />
           </GeoAnswer>
+        </GeoProvider>
+      </div>
+    );
+  }
+
+  if (state === "points") {
+    return (
+      <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={pointsFetch}>
+          <GeoMap basemap="minimal" height={420}>
+            <PointLayer
+              id="stages"
+              dataset="ds_stages_sample"
+              radiusBy="registrations"
+              colorBy="registrations"
+              tooltip={["stage_id", "registrations"]}
+            />
+          </GeoMap>
+          <div style={{ height: 16 }} />
+          <GeoMap basemap="minimal" height={420}>
+            <PointLayer
+              id="busy"
+              query="SELECT * FROM ds_stages_sample WHERE registrations > 100"
+              radiusBy="registrations"
+              tooltip={["stage_id", "registrations"]}
+            />
+          </GeoMap>
         </GeoProvider>
       </div>
     );

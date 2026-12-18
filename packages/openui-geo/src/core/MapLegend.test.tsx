@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeAll, describe, expect, it } from "vitest";
+import { LayerRegistry, GeoMapContext } from "./layer-registry";
+import { ATTRIBUTION_HEIGHT, LEGEND_BOTTOM, MapLegend } from "./MapLegend";
+import { categoricalScale, numericScale } from "./scale";
+import type { VectorLayerMeta } from "./VectorLayer";
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+/** Renders a legend against a registry that holds the given layer metas (no map needed). */
+function show(
+  legend: { title?: string; layer: string; units?: string },
+  layers: Record<string, unknown>,
+): HTMLElement {
+  const registry = new LayerRegistry();
+  for (const [id, meta] of Object.entries(layers)) {
+    registry.register({ id, kind: "maplibre", create: () => null, meta });
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  act(() => {
+    createRoot(host).render(
+      createElement(
+        GeoMapContext.Provider,
+        { value: { registry, map: null } },
+        createElement(MapLegend, { title: "Change", ...legend }),
+      ),
+    );
+  });
+  return host;
+}
+
+const diverging: VectorLayerMeta = {
+  colorBy: "change_pct",
+  scale: numericScale("diverging", { breaks: [-20, -5, 0, 15, 30] }),
+  projected: false,
+};
+
+describe("MapLegend", () => {
+  it("labels a diverging scale with signs and a real minus, units on the first and last label", () => {
+    const h = show({ layer: "change", units: "%" }, { change: diverging });
+    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["−20%", "−5", "0", "+15", "+30%"]));
+  });
+
+  it("shows units only when they are set", () => {
+    const without = show({ layer: "change" }, { change: diverging });
+    expect(without.textContent).not.toContain("%");
+    const withUnits = show({ layer: "change", units: "%" }, { change: diverging });
+    expect(withUnits.textContent).toContain("%");
+  });
+
+  it("shows the Projected key only when the layer's data is projected", () => {
+    const observed = show({ layer: "change" }, { change: diverging });
+    expect(observed.textContent).not.toContain("Projected values");
+    const projected = show({ layer: "change" }, { change: { ...diverging, projected: true } });
+    expect(projected.textContent).toContain("Projected values");
+    const dashed = [...projected.querySelectorAll<HTMLElement>("span")].find((s) => s.style.borderStyle === "dashed");
+    expect(dashed).toBeDefined();
+  });
+
+  it("shows the No data row only when the layer reports one", () => {
+    expect(show({ layer: "change" }, { change: diverging }).textContent).not.toContain("No data");
+    expect(show({ layer: "change" }, { change: { ...diverging, hasNoData: true } }).textContent).toContain("No data");
+  });
+
+  it("names the category labels for a categorical scale", () => {
+    const meta: VectorLayerMeta = {
+      colorBy: "landuse",
+      scale: categoricalScale(["Farmland", "Water"]),
+      projected: false,
+    };
+    const h = show({ layer: "landuse" }, { landuse: meta });
+    expect(h.textContent).toContain("Farmland");
+    expect(h.textContent).toContain("Water");
+  });
+
+  it("says so when the layer is not on the stack", () => {
+    const h = show({ layer: "nope" }, { change: diverging });
+    expect(h.textContent).toContain('No layer called "nope".');
+  });
+
+  it("draws nothing while the layer is on the stack but its meta has not arrived", () => {
+    const h = show({ layer: "change" }, { change: undefined });
+    expect(h.querySelector('[role="region"]')).toBeNull();
+  });
+
+  it("clears the attribution button in the bottom-right corner", () => {
+    expect(LEGEND_BOTTOM).toBeGreaterThanOrEqual(ATTRIBUTION_HEIGHT + 8);
+  });
+
+  it("renders the card with the title as its accessible name", () => {
+    const h = show({ layer: "change" }, { change: diverging });
+    expect(h.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("Change");
+  });
+});
