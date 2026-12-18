@@ -12,6 +12,10 @@ vi.mock("maplibre-gl", () => ({
     addControl = vi.fn();
     remove = vi.fn();
     getLayer = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
     once = vi.fn();
   },
 }));
@@ -38,10 +42,18 @@ const Table = defineComponent({
   description: "table",
   component: () => null,
 });
+// A layer with an id, as VectorLayer and PointLayer have, so the duplicate-id check has something to read.
+const IdLayer = defineComponent({
+  name: "IdLayer",
+  props: z.object({ id: z.string(), dataset: z.string() }),
+  description: "layer with id",
+  component: () => null,
+});
 registerGeoChild(Layer, "layer");
+registerGeoChild(IdLayer, "layer");
 registerGeoChild(Control, "control");
 const GeoMap = defineGeoMap();
-const library = createLibrary({ components: [GeoMap, Layer, Control, Table], root: "GeoMap" });
+const library = createLibrary({ components: [GeoMap, Layer, IdLayer, Control, Table], root: "GeoMap" });
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,5 +121,19 @@ describe("GeoMap schema", () => {
 
   it("keeps the placeholder out of the contract", () => {
     expect(JSON.stringify(library.toJSONSchema())).not.toContain("GeoChildPlaceholder");
+  });
+
+  it("rejects two layers that share an id and names it", () => {
+    const errs = errorsFor(
+      `a = IdLayer("same", "ds_wards")\nb = IdLayer("same", "ds_wards")\nroot = GeoMap([0, 0], 2, "light", [a, b])`,
+    );
+    expect(errs.join(" ")).toContain('Two layers share the id "same"');
+  });
+
+  it("accepts layers with different ids", () => {
+    const errs = errorsFor(
+      `a = IdLayer("one", "ds_wards")\nb = IdLayer("two", "ds_wards")\nroot = GeoMap([0, 0], 2, "light", [a, b])`,
+    );
+    expect(errs).toEqual([]);
   });
 });
