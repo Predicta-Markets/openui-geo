@@ -7,6 +7,7 @@ import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
 import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
+import { RasterLayer } from "./RasterLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
 import { registerGeoChild } from "./children";
@@ -22,6 +23,7 @@ registerGeoChild(PointLayerDefinition, "layer");
 export const geoComponents: DefinedComponent<any>[] = [
   defineGeoMap(),
   VectorLayer,
+  RasterLayer,
   PointLayerDefinition,
   MapLegend,
   LayerControl,
