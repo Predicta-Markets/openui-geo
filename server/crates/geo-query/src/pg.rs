@@ -20,6 +20,38 @@ use crate::guard::Validated;
 
 pub const SCHEMA: &str = "geo_data";
 
+/// Which role a PostGIS transaction runs as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Legacy `geo_data` datasets on the app's pool: `SET LOCAL ROLE geo_query_ro` (migration 0004).
+    GeoQueryRo,
+    /// A live source (OUG-23): the connection's own login role is the read-only role, so no
+    /// `SET ROLE` runs. Its privileges are checked at registration.
+    Login,
+}
+
+/// Parse a live source's `location`, written by registration as `schema.table` (OUG-23). The
+/// identifiers were checked then; they are checked again here before they are quoted.
+pub fn parse_table(location: &str) -> Result<(String, String), QueryError> {
+    let ok = |s: &str| {
+        let mut c = s.chars();
+        matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+            && s.len() <= 63
+            && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    };
+    let bad = || {
+        QueryError::DatasetUnsupportedLocation(format!(
+            "A PostGIS location must look like schema.table, got {location:?}."
+        ))
+    };
+    let (s, t) = location.split_once('.').ok_or_else(bad)?;
+    let lower = s.to_ascii_lowercase();
+    if !ok(s) || !ok(t) || lower.starts_with("pg_") || lower == "information_schema" {
+        return Err(bad());
+    }
+    Ok((s.to_string(), t.to_string()))
+}
+
 /// Parse a registry `location` of a postgis dataset: `geo_data.<table>`.
 pub fn parse_location(location: &str) -> Result<(String, String), QueryError> {
     let ok = |s: &str| {
@@ -61,13 +93,15 @@ fn map_err(e: sqlx::Error, timeout_ms: u64) -> QueryError {
 async fn begin<'a>(
     pool: &'a PgPool,
     timeout_ms: u64,
+    role: Role,
 ) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, QueryError> {
     let mut tx = pool.begin().await.map_err(|e| map_err(e, timeout_ms))?;
-    for sql in [
-        "SET TRANSACTION READ ONLY".to_string(),
-        "SET LOCAL ROLE geo_query_ro".to_string(),
-        format!("SET LOCAL statement_timeout = {timeout_ms}"),
-    ] {
+    let mut stmts = vec!["SET TRANSACTION READ ONLY".to_string()];
+    if role == Role::GeoQueryRo {
+        stmts.push("SET LOCAL ROLE geo_query_ro".to_string());
+    }
+    stmts.push(format!("SET LOCAL statement_timeout = {timeout_ms}"));
+    for sql in stmts {
         sqlx::query(&sql)
             .execute(&mut *tx)
             .await
@@ -83,6 +117,7 @@ pub async fn run(
     max_rows: u32,
     mut validated: Validated,
     mapping: &HashMap<String, (String, String)>,
+    role: Role,
 ) -> Result<Output, QueryError> {
     let map: HashMap<String, Vec<String>> = mapping
         .iter()
@@ -90,7 +125,7 @@ pub async fn run(
         .collect();
     validated.rewrite_tables(&map);
     let sql = validated.sql();
-    let work = run_sql(pool, timeout_ms, max_rows, sql);
+    let work = run_sql(pool, timeout_ms, max_rows, sql, role);
     match tokio::time::timeout(Duration::from_millis(timeout_ms + 1000), work).await {
         Ok(r) => r,
         Err(_) => Err(QueryError::Timeout(timeout_ms)),
@@ -102,8 +137,9 @@ async fn run_sql(
     timeout_ms: u64,
     max_rows: u32,
     sql: String,
+    role: Role,
 ) -> Result<Output, QueryError> {
-    let mut tx = begin(pool, timeout_ms).await?;
+    let mut tx = begin(pool, timeout_ms, role).await?;
     let desc = (&mut *tx)
         .describe(&sql)
         .await
@@ -205,11 +241,38 @@ async fn run_sql(
     })
 }
 
-/// Execute `sql` as given under the read-only role and transaction, with no guard.
-/// For tests that prove the database's own limits hold when the guard is bypassed.
-pub async fn probe(pool: &PgPool, timeout_ms: u64, sql: &str) -> Result<(), QueryError> {
+/// Execute `sql` as given in the read-only transaction for `role`, with no guard. For tests that
+/// prove the database's own limits hold when the guard is bypassed.
+pub async fn probe(
+    pool: &PgPool,
+    timeout_ms: u64,
+    sql: &str,
+    role: Role,
+) -> Result<(), QueryError> {
     let work = async {
-        let mut tx = begin(pool, timeout_ms).await?;
+        let mut tx = begin(pool, timeout_ms, role).await?;
+        sqlx::query(sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| map_err(e, timeout_ms))?;
+        let _ = tx.rollback().await;
+        Ok(())
+    };
+    match tokio::time::timeout(Duration::from_millis(timeout_ms + 1000), work).await {
+        Ok(r) => r,
+        Err(_) => Err(QueryError::Timeout(timeout_ms)),
+    }
+}
+
+/// Execute `sql` in a plain transaction: no READ ONLY, no `SET ROLE`, only the statement timeout.
+/// What remains is the connection role's own privileges. For the role-layer proof (OUG-23).
+pub async fn probe_role_only(pool: &PgPool, timeout_ms: u64, sql: &str) -> Result<(), QueryError> {
+    let work = async {
+        let mut tx = pool.begin().await.map_err(|e| map_err(e, timeout_ms))?;
+        sqlx::query(&format!("SET LOCAL statement_timeout = {timeout_ms}"))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| map_err(e, timeout_ms))?;
         sqlx::query(sql)
             .execute(&mut *tx)
             .await
