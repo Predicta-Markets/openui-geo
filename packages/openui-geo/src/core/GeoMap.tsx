@@ -148,10 +148,11 @@ export interface GeoMapProps {
   zoom?: number;
   /**
    * A controlled camera. When set it overrides `center` and `zoom`, and the map moves to it only
-   * when it differs from the live camera, so a drag in progress is not snapped back.
+   * when it differs from the live camera, so a drag in progress is not snapped back. A map created
+   * with a controlled view cannot be rotated or tilted: the view holds only centre and zoom.
    */
   view?: MapView;
-  /** Called on every move the user makes (drag, zoom, rotate). Programmatic moves do not call it. */
+  /** Called on every move the user makes (drag, zoom). Programmatic moves do not call it. */
   onMove?: (view: MapView) => void;
   /** A named free style (`light`, `dark`, `streets`, `minimal`) or, for hosts, a style URL. */
   basemap?: string;
@@ -215,7 +216,7 @@ export function GeoMap({
   const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
   const [idle, setIdle] = useState(false);
-  const initial = useRef({ center, zoom, style: resolveBasemap(basemap) });
+  const initial = useRef({ center, zoom, style: resolveBasemap(basemap), controlled: view !== undefined });
   const style = resolveBasemap(basemap);
 
   // Create the map once; remove it on cleanup so StrictMode's second mount starts clean.
@@ -227,7 +228,14 @@ export function GeoMap({
       center: initial.current.center,
       zoom: initial.current.zoom,
       attributionControl: { compact: true },
+      // A controlled camera shares only centre and zoom, so it stays north up and flat: no rotate
+      // or tilt gesture can move one synced map away from the other.
+      ...(initial.current.controlled ? { dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0 } : {}),
     });
+    if (initial.current.controlled) {
+      m.touchZoomRotate.disableRotation();
+      m.keyboard.disableRotation();
+    }
     const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;

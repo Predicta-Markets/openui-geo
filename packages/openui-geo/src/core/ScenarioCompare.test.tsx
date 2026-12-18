@@ -16,7 +16,13 @@ const fake = vi.hoisted(() => {
     sources = new Map<string, unknown>();
     jumps: { center: [number, number]; zoom: number }[] = [];
     private moveListeners: (() => void)[] = [];
+    /** The options the map was created with, and whether rotation was turned off on each handler. */
+    opts: Record<string, unknown>;
+    rotationOff = { touch: false, keyboard: false };
+    touchZoomRotate = { disableRotation: () => (this.rotationOff.touch = true) };
+    keyboard = { disableRotation: () => (this.rotationOff.keyboard = true) };
     constructor(opts: { center: [number, number]; zoom: number }) {
+      this.opts = opts;
       this.center = { lng: opts.center[0], lat: opts.center[1] };
       this.zoom = opts.zoom;
       maps.push(this);
@@ -219,6 +225,15 @@ describe("ScenarioCompare", () => {
     expect(right.jumps).toHaveLength(1);
   });
 
+  it.each(["split", "swipe"] as const)("locks rotation and tilt on both maps in %s mode, so the cameras cannot drift", async (mode) => {
+    await render(compare({ mode }));
+    expect(fake.maps).toHaveLength(2);
+    for (const map of fake.maps) {
+      expect(map.opts).toMatchObject({ dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0 });
+      expect(map.rotationOff).toEqual({ touch: true, keyboard: true });
+    }
+  });
+
   it("keeps the cameras synced in swipe mode too", async () => {
     await render(compare({ mode: "swipe" }));
     const [left, right] = fake.maps as [InstanceType<typeof fake.FakeMap>, InstanceType<typeof fake.FakeMap>];
@@ -245,6 +260,13 @@ describe("ScenarioCompare", () => {
     expect(slider.getAttribute("aria-valuenow")).toBe("100");
     await key("Home");
     expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    // A visible focus ring on the handle while the divider has keyboard focus.
+    const handle = slider.querySelector<HTMLElement>('span[aria-hidden="true"]')!;
+    expect(handle.style.boxShadow).not.toContain("#3b4fd8");
+    await act(async () => slider.focus());
+    expect(handle.style.boxShadow).toMatch(/3px (#3b4fd8|rgb\(59, 79, 216\))/);
+    await act(async () => slider.blur());
+    expect(handle.style.boxShadow).not.toMatch(/3px (#3b4fd8|rgb\(59, 79, 216\))/);
   });
 
   it("switches between swipe and side by side from the mode toggle", async () => {

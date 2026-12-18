@@ -103,6 +103,8 @@ export function ScenarioCompare({
   const [view, setView] = useState<MapView>({ center, zoom });
   const frame = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+  // Shown as a ring on the handle, since the divider itself has no outline.
+  const [dividerFocused, setDividerFocused] = useState(false);
 
   // A new starting view from the host moves the shared camera; user moves do not change these props.
   const [centerX, centerY] = center;
@@ -187,6 +189,8 @@ export function ScenarioCompare({
             aria-valuenow={Math.round(divider)}
             aria-valuetext={`${captions.left} on the left, ${captions.right} on the right`}
             onKeyDown={onKey}
+            onFocus={() => setDividerFocused(true)}
+            onBlur={() => setDividerFocused(false)}
             onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
               dragging.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -227,7 +231,7 @@ export function ScenarioCompare({
                 height: 28,
                 borderRadius: 999,
                 background: "#fff",
-                boxShadow: "0 1px 3px rgba(17,24,39,0.3)",
+                boxShadow: dividerFocused ? "0 0 0 3px #3b4fd8, 0 1px 3px rgba(17,24,39,0.3)" : "0 1px 3px rgba(17,24,39,0.3)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",

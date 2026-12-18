@@ -13,7 +13,13 @@ const fake = vi.hoisted(() => {
     jumps: { center: [number, number]; zoom: number }[] = [];
     private moveListeners: (() => void)[] = [];
     /** As MapLibre: the map starts at the centre and zoom it was created with. */
+    /** The options the map was created with, and whether rotation was turned off on each handler. */
+    opts: Record<string, unknown>;
+    rotationOff = { touch: false, keyboard: false };
+    touchZoomRotate = { disableRotation: () => (this.rotationOff.touch = true) };
+    keyboard = { disableRotation: () => (this.rotationOff.keyboard = true) };
     constructor(opts: { center: [number, number]; zoom: number }) {
+      this.opts = opts;
       this.center = { lng: opts.center[0], lat: opts.center[1] };
       this.zoom = opts.zoom;
       maps.push(this);
@@ -149,6 +155,21 @@ describe("GeoMap controlled view", () => {
     act(() => root!.render(createElement(GeoMap, { view: { center: [2, 0], zoom: 3 }, onMove })));
     expect(map.jumps).toHaveLength(0);
     expect(map.center).toEqual({ lng: 2, lat: 0 });
+  });
+
+  it("turns off rotate and tilt for a controlled view, and leaves them on otherwise", () => {
+    render(createElement(GeoMap, { view: { center: [0, 0], zoom: 3 }, onMove: vi.fn() }));
+    const controlled = fake.maps[0]!;
+    expect(controlled.opts).toMatchObject({ dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0 });
+    expect(controlled.rotationOff).toEqual({ touch: true, keyboard: true });
+    act(() => root!.unmount());
+    root = undefined;
+
+    render(createElement(GeoMap, { center: [0, 0], zoom: 3 }));
+    const free = fake.maps[1]!;
+    expect(free.opts).not.toHaveProperty("dragRotate");
+    expect(free.opts).not.toHaveProperty("maxPitch");
+    expect(free.rotationOff).toEqual({ touch: false, keyboard: false });
   });
 
   it("keeps the uncontrolled center and zoom props working", () => {
