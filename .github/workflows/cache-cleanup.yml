@@ -1,7 +1,8 @@
 # Keeps GitHub Actions cache storage under the repository's 10 GB limit.
 # - A closed pull request's caches are deleted at once (they can't be used again).
-# - Weekly, and once when this file lands on main: every cache not on main is deleted, and main's
-#   caches nobody has restored for 3 days (superseded keys after a Cargo.lock or lockfile change).
+# - Weekly, and once when this file changes on main: every cache not on main is deleted, and on
+#   main all but the newest cache of each kind (older keys from a Cargo.lock or lockfile change)
+#   and any nobody has restored for 3 days.
 name: cache cleanup
 
 on:
@@ -27,14 +28,14 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      # A closed pull request: only its caches. Otherwise: everything off main, and main's caches
-      # nobody has restored for 3 days.
+      # A closed pull request: only its caches. Otherwise: everything off main, and on main every
+      # cache but the newest of its kind, and any nobody has restored for 3 days.
       ONLY_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
     steps:
       - name: Delete caches
         shell: python
         run: |
-          import datetime, json, os, urllib.parse, urllib.request
+          import datetime, json, os, re, urllib.parse, urllib.request
 
           api = f"https://api.github.com/repos/{os.environ['REPO']}/actions"
           headers = {
@@ -60,10 +61,19 @@ jobs:
               if len(got) < 100:
                   break
               page += 1
+          def kind(key):
+              # A cache's key without its hashes (lockfile, toolchain): one kind per tool and job.
+              return "-".join(p for p in key.split("-") if not re.fullmatch(r"[0-9a-f]{8,}", p))
+
+          newest = {}
+          for c in sorted(caches, key=lambda c: c["last_accessed_at"], reverse=True):
+              if c["ref"] == "refs/heads/main":
+                  newest.setdefault(kind(c["key"]), c["id"])
           for c in caches:
               used = datetime.datetime.fromisoformat(c["last_accessed_at"].replace("Z", "+00:00"))
               stale = c["ref"] != "refs/heads/main" or used < cutoff
-              if only or stale:
+              superseded = newest.get(kind(c["key"])) != c["id"]
+              if only or stale or superseded:
                   call("DELETE", f"{api}/caches/{c['id']}")
                   print("deleted", c["ref"], c["key"])
           usage = call("GET", f"{api}/cache/usage")
