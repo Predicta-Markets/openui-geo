@@ -1,0 +1,71 @@
+# Keeps GitHub Actions cache storage under the repository's 10 GB limit.
+# - A closed pull request's caches are deleted at once (they can't be used again).
+# - Weekly, and once when this file lands on main: every cache not on main is deleted, and main's
+#   caches nobody has restored for 3 days (superseded keys after a Cargo.lock or lockfile change).
+name: cache cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/cache-cleanup.yml]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    # Python's image: the self-hosted runner may have neither gh nor jq.
+    container:
+      image: python:3.14-slim
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      # A closed pull request: only its caches. Otherwise: everything off main, and main's caches
+      # nobody has restored for 3 days.
+      ONLY_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
+    steps:
+      - name: Delete caches
+        shell: python
+        run: |
+          import datetime, json, os, urllib.parse, urllib.request
+
+          api = f"https://api.github.com/repos/{os.environ['REPO']}/actions"
+          headers = {
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+          }
+
+          def call(method, url):
+              req = urllib.request.Request(url, method=method, headers=headers)
+              with urllib.request.urlopen(req) as resp:
+                  body = resp.read()
+              return json.loads(body) if body else None
+
+          only = os.environ.get("ONLY_REF") or ""
+          cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=3)
+          caches, page = [], 1
+          while True:
+              q = {"per_page": 100, "page": page}
+              if only:
+                  q["ref"] = only
+              got = call("GET", f"{api}/caches?{urllib.parse.urlencode(q)}")["actions_caches"]
+              caches += got
+              if len(got) < 100:
+                  break
+              page += 1
+          for c in caches:
+              used = datetime.datetime.fromisoformat(c["last_accessed_at"].replace("Z", "+00:00"))
+              stale = c["ref"] != "refs/heads/main" or used < cutoff
+              if only or stale:
+                  call("DELETE", f"{api}/caches/{c['id']}")
+                  print("deleted", c["ref"], c["key"])
+          usage = call("GET", f"{api}/cache/usage")
+          mb = usage["active_caches_size_in_bytes"] // 1048576
+          print(f"now {usage['active_caches_count']} caches, {mb} MB")
