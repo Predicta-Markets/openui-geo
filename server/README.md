@@ -5,6 +5,9 @@ the error shape, health, version and OpenAPI. Data endpoints come in later cards
 
 ## Run
 
+The one-image way to run geo-server (with the raster sidecar) is the Docker image below. The rest of
+this section runs geo-server from source.
+
 From the repository root, through `ws` in Arya runs:
 
 ```sh
@@ -31,7 +34,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
-| `GEO_RASTER_URL` | unset | Base URL of the TiTiler sidecar used by the tile proxy, for example `http://localhost:8081`. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
+| `GEO_RASTER_URL` | unset (the image sets `http://127.0.0.1:8081`) | Base URL of the TiTiler sidecar used by the tile proxy. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; TileJSON answers 503 naming this setting while it is unset. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
@@ -41,6 +44,49 @@ Missing or invalid values stop the process with one message that lists every pro
 
 Logs are JSON on stdout (`RUST_LOG` sets the level). They carry method, path without the query
 string, request id, host, status and latency. Never tokens, headers, bodies or query results.
+
+## Docker image
+
+`server/Dockerfile` is one image for a host: geo-server (release build, `--locked`), the TiTiler raster
+sidecar, GDAL and tini. Build it from the repository root, because the build reads `server/` and `testdata/`:
+
+```sh
+docker build -f server/Dockerfile -t geo-server .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e GEO_SERVER_TOKEN=levdex=<token> \
+  -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
+  -e GEO_PUBLIC_URL=https://geo.example.com \
+  geo-server
+```
+
+- **One port.** Only 8080 is exposed. The sidecar listens on 127.0.0.1 inside the container, and the
+  entrypoint forces that. `GEO_RASTER_HOST` and `GEO_RASTER_PORT` cannot widen it.
+- **Start order.** The entrypoint (`server/docker/entrypoint.sh`, under tini as PID 1) starts the sidecar,
+  waits for `/healthz`, runs `geo-server migrate`, then runs `geo-server serve`. It keeps both processes
+  and stops both on TERM. If either exits, the container exits non-zero.
+- **Migrations need a role that may create the PostGIS extension** (see above). The smoke test uses the
+  PostGIS superuser.
+- **Non-root.** The image runs as `geo`, uid 10001. The only writable paths are `/var/lib/geo-server`
+  (the working directory, the scratch folder and the derived-results folder). Mount a volume there if you
+  need the files to outlive the container.
+- **No secrets in the image.** The token, the database URL and any S3 keys come at run time (`-e` or
+  `--env-file`). The build context excludes `.env*` and `.git` (`server/Dockerfile.dockerignore`).
+- **Base image.** `ghcr.io/osgeo/gdal:ubuntu-full-3.13.3`, pinned by its index digest. It has Python 3.14
+  and the GDAL Parquet and COG drivers, which the build checks (a build that lacks them fails). Debian's
+  GDAL has no Parquet driver, so it is not used. The tag has linux/amd64 and linux/arm64 manifests (checked
+  with `docker buildx imagetools inspect`).
+- **DuckDB spatial extension.** Baked in at `/opt/duckdb/extensions` with the same pin as `.arya/Dockerfile`
+  (duckdb 2.0.1). `serve` refuses to start without it, so `/health` answering 200 means `serve` started.
+- **Smoke test.** `bash server/docker/smoke.sh <image>` starts PostGIS and the image on a private network,
+  registers the sample raster and checks `/health`, `/docs`, the TileJSON and a PNG tile, the non-root user,
+  that 8081 is unreachable from a second container (8080 answers), that killing the sidecar stops the
+  container, and that `docker stop` exits without SIGKILL.
+- **Supervisor test.** `bash server/docker/entrypoint_test.sh` runs the six supervisor scenarios with stub
+  binaries. It needs no Docker or database.
+- **Sample data.** The image bakes in `testdata/rainfall_sample.tif` under `/opt/geo/fixtures/`, and the
+  default `GEO_RASTER_ALLOWED_PREFIXES` is that folder. It is sample data, but hosts set their own prefixes.
+- **Not in this image yet.** Vector tiles (there is no tiles crate yet), and a route that registers a raster
+  dataset (the smoke test inserts the row directly). Both are follow-ups.
 
 ## Tokens
 
