@@ -213,6 +213,7 @@ pub async fn create(pool: &PgPool, n: NewJoin<'_>) -> Result<String, RegistryErr
         row_count: Some(in_join),
         extent: None,
         stats: None,
+        tiles_path: None,
     };
     let mut tx = pool.begin().await?;
     boundary::validate_join(&mut tx, &geometry_ref, &schema, n.owner).await?;
