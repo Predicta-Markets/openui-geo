@@ -66,7 +66,9 @@ export function projectionAreasSql(input: {
 }): string {
   checkProjectionId(input.dataset);
   const scenario = checkScenario(input.scenario ?? DEFAULT_SCENARIO);
-  const [a, b] = input.periods.map(checkPeriod);
+  // Periods are quoted: the fixture stores period as text, and DuckDB casts a quoted literal to
+  // either a text or an integer column. The values are checked as whole numbers first.
+  const [a, b] = input.periods.map((p) => `'${checkPeriod(p)}'`);
   return `SELECT feature_id, period, value, is_projected FROM ${input.dataset} WHERE scenario = '${scenario}' AND period IN (${a}, ${b})`;
 }
 

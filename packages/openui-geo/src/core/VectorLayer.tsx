@@ -236,7 +236,7 @@ function useHover(map: maplibregl.Map | null, id: string, state: () => HoverStat
  * Tooltip body as DOM nodes, so label and value text are never parsed as HTML. A projected value
  * says so in the text and in the aria label.
  */
-export function tooltip(name: unknown, value: unknown, scale: Scale, projected = false): HTMLElement {
+export function tooltip(name: unknown, value: unknown, scale: Scale, projected = false, units?: string): HTMLElement {
   const root = document.createElement("div");
   root.style.cssText = "font: 12px Inter, system-ui, sans-serif; color: #111827";
   root.setAttribute("role", "tooltip");
@@ -250,7 +250,7 @@ export function tooltip(name: unknown, value: unknown, scale: Scale, projected =
   swatch.style.cssText = "display: inline-block; width: 10px; height: 10px; border-radius: 2px";
   const numeric = typeof value === "number" && scale.kind !== "categorical";
   swatch.style.background = colorFor(scale, value);
-  const raw = numeric ? formatValue(value as number, scale) : value === undefined || value === null ? "No value" : String(value);
+  const raw = numeric ? formatValue(value as number, scale, units) : value === undefined || value === null ? "No value" : String(value);
   const text = projectedLabel(raw, projected);
   row.append(swatch, document.createTextNode(text));
 

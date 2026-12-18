@@ -220,12 +220,14 @@ function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<voi
     }
     if (url.endsWith("/v1/tiles/proj_wards.json")) return json(tilejson);
     if (url.endsWith("/v1/query")) {
-      const body = JSON.parse(String(init?.body)) as { sql: string };
+      const req = JSON.parse(String(init?.body)) as { sql: string };
       // Only the projection's periods query is answered; the mock server rejects anything else.
-      if (!body.sql.includes("proj_wards") || projection === undefined || projection === "fail") {
+      if (!req.sql.includes("proj_wards") || projection === undefined || projection === "fail") {
         return json({ error: { code: "query_rejected", message: "This projection can't be read yet" } }, 400);
       }
-      return new Response(periodsArrow(projection), { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
+      const bytes = periodsArrow(projection);
+      const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      return new Response(body, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
     }
     if (url.endsWith("/v1/datasets/ds_wards")) {
       if (datasetGate) await datasetGate;

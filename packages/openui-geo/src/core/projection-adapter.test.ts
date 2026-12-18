@@ -45,7 +45,7 @@ describe("projectionPeriodsSql", () => {
 describe("projectionAreasSql", () => {
   it("selects the two periods for every area of the scenario", () => {
     expect(projectionAreasSql({ dataset: "proj_wards_2030", periods: [2024, 2030] })).toBe(
-      "SELECT feature_id, period, value, is_projected FROM proj_wards_2030 WHERE scenario = 'baseline' AND period IN (2024, 2030)",
+      "SELECT feature_id, period, value, is_projected FROM proj_wards_2030 WHERE scenario = 'baseline' AND period IN ('2024', '2030')",
     );
   });
 
