@@ -174,7 +174,9 @@ async fn intersect(
     for r in rows {
         let from_area: f64 = r.try_get("from_area")?;
         let overlap: f64 = r.try_get("overlap")?;
-        if !(from_area > 0.0) || !(overlap > 0.0) {
+        // Skip zero, negative and NaN areas (a NaN compares false, so it fails the test too).
+        let positive = |v: f64| v.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater);
+        if !positive(from_area) || !positive(overlap) {
             continue;
         }
         out.push(WeightRow {

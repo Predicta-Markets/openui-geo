@@ -239,7 +239,7 @@ pub async fn reaggregate(
             "The dataset has no numeric columns to reaggregate.",
         ));
     }
-    if columns.iter().any(|c| *c == key) {
+    if columns.contains(&key) {
         return Err(unprocessable("The key column cannot be reaggregated."));
     }
 
