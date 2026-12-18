@@ -3,7 +3,14 @@ import { act, createElement, StrictMode, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-const created: { zoomIn: () => void; zoomOut: () => void; remove: () => void }[] = [];
+type FakeMapInstance = {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  remove: () => void;
+  on: ReturnType<typeof vi.fn>;
+  getZoom: ReturnType<typeof vi.fn>;
+};
+const created: FakeMapInstance[] = [];
 const idleFns: (() => void)[] = [];
 vi.mock("maplibre-gl", () => ({
   Map: class {
