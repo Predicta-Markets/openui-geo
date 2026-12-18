@@ -15,7 +15,7 @@ use crate::auth::Host;
 use crate::error::ApiError;
 use crate::ingest::{self, RegisterRequest, WorkDir};
 
-fn internal(e: RegistryError) -> ApiError {
+pub(crate) fn internal(e: RegistryError) -> ApiError {
     tracing::error!(error = %e, "registry error");
     ApiError::internal()
 }
@@ -48,7 +48,7 @@ pub struct ShortBrief {
     pub brief: String,
 }
 
-/// Fetch a dataset the host may read, or the 404/403 to answer with.
+/// Fetch a dataset the host may read, or the 404/403 to answer with. Shared with the query route.
 pub(crate) async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
     let d = geo_registry::get(&state.pool, id)
         .await

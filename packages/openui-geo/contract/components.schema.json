@@ -39,8 +39,454 @@
           "children": {
             "description": "Layers and controls only",
             "items": {
-              "properties": {},
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "layer": {
+                      "description": "The VectorLayer's id. The legend reads that layer's colours.",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "Legend heading, sentence case",
+                      "maxLength": 60,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "units": {
+                      "description": "Short unit such as % shown on the first and last label",
+                      "maxLength": 12,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "layer"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allowReorder": {
+                      "description": "Whether users can reorder layers. Default true.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "layers": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                            "type": "string"
+                          },
+                          "maxItems": 8,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Ids of the layers to list, in any order. Default: every layer on the map."
+                    },
+                    "showOpacity": {
+                      "description": "Whether each layer has an opacity slider. Default true.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "breaks": {
+                      "description": "Class boundaries, both outer ends included, ascending. Sequential: 3 to 6. Diverging: 3 to 7, with 0 among them. Use breaks or classes, not both",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 7,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "categories": {
+                      "description": "Categories in colour order (1 to 4). Colour i goes to category i.",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "maxLength": 60,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "maxItems": 4,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "classes": {
+                      "additionalProperties": false,
+                      "description": "Equal-width classes: count (sequential 2 to 5; diverging 2 or 4), min and max (diverging: min = -max)",
+                      "properties": {
+                        "count": {
+                          "maximum": 5,
+                          "minimum": 2,
+                          "type": "integer"
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "min": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "min",
+                        "max"
+                      ],
+                      "type": "object"
+                    },
+                    "colorBy": {
+                      "description": "Column to colour by: a number for sequential or diverging, a value for categorical",
+                      "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                      "type": "string"
+                    },
+                    "dataset": {
+                      "description": "Dataset ID (ds_ or proj_ prefix)",
+                      "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                      "type": "string"
+                    },
+                    "filter": {
+                      "additionalProperties": false,
+                      "description": "Simple condition on one column: column, op (eq, ne, lt, lte, gt, gte, in), value",
+                      "properties": {
+                        "column": {
+                          "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                          "type": "string"
+                        },
+                        "op": {
+                          "enum": [
+                            "eq",
+                            "ne",
+                            "lt",
+                            "lte",
+                            "gt",
+                            "gte",
+                            "in"
+                          ],
+                          "type": "string"
+                        },
+                        "value": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "maxLength": 200,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "maxLength": 200,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 50,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                {
+                                  "items": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 50,
+                                  "minItems": 1,
+                                  "type": "array"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "column",
+                        "op",
+                        "value"
+                      ],
+                      "type": "object"
+                    },
+                    "id": {
+                      "description": "Layer id, unique on the map. MapLegend uses it to refer to this layer.",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Column shown on each area in the hover tooltip",
+                      "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                      "type": "string"
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "scale": {
+                      "description": "Colour scale: sequential, diverging (centred on 0) or categorical",
+                      "enum": [
+                        "sequential",
+                        "diverging",
+                        "categorical"
+                      ],
+                      "type": "string"
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "dataset",
+                    "colorBy",
+                    "scale"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "colorBy": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Column that sets each point's colour: numbers use a ramp, text uses categories"
+                    },
+                    "dataset": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Dataset ID to draw, for example ds_stages_sample. Use this or query, not both."
+                    },
+                    "id": {
+                      "description": "Layer ID, unique within the map",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "query": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Read-only SQL SELECT over dataset tables, for example to filter rows. Use this or dataset, not both."
+                    },
+                    "radiusBy": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Numeric column that sets each point's size"
+                    },
+                    "radiusRange": {
+                      "anyOf": [
+                        {
+                          "items": false,
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "prefixItems": [
+                            {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          ],
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Smallest and largest point radius in pixels, [min, max]"
+                    },
+                    "tooltip": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Columns to show when a point is hovered; the first is the heading"
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "type": "array"
           },
@@ -51,6 +497,472 @@
             "type": "number"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "description": "A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
+      "name": "LayerControl",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "allowReorder": {
+            "description": "Whether users can reorder layers. Default true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ids of the layers to list, in any order. Default: every layer on the map."
+          },
+          "showOpacity": {
+            "description": "Whether each layer has an opacity slider. Default true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "description": "A key for one VectorLayer's colours, placed bottom-right on the map. Names the layer by its id.",
+      "name": "MapLegend",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "layer": {
+            "description": "The VectorLayer's id. The legend reads that layer's colours.",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "title": {
+            "description": "Legend heading, sentence case",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "units": {
+            "description": "Short unit such as % shown on the first and last label",
+            "maxLength": 12,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "layer"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Points from a dataset (dataset ID) or a SQL query (query), sized by radiusBy and coloured by colorBy. Give exactly one of dataset or query. Never pass coordinates.",
+      "name": "PointLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "colorBy": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column that sets each point's colour: numbers use a ramp, text uses categories"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dataset ID to draw, for example ds_stages_sample. Use this or query, not both."
+          },
+          "id": {
+            "description": "Layer ID, unique within the map",
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "query": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read-only SQL SELECT over dataset tables, for example to filter rows. Use this or dataset, not both."
+          },
+          "radiusBy": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Numeric column that sets each point's size"
+          },
+          "radiusRange": {
+            "anyOf": [
+              {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Smallest and largest point radius in pixels, [min, max]"
+          },
+          "tooltip": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns to show when a point is hovered; the first is the heading"
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Colours an area dataset by a column (numeric: sequential or diverging, centred on 0; or categorical) on a map. The dataset is a dataset ID, never coordinates. Projection datasets draw with dashed outlines.",
+      "name": "VectorLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "breaks": {
+            "description": "Class boundaries, both outer ends included, ascending. Sequential: 3 to 6. Diverging: 3 to 7, with 0 among them. Use breaks or classes, not both",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 3,
+            "type": "array"
+          },
+          "categories": {
+            "description": "Categories in colour order (1 to 4). Colour i goes to category i.",
+            "items": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          "classes": {
+            "additionalProperties": false,
+            "description": "Equal-width classes: count (sequential 2 to 5; diverging 2 or 4), min and max (diverging: min = -max)",
+            "properties": {
+              "count": {
+                "maximum": 5,
+                "minimum": 2,
+                "type": "integer"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "count",
+              "min",
+              "max"
+            ],
+            "type": "object"
+          },
+          "colorBy": {
+            "description": "Column to colour by: a number for sequential or diverging, a value for categorical",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "Dataset ID (ds_ or proj_ prefix)",
+            "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "filter": {
+            "additionalProperties": false,
+            "description": "Simple condition on one column: column, op (eq, ne, lt, lte, gt, gte, in), value",
+            "properties": {
+              "column": {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              "op": {
+                "enum": [
+                  "eq",
+                  "ne",
+                  "lt",
+                  "lte",
+                  "gt",
+                  "gte",
+                  "in"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "maxLength": 200,
+                          "type": "string"
+                        },
+                        "maxItems": 50,
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      {
+                        "items": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "maxItems": 50,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "column",
+              "op",
+              "value"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "description": "Layer id, unique on the map. MapLegend uses it to refer to this layer.",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "label": {
+            "description": "Column shown on each area in the hover tooltip",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+            "type": "string"
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "scale": {
+            "description": "Colour scale: sequential, diverging (centred on 0) or categorical",
+            "enum": [
+              "sequential",
+              "diverging",
+              "categorical"
+            ],
+            "type": "string"
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "dataset",
+          "colorBy",
+          "scale"
+        ],
         "type": "object"
       }
     }

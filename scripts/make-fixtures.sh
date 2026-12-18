@@ -13,6 +13,7 @@ mkdir -p "$OUT"
 ogrinfo --formats | grep -q 'PMTiles' || { echo "make-fixtures: GDAL has no PMTiles driver" >&2; exit 1; }
 
 uv run --no-project --with pyarrow --with shapely python -I scripts/make_geoparquet.py "$OUT" "$WORK"
+uv run --no-project --with pyarrow python -I scripts/make_arrow_points.py "$OUT"
 
 rm -f "$OUT/wards_sample.pmtiles" "$OUT/rainfall_sample.tif"
 ogr2ogr -f PMTiles "$OUT/wards_sample.pmtiles" "$WORK/wards.geojson" -nln wards -dsco MINZOOM=8 -dsco MAXZOOM=12

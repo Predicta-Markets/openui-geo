@@ -1,0 +1,29 @@
+[package]
+name = "geo-query"
+description = "The guarded read-only SQL path: the only crate that runs request-derived SQL."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Compile DuckDB from source and link it statically, for a self-contained geo-server binary.
+bundled = ["duckdb/bundled", "duckdb/parquet"]
+
+[dependencies]
+sqlparser = { version = "0.55", features = ["visitor"] }
+thiserror.workspace = true
+sqlx.workspace = true
+# Pinned: the arrow types come from the duckdb crate's own re-export (duckdb::arrow), so versions always match.
+# Links DuckDB's prebuilt library (v2.0.1, Parquet built in) instead of compiling its C++, which took 16 to 20
+# minutes per cold build. The workspace image installs it and sets DUCKDB_LIB_DIR; elsewhere (CI, a laptop)
+# the crate downloads it into target/. The `bundled` feature below compiles it from source instead.
+duckdb = { version = "=1.20001.0" }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time"] }
+# Same version as the one duckdb re-exports (checked by Cargo.lock); only adds the IPC writer.
+arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
+
+[dev-dependencies]
+uuid.workspace = true
+proptest = "1"

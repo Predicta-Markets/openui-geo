@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/geo-server", "crates/geo-registry"]
+members = ["crates/geo-server", "crates/geo-registry", "crates/geo-query", "crates/geo-llm"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "tokio", "tracing", "matched-path", "query"] }
 clap = { version = "4", features = ["derive"] }
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 form_urlencoded = "1"
@@ -27,3 +28,10 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "5", features = ["axum_extras"] }
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Smaller, faster debug builds: file and line in backtraces for our crates, no debug info for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

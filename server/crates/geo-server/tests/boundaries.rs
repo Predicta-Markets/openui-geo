@@ -64,8 +64,10 @@ impl Env {
             ("GEO_S3_REGION", settings.region.as_str()),
             ("AWS_ACCESS_KEY_ID", settings.access_key_id.as_str()),
             ("AWS_SECRET_ACCESS_KEY", settings.secret_access_key.as_str()),
-            // http:// prefixes are refused at startup (OUG-40); every source here is s3://.
-            ("GEO_ALLOWED_SOURCE_PREFIXES", "s3://openui-geo/"),
+            (
+                "GEO_ALLOWED_SOURCE_PREFIXES",
+                "s3://openui-geo/,http://rustfs:9000/",
+            ),
             ("GEO_SCRATCH_DIR", scratch.path().to_str().unwrap()),
             ("GEO_BOUNDARY_MAX_BYTES", "4194304"),
         ]);

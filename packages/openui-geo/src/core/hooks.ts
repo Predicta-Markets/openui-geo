@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import type { DatasetRecord, QueryResult } from "./api-types";
+import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
 import { queryKey } from "./sql";
+import type { TileJson } from "./tilejson";
 
 export type Status = "idle" | "loading" | "success" | "error";
 export interface AsyncState<T> {
@@ -50,6 +52,12 @@ export function useDataset(id: string | null | undefined): AsyncState<DatasetRec
   return useAsync(!!id, `${client.endpoint}|${id}`, () => client.getDataset(id as string));
 }
 
+/** The TileJSON for a vector dataset, by dataset ID. */
+export function useTileJson(id: string | null | undefined): AsyncState<TileJson> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|tilejson|${id}`, () => client.getTileJson(id as string));
+}
+
 export function useQuery(
   sql: string | null | undefined,
   datasets: readonly string[],
@@ -57,6 +65,24 @@ export function useQuery(
   const client = useGeoClient();
   return useAsync(!!sql, `${client.endpoint}|${queryKey(sql ?? "", datasets)}`, () =>
     client.query(sql as string, [...datasets]),
+  );
+}
+
+/**
+ * Point query for PointLayer: decoded WKB points and the listed numeric columns (see `decodePoints`).
+ * `datasets` is undefined for a raw query, so the server resolves names from the SQL.
+ */
+export function usePointQuery(
+  sql: string | null | undefined,
+  datasets: readonly string[] | undefined,
+  numericColumns: readonly string[] = [],
+): AsyncState<PointData> {
+  const client = useGeoClient();
+  const cols = [...new Set(numericColumns)].sort();
+  return useAsync(
+    !!sql,
+    `${client.endpoint}|points|${queryKey(sql ?? "", datasets ?? [])}|${cols.join(",")}`,
+    () => client.queryPoints(sql as string, datasets ? [...datasets] : undefined, { numericColumns: cols }),
   );
 }
 

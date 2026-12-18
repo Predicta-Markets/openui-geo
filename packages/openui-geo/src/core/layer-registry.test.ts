@@ -18,4 +18,121 @@ describe("LayerRegistry status", () => {
     off();
     expect(r.statuses().has("a")).toBe(false);
   });
+
+  it("invalidate notifies subscribers for a registered layer and keeps the stack snapshot", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null });
+    const stack = r.stack();
+    const fn = vi.fn();
+    r.subscribe(fn);
+    r.invalidate("a");
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(r.stack()).toBe(stack);
+    r.invalidate("missing");
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LayerRegistry version and meta", () => {
+  it("updates a layer's version and meta in place, keeping its place in the stack", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    r.register({ id: "b", kind: "maplibre", create: () => null });
+    const ids = () => r.stack().map((s) => s.id);
+    expect(ids()).toEqual(["a", "b"]);
+    r.update("a", { version: "v2", meta: { scale: "sequential" } });
+    expect(r.entry("a")).toEqual({ kind: "maplibre", version: "v2" });
+    expect(ids()).toEqual(["a", "b"]);
+    expect(r.metas().get("a")).toEqual({ scale: "sequential" });
+  });
+
+  it("notifies subscribers on meta change and clears meta when unregistered", () => {
+    const r = new LayerRegistry();
+    const fn = vi.fn();
+    const off = r.register({ id: "a", kind: "deck", meta: { n: 1 }, create: () => null });
+    r.subscribe(fn);
+    r.update("a", { meta: { n: 2 } });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(r.metas().get("a")).toEqual({ n: 2 });
+    off();
+    expect(r.metas().has("a")).toBe(false);
+  });
+
+  it("refresh notifies subscribers without changing the stack", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null });
+    const fn = vi.fn();
+    r.subscribe(fn);
+    r.refresh();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LayerRegistry shared props and overrides", () => {
+  it("reports the effective state: schema props, overridden by the user", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "maplibre", style: { visible: false, opacity: 0.5, minZoom: 2 }, create: () => null });
+    expect(r.effective("a")).toEqual({ visible: false, opacity: 0.5, minZoom: 2, maxZoom: undefined });
+    r.setOverride("a", { visible: true, opacity: 0.25 });
+    expect(r.effective("a")).toMatchObject({ visible: true, opacity: 0.25 });
+    expect(r.effective("missing")).toBeUndefined();
+  });
+
+  it("notifies subscribers on an override, and keeps it across re-registration", () => {
+    const r = new LayerRegistry();
+    const off = r.register({ id: "a", kind: "maplibre", create: () => null });
+    const fn = vi.fn();
+    r.subscribe(fn);
+    r.setOverride("a", { visible: false });
+    expect(fn).toHaveBeenCalledTimes(1);
+    off();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    expect(r.effective("a")?.visible).toBe(false);
+  });
+
+  it("applies new shared props through update, keeping the stack place", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    r.register({ id: "b", kind: "maplibre", create: () => null });
+    r.update("a", { style: { visible: false, opacity: 0.3, beforeLabels: true } });
+    expect(r.effective("a")).toMatchObject({ visible: false, opacity: 0.3 });
+    expect(r.stack().map((s) => s.id)).toEqual(["a", "b"]);
+    expect(r.stack()[0]!.beforeLabels).toBe(true);
+  });
+
+  it("passes the effective state to create", () => {
+    const r = new LayerRegistry();
+    const create = vi.fn(() => null);
+    r.register({ id: "a", kind: "deck", style: { opacity: 0.4 }, create });
+    r.create("a", "labels", { visible: true, opacity: 0.4 });
+    expect(create).toHaveBeenCalledWith({ beforeId: "labels", visible: true, opacity: 0.4 });
+  });
+
+  it("moves a layer within its band and clamps at the band boundary", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "low", kind: "maplibre", style: { beforeLabels: true }, create: () => null });
+    r.register({ id: "u1", kind: "maplibre", create: () => null });
+    r.register({ id: "u2", kind: "maplibre", create: () => null });
+    expect(r.clampMove("u2", 0)).toBe(1);
+    expect(r.clampMove("low", 2)).toBe(0);
+    // u2 asked for the lower band's slot; it stops at the bottom of the upper band.
+    r.moveTo("u2", 0);
+    expect(r.stack().map((s) => s.id)).toEqual(["low", "u2", "u1"]);
+    r.moveTo("u1", 2);
+    expect(r.stack().map((s) => s.id)).toEqual(["low", "u2", "u1"]);
+    r.moveTo("u1", 0);
+    expect(r.stack().map((s) => s.id)).toEqual(["low", "u1", "u2"]);
+  });
+
+  it("puts the basemap labels position into the stack, and clears it", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "low", kind: "maplibre", style: { beforeLabels: true }, create: () => null });
+    r.register({ id: "u", kind: "maplibre", create: () => null });
+    expect(r.stack()[0]!.beforeId).toBeUndefined();
+    r.setLabelsId("labels");
+    expect(r.stack()[0]!.beforeId).toBe("labels");
+    expect(r.labelsId()).toBe("labels");
+    r.setLabelsId(undefined);
+    expect(r.stack()[0]).toMatchObject({ id: "low", beforeLabels: true, beforeId: undefined });
+  });
 });

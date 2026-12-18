@@ -15,9 +15,17 @@ path = "src/main.rs"
 name = "geo_server"
 path = "src/lib.rs"
 
+[features]
+# A geo-server binary with DuckDB compiled in (no libduckdb.so beside it): `cargo build --release -F bundled`.
+bundled = ["geo-query/bundled"]
+
 [dependencies]
 axum.workspace = true
 geo-registry = { path = "../geo-registry" }
+geo-query = { path = "../geo-query" }
+geo-llm = { path = "../geo-llm" }
+reqwest.workspace = true
+rmcp.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true
 serde.workspace = true
@@ -33,10 +41,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
-reqwest.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 http-body-util = "0.1"
 async-trait = "0.1"
 # Tests only: creates a second bucket on rustfs (object_store cannot create buckets).

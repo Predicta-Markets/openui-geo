@@ -8,8 +8,6 @@ use sqlx::{PgPool, Row};
 
 use crate::RegistryError;
 
-const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS"Z"'"#;
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Job {
     pub id: String,
@@ -23,12 +21,22 @@ pub struct Job {
     pub updated_at: String,
 }
 
-fn columns() -> String {
-    format!(
-        "id, host, status, dataset_id, error, to_char(created_at AT TIME ZONE 'UTC', {TS}) AS created_at, \
-         to_char(updated_at AT TIME ZONE 'UTC', {TS}) AS updated_at"
-    )
+/// The columns of a job, as a literal so every query stays a constant string.
+macro_rules! job_columns {
+    () => {
+        r#"id, host, status, dataset_id, error, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at"#
+    };
 }
+
+const CREATE_SQL: &str = concat!(
+    "INSERT INTO jobs (id, host, status) VALUES ($1, $2, 'running') RETURNING ",
+    job_columns!()
+);
+const GET_SQL: &str = concat!(
+    "SELECT ",
+    job_columns!(),
+    " FROM jobs WHERE id = $1 AND host = $2"
+);
 
 fn from_row(r: &PgRow) -> Result<Job, sqlx::Error> {
     Ok(Job {
@@ -43,11 +51,7 @@ fn from_row(r: &PgRow) -> Result<Job, sqlx::Error> {
 }
 
 pub async fn create(pool: &PgPool, id: &str, host: &str) -> Result<Job, RegistryError> {
-    let sql = format!(
-        "INSERT INTO jobs (id, host, status) VALUES ($1, $2, 'running') RETURNING {}",
-        columns()
-    );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(CREATE_SQL)
         .bind(id)
         .bind(host)
         .fetch_one(pool)
@@ -84,8 +88,7 @@ pub async fn finish_err(
 
 /// A job, only when `host` started it. Other hosts see nothing.
 pub async fn get(pool: &PgPool, id: &str, host: &str) -> Result<Option<Job>, RegistryError> {
-    let sql = format!("SELECT {} FROM jobs WHERE id = $1 AND host = $2", columns());
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(GET_SQL)
         .bind(id)
         .bind(host)
         .fetch_optional(pool)

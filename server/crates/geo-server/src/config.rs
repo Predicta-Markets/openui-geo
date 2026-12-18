@@ -77,6 +77,12 @@ pub struct Config {
     pub max_upload_bytes: u64,
     /// Each GDAL process is killed after this many seconds.
     pub gdal_timeout_secs: u64,
+    /// Directory with the pre-installed DuckDB spatial extension (`GEO_DUCKDB_EXTENSION_DIR`).
+    pub duckdb_extension_dir: Option<String>,
+    /// Where materialized query results are written (`GEO_QUERY_DERIVED_DIR`).
+    pub query_derived_dir: String,
+    /// Days a materialized result lives unless pinned.
+    pub query_derived_ttl_days: u32,
     /// Work directory for uploads and fetched files; each request gets its own folder under it.
     pub scratch_dir: PathBuf,
     /// Largest boundary file accepted, in bytes.
@@ -103,6 +109,9 @@ impl fmt::Debug for Config {
             .field("async_threshold_bytes", &self.async_threshold_bytes)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("gdal_timeout_secs", &self.gdal_timeout_secs)
+            .field("duckdb_extension_dir", &self.duckdb_extension_dir)
+            .field("query_derived_dir", &self.query_derived_dir)
+            .field("query_derived_ttl_days", &self.query_derived_ttl_days)
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
@@ -192,6 +201,8 @@ impl Config {
         let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
         let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
+        let query_derived_ttl_days =
+            number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
         if async_threshold_bytes > max_upload_bytes {
@@ -288,6 +299,10 @@ impl Config {
             async_threshold_bytes,
             max_upload_bytes,
             gdal_timeout_secs,
+            duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
+            query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
+                .unwrap_or_else(|| "./data/derived".into()),
+            query_derived_ttl_days,
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,
@@ -328,16 +343,29 @@ impl Config {
 }
 
 /// Check one `GEO_ALLOWED_SOURCE_PREFIXES` entry and return it normalised to end in `/`.
-/// Only `s3://` and `https://` are accepted. The host (or bucket) must be exact and may not carry
-/// userinfo; the prefix may not carry a query, a fragment or dot segments.
+/// `s3://`, `https://` and `http://` are accepted (boundary registration may read an `http://`
+/// prefix; dataset registration by URL refuses `http://` URLs whatever the allowlist says). The
+/// host (or bucket) must be exact and may not carry userinfo; the prefix may not carry a query,
+/// a fragment, dot segments or characters a URL parser rewrites. The result is the prefix as the
+/// WHATWG URL parser serialises it, the same form the URL guard matches against.
 pub fn validate_prefix(raw: &str) -> Result<String, String> {
+    if raw
+        .chars()
+        .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+    {
+        return Err(format!(
+            "{raw:?} may not contain backslashes, spaces or control characters"
+        ));
+    }
     let (scheme, rest) = if let Some(r) = raw.strip_prefix("s3://") {
         ("s3", r)
     } else if let Some(r) = raw.strip_prefix("https://") {
         ("https", r)
+    } else if let Some(r) = raw.strip_prefix("http://") {
+        ("http", r)
     } else {
         return Err(format!(
-            "{raw:?} must start with s3:// or https:// (http:// is refused)"
+            "{raw:?} must start with s3://, https:// or http://"
         ));
     };
     if raw.contains('?') || raw.contains('#') {
@@ -350,19 +378,28 @@ pub fn validate_prefix(raw: &str) -> Result<String, String> {
     if authority.contains('@') {
         return Err(format!("{raw:?} may not contain userinfo"));
     }
-    if path.split('/').any(|seg| seg == "." || seg == "..") {
+    if path.split('/').any(|seg| {
+        let lower = seg.to_ascii_lowercase();
+        seg == "." || seg == ".." || ["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
+    }) {
         return Err(format!("{raw:?} may not contain dot segments"));
     }
-    // Hosts compare case-insensitively, and the URL guard lower-cases the URL's host before matching.
-    let authority = if scheme == "https" {
-        authority.to_ascii_lowercase()
-    } else {
+    // Hosts compare case-insensitively; the URL guard matches the parsed, lower-cased form.
+    let authority = if scheme == "s3" {
         authority.to_string()
+    } else {
+        authority.to_ascii_lowercase()
     };
-    Ok(format!("{scheme}://{authority}/{path}")
+    let expected = format!("{scheme}://{authority}/{path}")
         .trim_end_matches('/')
         .to_string()
-        + "/")
+        + "/";
+    match reqwest::Url::parse(&expected) {
+        Ok(u) if u.as_str() == expected => Ok(expected),
+        _ => Err(format!(
+            "{raw:?} is not a canonical URL prefix (no default port, encoded host or rewritten characters)"
+        )),
+    }
 }
 
 /// An http or https base URL, optionally with a path, with no query or fragment.
@@ -578,9 +615,11 @@ mod tests {
     }
 
     #[test]
-    fn prefixes_must_be_s3_or_https_without_userinfo() {
+    fn prefixes_must_be_s3_https_or_http_without_userinfo() {
         for bad in [
-            "http://x/",
+            "https://x/a\\..\\b/",
+            "https://x/a\tb/",
+            "https://x:443/data/",
             "ftp://x/",
             "https://u:p@host/data/",
             "https://host/data/?x=1",
@@ -645,6 +684,14 @@ mod tests {
         assert_eq!(
             validate_prefix("s3://openui-geo/tests/").unwrap(),
             "s3://openui-geo/tests/"
+        );
+    }
+
+    #[test]
+    fn http_prefixes_are_accepted_for_boundary_sources() {
+        assert_eq!(
+            validate_prefix("http://rustfs:9000").unwrap(),
+            "http://rustfs:9000/"
         );
     }
 

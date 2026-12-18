@@ -16,9 +16,11 @@ export interface DatasetBrief {
   [key: string]: unknown;
 }
 
+/** Request body for /v1/query. Built by query-contract.ts; see OUG-9 for the server side. */
 export interface QueryRequest {
   sql: string;
-  datasets: string[];
+  datasets?: string[];
+  format: "arrow";
   limit?: number;
 }
 

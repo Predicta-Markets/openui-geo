@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 env:
-  GEO_DATABASE_URL: postgres://geo:geo@postgis:5432/geo
-  GEO_S3_ENDPOINT_URL: http://rustfs:9000
+  GEO_DATABASE_URL: postgres://geo:geo@localhost:5432/geo
+  GEO_S3_ENDPOINT_URL: http://localhost:9000
   GEO_S3_BUCKET: openui-geo
   GEO_S3_REGION: us-east-1
   AWS_ACCESS_KEY_ID: openui-geo
@@ -34,7 +34,6 @@ jobs:
 
   rust:
     runs-on: ubuntu-latest
-    container: ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
     services:
       postgis:
         image: postgis/postgis:17-3.5
@@ -46,53 +45,63 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U geo -d geo"
           --health-interval 5s --health-timeout 5s --health-retries 10
-      rustfs:
-        image: rustfs/rustfs:1.0.7
-        env:
-          RUSTFS_ACCESS_KEY: openui-geo
-          RUSTFS_SECRET_KEY: openui-geo-secret
-          RUSTFS_CONSOLE_ENABLE: "false"
-          RUSTFS_VOLUMES: /data
-        ports: ["9000:9000"]
-        options: --tmpfs /data:uid=10001,gid=10001
     steps:
-      # The GDAL image is the workspace image (ghcr.io/osgeo/gdal, with Parquet, PMTiles and COG
-      # writers). It has no git, curl or unzip, and actions/checkout needs git, so install it first.
-      - name: Base packages
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends git curl ca-certificates unzip build-essential pkg-config libssl-dev clang protobuf-compiler
       - uses: actions/checkout@v4
-      # The job runs as root in the container but the workspace belongs to the runner user, so
-      # git refuses it ("dubious ownership"); actions/checkout only trusts it under a temporary HOME.
-      - name: Trust the workspace for git
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Rust toolchain
+      - name: System packages
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy,rustfmt
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: AWS CLI (v2 installer; the image has no awscli package)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev clang protobuf-compiler
+      # Boundary ingest and dataset upload run GDAL on GeoParquet, PMTiles and COG. Ubuntu's gdal-bin
+      # has no Parquet driver, so CI
+      # uses the GDAL image the Arya workspace is built on (.arya/Dockerfile), through small wrappers.
+      # Host networking reaches PostGIS on localhost; the temp dir and the checkout are mounted at the
+      # same paths, and the runner's uid keeps the files GDAL writes removable by the tests.
+      - name: GDAL with Parquet (OSGeo image)
         run: |
-          curl -sSfL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscli.zip
-          unzip -q /tmp/awscli.zip -d /tmp
-          /tmp/aws/install
-      - name: GDAL drivers (must be present)
+          image=ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
+          docker pull -q "$image"
+          tmp="${TMPDIR:-/tmp}"
+          for tool in ogr2ogr ogrinfo gdalinfo gdal_translate gdalsrsinfo; do
+            sudo tee "/usr/local/bin/$tool" >/dev/null <<EOF
+          #!/bin/sh
+          exec docker run --rm -i --network host --user "\$(id -u):\$(id -g)" \\
+            -v "$tmp:$tmp" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "\$PWD" \\
+            -e GDAL_SKIP -e CPL_VSIL_CURL_ALLOWED_EXTENSIONS -e GDAL_HTTP_MAX_RETRY -e GDAL_HTTP_TIMEOUT \\
+            -e GDAL_HTTP_CONNECTTIMEOUT -e OGR_SQLITE_ALLOW_EXTERNAL_ACCESS -e PGPASSWORD \\
+            "$image" $tool "\$@"
+          EOF
+            sudo chmod +x "/usr/local/bin/$tool"
+          done
+          ogrinfo --formats | grep -q 'Parquet -vector-'
+          ogrinfo --formats | grep -q 'PMTiles -vector-'
+          gdal_translate --formats | grep -q 'COG -raster-'
+      # geo-query only ever LOADs DuckDB's spatial extension (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
+      # the Arya image bakes it in (.arya/Dockerfile). Same DuckDB version as the duckdb crate (v2.0.1).
+      - name: DuckDB spatial extension
         run: |
-          ogrinfo --formats | grep -i parquet
-          ogrinfo --formats | grep -i pmtiles
-          gdal_translate --formats | grep -i cog
+          dir="$RUNNER_TEMP/duckdb-extensions"
+          python3 -m venv "$RUNNER_TEMP/duckdb-venv"
+          "$RUNNER_TEMP/duckdb-venv/bin/pip" install -q duckdb==2.0.1
+          "$RUNNER_TEMP/duckdb-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
+          echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-      - name: Create the bucket on rustfs
+      - name: Start S3 store (rustfs) and create the bucket
         run: |
+          dir="$(mktemp -d)"
+          chmod 777 "$dir"
+          docker run -d --name rustfs -p 9000:9000 -v "$dir:/data" \
+            -e RUSTFS_ACCESS_KEY=openui-geo -e RUSTFS_SECRET_KEY=openui-geo-secret \
+            -e RUSTFS_CONSOLE_ENABLE=false rustfs/rustfs:1.0.7 /data
           for i in $(seq 1 60); do
-            if aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket openui-geo 2>/dev/null \
-              || aws --endpoint-url http://rustfs:9000 s3 mb s3://openui-geo 2>/dev/null; then
+            if aws --endpoint-url http://localhost:9000 s3api head-bucket --bucket openui-geo 2>/dev/null \
+              || aws --endpoint-url http://localhost:9000 s3 mb s3://openui-geo 2>/dev/null; then
               echo "bucket ready"; exit 0
             fi
             sleep 1
           done
+          docker logs rustfs
           echo "S3 store did not become ready" >&2
           exit 1
       - name: Test

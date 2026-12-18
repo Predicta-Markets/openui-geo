@@ -11,12 +11,14 @@ environment:
   - postgis
   - rustfs
   - rustfs-init
+  - docker
   # The sum of the caps in .arya/compose.yml: workspace 3.5 / 5g, postgis 1 / 768m, rustfs 0.125 / 192m,
-  # rustfs-init 0.125 / 64m. Arya refuses caps that add up to more. Rust builds need the disk.
+  # rustfs-init 0.125 / 128m, docker 1.25 / 3g. Arya refuses caps that add up to more. Rust builds need the
+  # disk, and the docker service keeps base images and build layers on it.
   resources:
-    cpus: 4.75
-    memory: 6144m
-    disk: 25g
+    cpus: 6
+    memory: 9280m
+    disk: 45g
 
 playbook:
   # Installs only what exists yet, so setup passes on a nearly empty repo.
@@ -121,6 +123,11 @@ playbook:
     scratch Playwright spec that answers page.route("**/v1/**") with fixtures, run
     `ws pnpm -C examples/host-app exec playwright install chromium` once, run the spec and compare the
     screenshots with docs/design/mockups/. Delete the scratch spec before committing.
+
+    Docker (images, buildx, a second container, Trivy): `ws docker ...` uses the run's own daemon (service
+    `docker`), never the runner's. A port published with `ws docker run -p 8080:8080 ...` is reached as
+    `ws curl http://docker:8080/...`. Build with `ws docker buildx build --load` for the runner's platform; a
+    multi-arch build belongs in CI, not here.
 
     Publishing to npm or GHCR is manual and cannot be run here: say so and leave it for a person.
   reviewers:
