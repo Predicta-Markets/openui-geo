@@ -496,6 +496,7 @@ async fn deleting_a_referenced_boundary_is_refused_until_the_reference_is_gone()
         source: Source::Duckdb,
         name: "Wards by code".into(),
         location: "s3://openui-geo/test.geoparquet".into(),
+        tiles_path: None,
         geometry_ref: Some(json!({"boundary": ward, "join_key": "pcode"})),
         crs_source: None,
         schema: json!({"columns": [{"name": "pcode", "type": "string"}]}),

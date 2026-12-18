@@ -29,6 +29,7 @@ fn file_dataset(id: &str, owner: &str, file: &str) -> NewDataset {
         name: id.into(),
         location: testdata(file),
         geometry_ref: None,
+        tiles_path: None,
         crs_source: None,
         schema: json!({"columns": []}),
         provenance: json!({}),
