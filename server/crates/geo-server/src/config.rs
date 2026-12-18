@@ -354,6 +354,7 @@ impl Config {
 }
 
 /// Check one `GEO_ALLOWED_SOURCE_PREFIXES` entry and return it normalised to end in `/`.
+/// An absolute local directory (for PMTiles tile sources) is accepted without dot segments.
 /// `s3://`, `https://` and `http://` are accepted (boundary registration may read an `http://`
 /// prefix; dataset registration by URL refuses `http://` URLs whatever the allowlist says). The
 /// host (or bucket) must be exact and may not carry userinfo; the prefix may not carry a query,
@@ -368,6 +369,14 @@ pub fn validate_prefix(raw: &str) -> Result<String, String> {
             "{raw:?} may not contain backslashes, spaces or control characters"
         ));
     }
+    // An absolute local directory, for PMTiles tile sources on the server's disk. Registration
+    // by URL and boundary registration parse a URL scheme first, so they never match it.
+    if raw.starts_with('/') {
+        if raw.split('/').any(|seg| seg == "." || seg == "..") {
+            return Err(format!("{raw:?} may not contain dot segments"));
+        }
+        return Ok(raw.trim_end_matches('/').to_string() + "/");
+    }
     let (scheme, rest) = if let Some(r) = raw.strip_prefix("s3://") {
         ("s3", r)
     } else if let Some(r) = raw.strip_prefix("https://") {
@@ -376,7 +385,7 @@ pub fn validate_prefix(raw: &str) -> Result<String, String> {
         ("http", r)
     } else {
         return Err(format!(
-            "{raw:?} must start with s3://, https:// or http://"
+            "{raw:?} must be an absolute path or start with s3://, https:// or http://"
         ));
     };
     if raw.contains('?') || raw.contains('#') {
@@ -590,7 +599,10 @@ mod tests {
             "GEO_CORS_ORIGINS",
             "https://a.example, http://localhost:5173",
         ));
-        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,https://x/"));
+        pairs.push((
+            "GEO_ALLOWED_SOURCE_PREFIXES",
+            "s3://b/,https://x/,/srv/tiles",
+        ));
         pairs.push(("GEO_S3_BUCKET", "openui-geo"));
         pairs.push(("AWS_ACCESS_KEY_ID", "k"));
         pairs.push(("AWS_SECRET_ACCESS_KEY", "s"));
@@ -599,7 +611,10 @@ mod tests {
             c.cors_origins,
             ["https://a.example", "http://localhost:5173"]
         );
-        assert_eq!(c.allowed_source_prefixes, ["s3://b/", "https://x/"]);
+        assert_eq!(
+            c.allowed_source_prefixes,
+            ["s3://b/", "https://x/", "/srv/tiles/"]
+        );
     }
 
     #[test]
@@ -641,6 +656,9 @@ mod tests {
             "https://host/data/#frag",
             "https://host/../etc/",
             "https:///nohost/",
+            "relative/dir/",
+            "/srv/tiles/../etc/",
+            "/srv/./tiles/",
         ] {
             let mut pairs = BASE.to_vec();
             pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", bad));
