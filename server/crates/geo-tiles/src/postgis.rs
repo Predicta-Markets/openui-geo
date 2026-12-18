@@ -26,6 +26,77 @@ fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
+/// A PostGIS tile function (OUG-23), written `schema.name` in the dataset `location`. It must have
+/// the signature `(z int, x int, y int, query json) -> bytea`; registration checks that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostgisFunction {
+    pub schema: String,
+    pub name: String,
+}
+
+impl PostgisFunction {
+    pub fn parse(location: &str) -> Result<Self, TileError> {
+        let bad = || {
+            TileError::NotAllowed(format!(
+                "PostGIS function must be schema.name, got {location:?}"
+            ))
+        };
+        let (schema, name) = location.split_once('.').ok_or_else(bad)?;
+        let lower = schema.to_ascii_lowercase();
+        if !valid_ident(schema)
+            || !valid_ident(name)
+            || lower.starts_with("pg_")
+            || lower == "information_schema"
+        {
+            return Err(bad());
+        }
+        Ok(Self {
+            schema: schema.into(),
+            name: name.into(),
+        })
+    }
+}
+
+/// Uncompressed MVT bytes for one tile from a tile function; empty when it returns nothing. The
+/// call runs in a READ ONLY transaction with a timeout, as for tables. The `query json` argument is
+/// the constant `'{}'` for now (passing tile parameters into it is a follow-up).
+pub async fn function_tile(
+    pool: &PgPool,
+    f: &PostgisFunction,
+    z: u8,
+    x: u32,
+    y: u32,
+) -> Result<Vec<u8>, TileError> {
+    let read = |e: sqlx::Error| TileError::Read(e.to_string());
+    let n = 1u64 << z.min(31);
+    if z > 30 || u64::from(x) >= n || u64::from(y) >= n {
+        return Ok(vec![]);
+    }
+    let sql = format!(
+        "SELECT COALESCE({}.{}($1, $2, $3, '{{}}'::json), ''::bytea)",
+        quote(&f.schema),
+        quote(&f.name)
+    );
+    let mut tx = pool.begin().await.map_err(read)?;
+    sqlx::query("SET TRANSACTION READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(read)?;
+    sqlx::query("SET LOCAL statement_timeout = '10s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(read)?;
+    let bytes: Vec<u8> = sqlx::query_scalar(&sql)
+        .bind(i32::from(z))
+        .bind(x as i32)
+        .bind(y as i32)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(read)?;
+    tx.rollback().await.map_err(read)?;
+    Ok(bytes)
+}
+
 impl PostgisTable {
     /// `location` must be `schema.table`. `geometry_ref` may be `{"column": "name"}`; the
     /// default geometry column is `geom`. System schemas are refused.
