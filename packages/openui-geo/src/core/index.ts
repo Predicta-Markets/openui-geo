@@ -12,6 +12,7 @@ export { MapLoading } from "./MapLoading";
 export { GeoMap, type GeoMapProps } from "./GeoMap";
 export { VectorLayer, type VectorLayerProps, type VectorLayerMeta } from "./VectorLayer";
 export { MapLegend, type MapLegendProps } from "./MapLegend";
+export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
 export type { ScaleKind, Scale } from "./scale";
 export { BASEMAP_NAMES, BASEMAP_STYLES, resolveBasemap, type BasemapName } from "./basemaps";
 export { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";

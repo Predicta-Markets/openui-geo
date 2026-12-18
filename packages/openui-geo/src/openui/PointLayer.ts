@@ -1,6 +1,7 @@
 import { defineComponent } from "@openuidev/react-lang";
 import { createElement } from "react";
 import { z } from "zod";
+import { checkLayerProps, layerOptions, layerProps } from "./layer-props";
 import { PointLayer as CorePointLayer } from "../core";
 
 // OpenUI passes positional arguments, so a skipped optional slot arrives as null. Null means absent.
@@ -34,12 +35,14 @@ const pointLayerProps = z
       .array(z.string().min(1))
       .nullish()
       .describe("Columns to show when a point is hovered; the first is the heading"),
+    ...layerProps,
   })
   .strict()
   .refine(exactlyOne, { message: "Give exactly one of dataset or query" })
   .refine((p) => !p.radiusRange || p.radiusRange[0] <= p.radiusRange[1], {
     message: "radiusRange must be [min, max] with min at most max",
-  });
+  })
+  .superRefine((p, ctx) => checkLayerProps(p, ctx));
 
 /** Readable problems. OpenUI's runtime check does not enforce refinements, so the component re-checks. */
 function pointProblems(props: Record<string, unknown>): string[] {
@@ -81,6 +84,7 @@ export const PointLayerDefinition = defineComponent({
       radiusRange: opt(props.radiusRange) as [number, number] | undefined,
       colorBy: opt(props.colorBy),
       tooltip: opt(props.tooltip),
+      ...layerOptions(props),
     });
   },
 });

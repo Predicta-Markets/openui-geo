@@ -16,6 +16,10 @@ vi.mock("maplibre-gl", () => ({
     jumpTo = vi.fn();
     setStyle = vi.fn();
     getLayer = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
     once = vi.fn((ev: string, fn: () => void) => {
       if (ev === "idle") idleFns.push(fn);
     });
