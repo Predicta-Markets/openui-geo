@@ -120,10 +120,29 @@ function childName(child: ReactNode): string {
   return "Layer";
 }
 
+/** The camera: `[longitude, latitude]` of the centre and the zoom. */
+export interface MapView {
+  center: [number, number];
+  zoom: number;
+}
+
+export const DEFAULT_CENTER: [number, number] = [0, 20];
+export const DEFAULT_ZOOM = 2;
+
+/** Two cameras this close are the same view (degrees and zoom levels). */
+const VIEW_EPSILON = { center: 1e-6, zoom: 1e-4 };
+
 export interface GeoMapProps {
   /** `[longitude, latitude]` of the view centre. */
   center?: [number, number];
   zoom?: number;
+  /**
+   * A controlled camera. When set it overrides `center` and `zoom`, and the map moves to it only
+   * when it differs from the live camera, so a drag in progress is not snapped back.
+   */
+  view?: MapView;
+  /** Called on every move the user makes (drag, zoom, rotate). Programmatic moves do not call it. */
+  onMove?: (view: MapView) => void;
   /** A named free style (`light`, `dark`, `streets`, `minimal`) or, for hosts, a style URL. */
   basemap?: string;
   /** Card height in pixels. */
@@ -161,13 +180,21 @@ const zoomButton: CSSProperties = {
 };
 
 export function GeoMap({
-  center = [0, 20],
-  zoom = 2,
+  center: centerProp = DEFAULT_CENTER,
+  zoom: zoomProp = DEFAULT_ZOOM,
+  view,
+  onMove,
   basemap = "light",
   height = 420,
   children,
   onRetry,
 }: GeoMapProps) {
+  const center = view ? view.center : centerProp;
+  const zoom = view ? view.zoom : zoomProp;
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  // True while GeoMap itself moves the camera, so its own jumpTo is not reported as a user move.
+  const moving = useRef(false);
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
@@ -202,6 +229,20 @@ export function GeoMap({
     };
   }, [registry]);
 
+  // Reports the user's own moves. MapLibre fires `move` for jumpTo too, so GeoMap's moves are skipped.
+  useEffect(() => {
+    if (!map) return;
+    const onUserMove = () => {
+      if (moving.current || !onMoveRef.current) return;
+      const c = map.getCenter();
+      onMoveRef.current({ center: [c.lng, c.lat], zoom: map.getZoom() });
+    };
+    map.on("move", onUserMove);
+    return () => {
+      map.off("move", onUserMove);
+    };
+  }, [map]);
+
   const firstView = useRef(true);
   useEffect(() => {
     if (!map) return;
@@ -209,7 +250,18 @@ export function GeoMap({
       firstView.current = false;
       return;
     }
-    map.jumpTo({ center, zoom });
+    // A controlled view that matches the live camera is already shown: do not move the map.
+    if (view) {
+      const c = map.getCenter();
+      const sameCenter = Math.abs(c.lng - center[0]) < VIEW_EPSILON.center && Math.abs(c.lat - center[1]) < VIEW_EPSILON.center;
+      if (sameCenter && Math.abs(map.getZoom() - zoom) < VIEW_EPSILON.zoom) return;
+    }
+    moving.current = true;
+    try {
+      map.jumpTo({ center, zoom });
+    } finally {
+      moving.current = false;
+    }
   }, [map, center[0], center[1], zoom]);
 
   // setStyle removes every custom layer and source. They are drawn again once the new style loads.
