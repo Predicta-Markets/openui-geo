@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -32,6 +33,8 @@ use crate::tiles;
 pub struct AppState {
     pub config: Arc<Config>,
     pub pool: PgPool,
+    /// Live PostGIS sources: one pool per configured connection (OUG-23).
+    pub pg: HashMap<String, PgPool>,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
     /// Fetches projection files by URL.
@@ -138,7 +141,7 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
-        ("/v1/datasets", get(datasets::list)),
+        ("/v1/datasets", get(datasets::list).post(datasets::register)),
         (
             "/v1/datasets/{id}",
             get(datasets::get_one).delete(datasets::delete_one),

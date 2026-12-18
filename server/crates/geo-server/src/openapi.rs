@@ -22,6 +22,7 @@ impl Modify for BearerAuth {
         crate::app::openapi_json,
         crate::app::docs,
         crate::datasets::list,
+        crate::datasets::register,
         crate::datasets::get_one,
         crate::datasets::delete_one,
         crate::datasets::pin,

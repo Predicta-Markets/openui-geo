@@ -13,6 +13,7 @@ pub mod geomatch_source;
 pub mod llm;
 pub mod mcp;
 pub mod openapi;
+pub mod postgis_sources;
 pub mod projection_source;
 pub mod projections;
 pub mod query;
@@ -70,9 +71,11 @@ pub async fn serve(config: Config) -> Result<(), String> {
         projection_source::HttpSource::new()
             .map_err(|e| format!("cannot start the HTTP client: {e}"))?,
     );
+    let pg = postgis_sources::pools(&config)?;
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
+        pg,
         store,
         projections,
         tiles: Default::default(),
