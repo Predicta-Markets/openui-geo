@@ -7,6 +7,7 @@ import { LayerControl } from "./LayerControl";
 import { VectorLayer } from "./VectorLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
+import { ChangeLayerDefinition } from "./ChangeLayer";
 import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
@@ -16,7 +17,14 @@ registerGeoChild(PointLayerDefinition, "layer");
 
 /** Every geo component, ready to merge into a host's OpenUI library. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const geoComponents: DefinedComponent<any>[] = [defineGeoMap(), VectorLayer, PointLayerDefinition, MapLegend, LayerControl];
+export const geoComponents: DefinedComponent<any>[] = [
+  defineGeoMap(),
+  VectorLayer,
+  PointLayerDefinition,
+  ChangeLayerDefinition,
+  MapLegend,
+  LayerControl,
+];
 
 export interface GeoLibraryOptions {
   /** The host's own components, merged with the geo ones. */

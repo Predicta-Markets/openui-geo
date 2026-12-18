@@ -264,11 +264,6 @@ async function mount(props: Partial<ChangeLayerProps> = {}, mapPeriod?: number, 
   return { map, host };
 }
 
-async function rerender(props: Partial<ChangeLayerProps> = {}, mapPeriod?: number) {
-  await act(async () => root!.render(tree(props, mapPeriod)));
-  await flush();
-}
-
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 const dashed = (map: { specs: Map<string, { paint?: Record<string, unknown> }> }) =>
   map.specs.get("change-line")?.paint?.["line-dasharray"] !== undefined;

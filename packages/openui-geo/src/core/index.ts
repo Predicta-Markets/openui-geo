@@ -16,6 +16,9 @@ export {
   type Status,
 } from "./hooks";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
+export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { ProjectedTag } from "./ProjectedTag";
+export { isProjectedFor, latestPeriod, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
@@ -32,6 +35,8 @@ export {
   useGeoMapLayers,
   useLayerMeta,
   useLayerStatuses,
+  useMapPeriod,
+  useSetMapPeriod,
   useRegisterLayer,
   useReportLayerStatus,
   type LayerStatus,
