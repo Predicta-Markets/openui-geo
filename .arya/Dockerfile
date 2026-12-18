@@ -62,10 +62,32 @@ RUN mkdir -p /cache/cargo /cache/uv /cache/home /cache/pnpm-store /cache/npm-glo
  && rustup component add clippy rustfmt \
  && rustc --version && cargo --version && ogr2ogr --version
 
+# DuckDB's prebuilt shared library (v2.0.1, the same build as the spatial extension below), so the duckdb
+# crate links it instead of compiling DuckDB's C++: a cold build of server/ drops from 16-20 minutes to about
+# 2.5. In /usr/local/lib so tests and `cargo run` find it without LD_LIBRARY_PATH. DUCKDB_DOWNLOAD_LIB=0
+# keeps the crate from downloading its own copy. Checksums pinned; the version must match the `duckdb`
+# crate pinned in server/crates/geo-query/Cargo.toml.
+ARG DUCKDB_VERSION=2.0.1
+RUN set -e; arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) plat=amd64; sum=e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e ;; \
+      aarch64) plat=arm64; sum=811e8b4d0226f5e531f583aadc798070ffb33b350e3823be563a2ebeb2c68593 ;; \
+      *) echo "no prebuilt DuckDB for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/libduckdb.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-shared-libs-linux-${plat}.tar.gz"; \
+    echo "$sum  /tmp/libduckdb.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/libduckdb; tar -xzf /tmp/libduckdb.tgz -C /tmp/libduckdb; \
+    install -m 755 /tmp/libduckdb/libduckdb.so /usr/local/lib/libduckdb.so; \
+    install -m 644 /tmp/libduckdb/*.h /usr/local/include/; \
+    rm -rf /tmp/libduckdb.tgz /tmp/libduckdb; \
+    ldconfig
+ENV DUCKDB_LIB_DIR=/usr/local/lib \
+    DUCKDB_INCLUDE_DIR=/usr/local/include \
+    DUCKDB_DOWNLOAD_LIB=0
+
 # sccache, so AryaFactory's runners can cache compiles between runs: the runner points RUSTC_WRAPPER at a
 # shim that uses this binary when it's here (and runs rustc as is when it isn't), with SCCACHE_DIR on a
-# per-runner volume. The cc crate sends C/C++ through it too, so bundled DuckDB, about 20 minutes of
-# cold compile, is built once per runner instead of once per run. Static musl build, checksum pinned.
+# per-runner volume. Static musl build, checksum pinned.
 ARG SCCACHE_VERSION=0.21.0
 RUN set -e; arch="$(uname -m)"; \
     case "$arch" in \
