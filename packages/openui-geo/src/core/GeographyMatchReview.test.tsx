@@ -85,10 +85,10 @@ interface Call {
 /** A fake geo-server: `handle` answers each request; every call is recorded. */
 function fakeServer(handle: (c: Call) => { status?: number; body: unknown }) {
   const calls: Call[] = [];
-  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const c: Call = {
       method: init?.method ?? "GET",
-      url: input.replace("https://geo.test", ""),
+      url: String(input).replace("https://geo.test", ""),
       body: init?.body ? JSON.parse(init.body as string) : undefined,
     };
     calls.push(c);
@@ -180,7 +180,7 @@ describe("GeographyMatchReview", () => {
       body: { action: "accept", value: "Embakasi Nth" },
     });
     expect(resolved).toHaveBeenCalledTimes(1);
-    const r = resolved.mock.calls[0][0] as MatchResolution;
+    const r = resolved.mock.calls[0]![0] as MatchResolution;
     expect(r.join).toBe(JOIN);
     expect(r.accepted).toEqual([
       { value: "Embakasi Nth", code: "KE047002" },
@@ -241,9 +241,10 @@ describe("GeographyMatchReview", () => {
 
   it("only offers bulk accept for untied suggestions at the threshold", () => {
     const [high, low] = view().rows;
+    if (!high || !low) throw new Error("fixture rows missing");
     expect(acceptAllEligible(high, 0.8)).toBe(true);
     expect(acceptAllEligible(low, 0.8)).toBe(false);
-    const tied = { ...high, candidates: [high.candidates[0], { ...high.candidates[0], code: "KE047099" }] };
+    const tied = { ...high, candidates: [high.candidates[0]!, { ...high.candidates[0]!, code: "KE047099" }] };
     expect(acceptAllEligible(tied, 0.8)).toBe(false);
   });
 
