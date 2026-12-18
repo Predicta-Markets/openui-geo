@@ -2,8 +2,9 @@
 // again before drawing (rule 1: a coordinate or GeoJSON `dataset` never reaches the map).
 import { defineComponent } from "@openuidev/react-lang";
 import { createElement } from "react";
-import { VectorLayer as CoreVectorLayer } from "../core/VectorLayer";
+import { VectorLayer as CoreVectorLayer, type VectorLayerProps } from "../core/VectorLayer";
 import { registerGeoChild } from "./children";
+import { layerOptions } from "./layer-props";
 import { vectorLayerProps, vectorLayerRules } from "./VectorLayer.schema";
 
 export const VectorLayer = defineComponent({
@@ -20,7 +21,9 @@ export const VectorLayer = defineComponent({
         parsed.error.issues.map((i) => `${i.path.join(".") || "layer"}: ${i.message}`).join(" "),
       );
     }
-    return createElement(CoreVectorLayer, parsed.data);
+    // Null means absent: layerOptions turns the shared props' nulls into undefined. The cast covers
+    // the other nullable keys OpenUI passes, which the core component has never seen as null.
+    return createElement(CoreVectorLayer, { ...parsed.data, ...layerOptions(parsed.data) } as VectorLayerProps);
   },
 });
 

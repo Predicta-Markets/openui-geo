@@ -35,6 +35,12 @@ export function childTypeName(child: unknown): string | undefined {
 
 export const MAX_LAYERS = 8;
 
+/** The `id` prop of a parsed layer element, when it has one (layers must not share it). */
+function childId(child: unknown): string | undefined {
+  const props = (child as { props?: { id?: unknown } } | undefined)?.props;
+  return typeof props?.id === "string" ? props.id : undefined;
+}
+
 /**
  * Readable problems with a GeoMap's children: anything that is not a registered layer or
  * control, and more than MAX_LAYERS layers. OpenUI's own check leaves component slots that
@@ -44,6 +50,7 @@ export function checkChildren(children: readonly unknown[] | undefined): string[
   const problems: string[] = [];
   const known = new Map(registered.map((r) => [r.component.name, r.kind]));
   let layers = 0;
+  const ids = new Map<string, number>();
   for (const child of children ?? []) {
     const name = childTypeName(child);
     const kind = name ? known.get(name) : undefined;
@@ -55,9 +62,14 @@ export function checkChildren(children: readonly unknown[] | undefined): string[
       );
     } else if (kind === "layer") {
       layers += 1;
+      const id = childId(child);
+      if (id !== undefined) ids.set(id, (ids.get(id) ?? 0) + 1);
     }
   }
   if (layers > MAX_LAYERS) problems.push(`A map holds at most ${MAX_LAYERS} layers, got ${layers}.`);
+  for (const [id, n] of ids) {
+    if (n > 1) problems.push(`Two layers share the id "${id}". Give each layer its own id.`);
+  }
   return problems;
 }
 
