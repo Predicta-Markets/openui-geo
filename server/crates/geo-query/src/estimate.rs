@@ -16,10 +16,10 @@ pub fn largest(plan: &Value, key: &str) -> Option<u64> {
         match v {
             Value::Object(map) => {
                 for (k, child) in map {
-                    if k == key {
-                        if let Some(n) = number(child) {
-                            *best = Some(best.map_or(n, |b| b.max(n)));
-                        }
+                    if k == key
+                        && let Some(n) = number(child)
+                    {
+                        *best = Some(best.map_or(n, |b| b.max(n)));
                     }
                     walk(child, key, best);
                 }
