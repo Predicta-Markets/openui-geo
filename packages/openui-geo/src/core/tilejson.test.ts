@@ -2,7 +2,64 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GeoError } from "./errors";
-import { missingColumn, tileLayerInfo, toSource, type TileJson } from "./tilejson";
+import {
+  formatRescaleNumber,
+  missingColumn,
+  rescaleParam,
+  tileJsonQuery,
+  tileLayerInfo,
+  toRasterSource,
+  toSource,
+  type TileJson,
+} from "./tilejson";
+
+const rasterFixture = JSON.parse(
+  readFileSync(join(__dirname, "../../../../testdata/tilejson/rainfall.json"), "utf8"),
+) as TileJson;
+
+describe("formatRescaleNumber", () => {
+  it("writes plain decimals, never exponent form", () => {
+    expect(formatRescaleNumber(1e-7)).toBe("0.0000001");
+    expect(formatRescaleNumber(1e21)).toBe("1" + "0".repeat(21));
+    expect(formatRescaleNumber(1e21).length).toBe(22);
+    expect(formatRescaleNumber(-0.5)).toBe("-0.5");
+    expect(formatRescaleNumber(1600)).toBe("1600");
+    expect(formatRescaleNumber(-1.5e-7)).toBe("-0.00000015");
+  });
+
+  it("refuses values that are not finite", () => {
+    expect(() => formatRescaleNumber(Number.NaN)).toThrow(GeoError);
+    expect(() => formatRescaleNumber(Number.POSITIVE_INFINITY)).toThrow(GeoError);
+  });
+
+  it("builds min,max for a range", () => {
+    expect(rescaleParam([0, 100])).toBe("0,100");
+    expect(rescaleParam([1e-7, 1])).toBe("0.0000001,1");
+  });
+});
+
+describe("tileJsonQuery", () => {
+  it("is empty with no params, and keeps a fixed order", () => {
+    expect(tileJsonQuery()).toBe("");
+    expect(tileJsonQuery({ expression: "b1 * 0.5", colormap: "blues" })).toBe("colormap=blues&expression=b1+*+0.5");
+  });
+});
+
+describe("toRasterSource", () => {
+  it("builds a raster source from a raster TileJSON with no vector_layers", () => {
+    const source = toRasterSource(rasterFixture);
+    expect(source.type).toBe("raster");
+    expect(source.tileSize).toBe(256);
+    expect(source.tiles).toEqual(rasterFixture.tiles);
+    expect(source.tiles[0]).toContain("colormap=blues");
+    expect(source.bounds).toEqual(rasterFixture.bounds);
+    expect(rasterFixture.vector_layers).toBeUndefined();
+  });
+
+  it("refuses a TileJSON with no tile URLs", () => {
+    expect(() => toRasterSource({ tiles: [] })).toThrow(GeoError);
+  });
+});
 
 const fixture = JSON.parse(
   readFileSync(join(__dirname, "../../../../testdata/tilejson/wards_change.json"), "utf8"),
