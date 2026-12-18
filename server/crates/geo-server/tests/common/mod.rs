@@ -38,6 +38,7 @@ pub fn router_with(config: Config) -> Router {
         .connect_lazy(&config.database_url)
         .unwrap();
     build_router(AppState {
+        pg: geo_server::postgis_sources::pools(&config).unwrap(),
         config: Arc::new(config),
         pool,
         store: Arc::new(geo_registry::LoggingFileStore),
@@ -52,6 +53,7 @@ pub fn router_with_pool(
     store: Arc<dyn geo_registry::FileStore>,
 ) -> Router {
     build_router(AppState {
+        pg: geo_server::postgis_sources::pools(&config).unwrap(),
         config: Arc::new(config),
         pool,
         store,

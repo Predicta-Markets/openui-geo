@@ -128,6 +128,8 @@ mod tests {
             row_count: None,
             extent: None,
             stats: None,
+            connection: None,
+            max_age: None,
             created_at: "2026-01-01T00:00:00Z".into(),
         }
     }
