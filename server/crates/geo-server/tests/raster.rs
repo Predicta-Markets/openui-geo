@@ -87,6 +87,7 @@ fn raster(id: &str, owner: &str) -> NewDataset {
         source: Source::Titiler,
         name: "Rainfall".into(),
         location: LOCATION.into(),
+        tiles_path: None,
         geometry_ref: None,
         crs_source: Some("EPSG:4326".into()),
         schema: json!({}),

@@ -28,7 +28,11 @@ async fn every_registered_route_exists() {
         let (res, body) = send(&app, get_with_token(p, "tok-levdex")).await;
         // A registered route may still answer 404 for a missing resource, but never "No such route."
         if res.status() == StatusCode::NOT_FOUND {
-            assert_eq!(json(&body)["error"]["message"], "No such dataset.", "{p}");
+            let message = json(&body)["error"]["message"].clone();
+            assert!(
+                message == "No such dataset." || message == "No such job.",
+                "{p}: {message}"
+            );
         }
     }
 }

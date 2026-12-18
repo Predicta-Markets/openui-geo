@@ -54,6 +54,7 @@ pub fn new_dataset(id: &str, kind: Kind, owner: &str) -> NewDataset {
         source: Source::Duckdb,
         name: "Test dataset".into(),
         location: "s3://openui-geo/test.geoparquet".into(),
+        tiles_path: None,
         geometry_ref: None,
         crs_source: Some("EPSG:4326".into()),
         schema: json!({"columns": [{"name": "value", "type": "double"}]}),
