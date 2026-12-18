@@ -1,0 +1,26 @@
+{
+  "columns": [
+    "pcode",
+    "ward_name"
+  ],
+  "geometry_columns_left_out": [
+    "geometry"
+  ],
+  "kind": "rows",
+  "row_count": 3,
+  "rows": [
+    {
+      "pcode": "KE047001",
+      "ward_name": "Sample ward 1"
+    },
+    {
+      "pcode": "KE047002",
+      "ward_name": "Sample ward 2"
+    },
+    {
+      "pcode": "KE047003",
+      "ward_name": "Sample ward 3"
+    }
+  ],
+  "summary": "3 rows inline. Geometry columns left out: geometry."
+}
