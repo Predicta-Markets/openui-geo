@@ -8,6 +8,7 @@ import { ScenarioCompare } from "./ScenarioCompare";
 import { ScenarioControl } from "./ScenarioControl";
 import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
+import { RasterLayer } from "./RasterLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
 import { registerGeoChild } from "./children";
@@ -22,6 +23,7 @@ registerGeoChild(PointLayerDefinition, "layer");
 export const geoComponents: DefinedComponent<any>[] = [
   defineGeoMap(),
   VectorLayer,
+  RasterLayer,
   PointLayerDefinition,
   MapLegend,
   LayerControl,

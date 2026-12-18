@@ -12,6 +12,7 @@ use crate::access::{internal, readable};
 use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
+use crate::postgis_sources;
 
 #[derive(Serialize, ToSchema)]
 pub struct DatasetList {
@@ -102,6 +103,30 @@ pub async fn get_one(
     Path(id): Path<String>,
 ) -> Result<Json<Dataset>, ApiError> {
     Ok(Json(readable(&state, &id, &host).await?))
+}
+
+/// Register a dataset from a server-side source. Only `source: "postgis"` exists so far: a table
+/// or a tile function on a connection the operator configured. The body never carries a URL.
+#[utoipa::path(
+    post,
+    path = "/v1/datasets",
+    summary = "Register a dataset",
+    request_body(content = Object, description = "{source: \"postgis\", connection, table | function, name?, max_age?}"),
+    security(("bearer" = [])),
+    responses(
+        (status = 201, description = "The registered dataset", body = Object),
+        (status = 400, description = "Bad body, unknown connection, or the connection's role or object is refused", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "The PostGIS connection is not reachable", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn register(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Result<(StatusCode, Json<Dataset>), ApiError> {
+    let d = postgis_sources::register(&state, &host, body).await?;
+    Ok((StatusCode::CREATED, Json(d)))
 }
 
 /// Delete a dataset. Owner only.
