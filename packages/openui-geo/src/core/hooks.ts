@@ -4,7 +4,7 @@ import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
-import { parsePeriods, type PeriodSet } from "./periods";
+import { PERIODS_BRIEF_DETAIL, parsePeriods, type PeriodSet } from "./periods";
 import { queryKey } from "./sql";
 import type { TileJson } from "./tilejson";
 
@@ -66,7 +66,7 @@ export function useTileJson(id: string | null | undefined): AsyncState<TileJson>
 export function usePeriods(id: string | null | undefined): AsyncState<PeriodSet> {
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|periods|${id}`, async () =>
-    parsePeriods(await client.getBrief(id as string)),
+    parsePeriods(await client.getBrief(id as string, PERIODS_BRIEF_DETAIL)),
   );
 }
 

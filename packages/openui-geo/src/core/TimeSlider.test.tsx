@@ -36,7 +36,7 @@ function stubFetch(brief: unknown = BRIEF) {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     urls.push(url);
-    if (url.endsWith("/v1/datasets/proj_wards/brief?detail=short")) return json(brief);
+    if (url.endsWith("/v1/datasets/proj_wards/brief?detail=full")) return json(brief);
     return json({ error: { code: "not_found", message: "no" } }, 404);
   });
 }
@@ -152,7 +152,7 @@ describe("TimeSlider", () => {
     for (let i = 0; i < YEARS.length - 1; i++) key(host, "ArrowRight");
     expect(slider(host).getAttribute("aria-valuetext")).toBe("2030, projected");
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(urls).toEqual(["http://geo.test/v1/datasets/proj_wards/brief?detail=short"]);
+    expect(urls).toEqual(["http://geo.test/v1/datasets/proj_wards/brief?detail=full"]);
     expect(urls.some((u) => /tiles|query|tool|llm/.test(u))).toBe(false);
   });
 

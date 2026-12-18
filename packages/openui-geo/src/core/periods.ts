@@ -5,7 +5,14 @@
 // Accepted brief shapes (the list lives under `periods`, or `period_values` when that is set):
 //   - [{ "period": "2019", "is_projected": false }, ...]
 //   - ["2019", "2020", ...] with `projected_from: "2025"` (periods from that value on are projected)
+import type { BriefDetail } from "./api-types";
 import { GeoError } from "./errors";
+
+/**
+ * The brief tier that carries the period list. The short brief is one line of text
+ * (`{id, brief}`), so the structured periods can only live in the full brief.
+ */
+export const PERIODS_BRIEF_DETAIL: BriefDetail = "full";
 
 export type PeriodKind = "year" | "date";
 /** How a TimeSlider steps. For a year-form dataset, `month` steps one period, the same as `year`. */
