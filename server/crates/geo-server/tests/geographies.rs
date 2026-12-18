@@ -221,6 +221,61 @@ fn fixture_values() -> Vec<ValueCount> {
     .collect()
 }
 
+#[tokio::test]
+async fn padded_null_and_empty_values_are_listed_not_an_error() {
+    let db = TestDb::new().await;
+    seed(&db.pool).await;
+    geo_registry::insert(&db.pool, &messy_dataset("ds_messy", "levdex"))
+        .await
+        .unwrap();
+    let values = [
+        (Some("Westlands"), 9),
+        (Some("Westlands "), 2),
+        (None, 4),
+        (Some(""), 3),
+    ]
+    .iter()
+    .map(|(v, n)| ValueCount {
+        value: v.map(str::to_string),
+        row_count: *n,
+    })
+    .collect();
+    let state = app_state(&db, config());
+    let view = geographies::create_join(
+        &state,
+        &Fake {
+            values,
+            over: false,
+        },
+        "levdex",
+        MatchRequest {
+            dataset: "ds_messy".into(),
+            column: "ward_name".into(),
+            target: WARDS.into(),
+            parent_scope: None,
+        },
+    )
+    .await
+    .expect("colliding keys do not fail the match");
+    let mut keys: Vec<(&str, &str, i64)> = view
+        .rows
+        .iter()
+        .map(|r| (r.value.as_str(), r.status.as_str(), r.row_count))
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            ("", "unmatched", 7),
+            ("Westlands", "auto", 9),
+            ("Westlands ", "auto", 2),
+        ],
+        "padded cells keep their own row; NULL and empty cells are one blank row"
+    );
+    assert_eq!(view.total_rows, 18);
+    db.drop_db().await;
+}
+
 fn statuses(view: &Value) -> Vec<(String, String, Option<String>)> {
     view["rows"]
         .as_array()

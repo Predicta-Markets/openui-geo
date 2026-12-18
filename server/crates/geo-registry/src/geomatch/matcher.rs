@@ -26,7 +26,8 @@ pub struct Candidate {
     pub score: f64,
 }
 
-/// The match result for one distinct value. `value` is `""` for a blank value.
+/// The match result for one distinct value. `value` is the source cell as it is (not trimmed);
+/// a NULL cell is `""`, listed together with empty cells.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchRow {
     pub value: String,
@@ -142,11 +143,35 @@ pub fn match_values(
         })
         .collect();
 
-    values
-        .iter()
-        .map(|v| match v.value.as_deref().map(str::trim) {
-            None | Some("") => blank_row(v.row_count),
-            Some(raw) => match_one(raw, v.row_count, &scoped),
+    // A row's key is the source cell as it is (untrimmed), so the join table's value equals the
+    // cell a host joins on. A NULL cell and an empty cell are one blank row (`""`). Equal keys
+    // are merged and their counts added, so each key is listed once and never collides.
+    let mut keyed: Vec<(String, i64)> = Vec::with_capacity(values.len());
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for v in values {
+        let key = v.value.clone().unwrap_or_default();
+        match seen.get(&key) {
+            Some(&i) => keyed[i].1 += v.row_count,
+            None => {
+                seen.insert(key.clone(), keyed.len());
+                keyed.push((key, v.row_count));
+            }
+        }
+    }
+
+    keyed
+        .into_iter()
+        .map(|(key, row_count)| {
+            if key.trim().is_empty() {
+                MatchRow {
+                    value: key,
+                    ..blank_row(row_count)
+                }
+            } else {
+                let mut row = match_one(key.trim(), row_count, &scoped);
+                row.value = key;
+                row
+            }
         })
         .collect()
 }
@@ -338,12 +363,48 @@ mod tests {
             },
         ];
         let rows = match_values(&vs, &wards(), None);
-        assert!(
-            rows.iter()
-                .all(|r| r.status == Status::Unmatched && r.value.is_empty())
-        );
+        assert!(rows.iter().all(|r| r.status == Status::Unmatched));
+        assert_eq!(rows[0].value, "");
         assert_eq!(rows[0].row_count, 7);
+        assert_eq!(rows[1].value, "   ", "the cell is kept as it is");
         assert_eq!(rows[1].row_count, 3);
+    }
+
+    #[test]
+    fn padded_null_and_empty_values_never_share_a_key() {
+        let vs = vec![
+            ValueCount {
+                value: Some("Westlands".into()),
+                row_count: 9,
+            },
+            ValueCount {
+                value: Some("Westlands ".into()),
+                row_count: 2,
+            },
+            ValueCount {
+                value: None,
+                row_count: 4,
+            },
+            ValueCount {
+                value: Some(String::new()),
+                row_count: 3,
+            },
+        ];
+        let rows = match_values(&vs, &wards(), None);
+        let keys: Vec<&str> = rows.iter().map(|r| r.value.as_str()).collect();
+        assert_eq!(keys, ["Westlands", "Westlands ", ""]);
+        assert_eq!(rows[0].status, Status::Auto);
+        assert_eq!(
+            rows[1].status,
+            Status::Auto,
+            "padding is ignored for matching"
+        );
+        assert_eq!(rows[1].code.as_deref(), Some("KE047005"));
+        assert_eq!(rows[2].status, Status::Unmatched);
+        assert_eq!(
+            rows[2].row_count, 7,
+            "NULL and empty cells are one blank row"
+        );
     }
 
     #[test]
