@@ -193,3 +193,86 @@ jobs:
       - run: git fetch origin main
         if: github.event_name == 'pull_request'
       - run: sh .arya/checks.sh docs
+
+  docker:
+    # One image for geo-server and the raster sidecar (server/Dockerfile). Each architecture builds on a native
+    # runner (no QEMU). The build uses the gha cache; the full Rust release build is slow on a cold cache.
+    # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
+    # failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: geo-server:ci-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changed paths
+        id: paths
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch origin main
+          if git diff --name-only origin/main...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No server or image files changed; skipping."
+          fi
+      - uses: docker/setup-buildx-action@v3
+        if: steps.paths.outputs.run == 'true'
+      - name: Build (gha cache, loads the image, does not push)
+        if: steps.paths.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha,scope=geo-server-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=geo-server-${{ matrix.arch }}
+      - name: Size budget (server/docker/size-budget-bytes)
+        if: steps.paths.outputs.run == 'true'
+        run: |
+          size="$(docker image inspect -f '{{.Size}}' "$IMAGE")"
+          budget="$(cat server/docker/size-budget-bytes)"
+          echo "image size $size bytes, budget $budget bytes"
+          [ "$size" -le "$budget" ] || { echo "the image is over its size budget" >&2; exit 1; }
+      - name: Smoke test
+        if: steps.paths.outputs.run == 'true'
+        run: bash server/docker/smoke.sh "$IMAGE"
+      - name: Licence gate and report
+        if: steps.paths.outputs.run == 'true'
+        run: bash server/docker/licence-check.sh "$IMAGE" reports
+      - name: SBOM (syft)
+        if: steps.paths.outputs.run == 'true'
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE }}
+          format: spdx-json
+          output-file: reports/sbom-${{ matrix.arch }}.spdx.json
+          upload-artifact: false
+      - name: Trivy (CRITICAL, unfixed ignored, reasons in .trivyignore)
+        if: steps.paths.outputs.run == 'true'
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: server/docker/.trivyignore
+          format: table
+          output: reports/trivy-${{ matrix.arch }}.txt
+      - name: Upload SBOM, licence and Trivy reports
+        if: always() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-reports-${{ matrix.arch }}
+          path: reports/
+          if-no-files-found: warn

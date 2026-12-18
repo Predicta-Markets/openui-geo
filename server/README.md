@@ -88,6 +88,33 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 - **Not in this image yet.** Vector tiles (there is no tiles crate yet), and a route that registers a raster
   dataset (the smoke test inserts the row directly). Both are follow-ups.
 
+## Image size, licences and scans
+
+The CI `docker` job (`.github/workflows/ci.yml`) builds the image on a native runner for each architecture
+(`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64, no QEMU). For each one it:
+
+- **Size budget.** Fails when the image is over `server/docker/size-budget-bytes` (4,500,000,000 bytes).
+  The number comes from a build with the Rust stage stubbed (3,905,084,360 bytes); the real geo-server
+  binary adds to that. The first CI run's measured size is the number to compare
+  against, and the budget is reset then if it is far off.
+- **Smoke test.** `bash server/docker/smoke.sh <image>`, described above.
+- **Licence gate.** `bash server/docker/licence-check.sh <image> <out>` fails on a Rust crate or a sidecar
+  Python package whose licence is not MIT, BSD, Apache-2.0 or ISC, unless the licence is in
+  `server/docker/licence-exceptions.txt` with a reason. OS packages from the base image are listed in the
+  report and not gated. Each exception applies to every package whose licence it satisfies.
+- **SBOM.** An SPDX JSON SBOM from syft (`anchore/sbom-action`).
+- **Trivy.** `--severity CRITICAL --ignore-unfixed --exit-code 1`. `server/docker/.trivyignore` holds one
+  entry per CVE, each with a reason and a review date. A CRITICAL that has a fix is cleared by bumping the
+  base digest, never by an entry. Ignored criticals are listed in the pull request.
+- **Artifacts.** The SBOM, the licence report and the Trivy report are uploaded as `image-reports-<arch>`.
+
+**Architectures.** The base's index has linux/amd64 and linux/arm64 manifests (checked with
+`docker buildx imagetools inspect`), so the arm64 leg is kept. If that manifest is ever removed, the arm64
+leg is dropped and a follow-up is added, and the base is not swapped for one that fails the driver check.
+
+**Base and size.** The full OSGeo base is large. A small base was not tried: `ubuntu-full` passes the
+driver assertion, and the plan keeps `small` for a failure only.
+
 ## Tokens
 
 `GEO_SERVER_TOKEN` is a list with one entry per host: `levdex=<token>,other=<token>`. A bare token
