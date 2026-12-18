@@ -158,8 +158,16 @@ fetch tile "http://$app:8080/v1/tiles/ds_smoke_rainfall/$tile?colormap=blues&res
 case "$CTYPE" in image/png*) ;; *) die "tile content type is $CTYPE, not image/png" ;; esac
 head -c 8 "$work/tile.body" | cmp -s - <(printf '\211PNG\r\n\032\n') || die "tile $tile is not a PNG"
 
-step "guarded query path (trivial SELECT)"
-fetch query "http://$app:8080/v1/query" "$token" '{"sql":"SELECT 1 AS one","datasets":[]}'
+step "guarded query path: DuckDB with the spatial extension over a GeoParquet dataset"
+# A query must read a dataset. docker cp streams the fixture through the client, so no bind mount is needed.
+docker cp "$(dirname "$0")/../../testdata/nairobi_wards_sample.geoparquet" "$app:/var/lib/geo-server/smoke_wards.geoparquet" >/dev/null
+docker exec -i "$pg" psql -h 127.0.0.1 -U geo -d geo -v ON_ERROR_STOP=1 -q <<'SQL'
+INSERT INTO datasets (id, kind, source, name, location, crs_source, owner_host, pinned, managed)
+VALUES ('ds_smoke_wards', 'vector', 'duckdb', 'Wards sample',
+        '/var/lib/geo-server/smoke_wards.geoparquet', 'EPSG:4326', 'levdex', false, false);
+SQL
+fetch query "http://$app:8080/v1/query" "$token" \
+  '{"sql":"SELECT count(*) AS n, min(ST_Area(geometry)) >= 0 AS areas FROM ds_smoke_wards","format":"json"}'
 [ "$STATUS" = 200 ] || die "/v1/query returned $STATUS: $(cat "$work/query.body")"
 
 step "runs as a non-root user"

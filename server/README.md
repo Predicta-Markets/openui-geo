@@ -75,10 +75,15 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   and the GDAL Parquet and COG drivers, which the build checks (a build that lacks them fails). Debian's
   GDAL has no Parquet driver, so it is not used. The tag has linux/amd64 and linux/arm64 manifests (checked
   with `docker buildx imagetools inspect`).
+- **DuckDB library.** geo-server links DuckDB's prebuilt `libduckdb.so` v2.0.1 (the version the `duckdb`
+  crate wraps; same checksums as `.arya/Dockerfile`), installed at `/opt/geo-server/lib` and found through
+  the binary's runpath. The base image has its own, older `libduckdb.so` for GDAL in the system library
+  path; the build fails if geo-server would load that one.
 - **DuckDB spatial extension.** Baked in at `/opt/duckdb/extensions` with the same pin as `.arya/Dockerfile`
   (duckdb 2.0.1). `serve` refuses to start without it, so `/health` answering 200 means `serve` started.
 - **Smoke test.** `bash server/docker/smoke.sh <image>` starts PostGIS and the image on a private network,
-  registers the sample raster and checks `/health`, `/docs`, the TileJSON and a PNG tile, the non-root user,
+  registers the sample raster and a GeoParquet sample and checks `/health`, `/docs`, the TileJSON and a PNG
+tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the non-root user,
   that 8081 is unreachable from a second container (8080 answers), that killing the sidecar stops the
   container, and that `docker stop` exits without SIGKILL. `POSTGIS_IMAGE` picks the PostGIS image (default
   `postgis/postgis:17-3.5`). That tag is amd64 only, so on arm64 set it to a multi-arch build of the same

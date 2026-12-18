@@ -14,15 +14,36 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.12
 
 FROM ${UV_IMAGE} AS uv
 
-# Stage 1: geo-server. Release build, --locked, with the bundled DuckDB. The binary is copied out of the
-# cache mounts in the same RUN, because cache mounts are not part of the layer.
+# Stage 1: geo-server. Release build, --locked, linked against DuckDB's prebuilt shared library (v2.0.1, the
+# version the duckdb crate =1.20001.0 wraps; same pin and checksums as .arya/Dockerfile) instead of compiling
+# DuckDB's C++. The library goes to /opt/geo-server/lib and the binary carries that directory as its runpath:
+# the OSGeo base ships its own libduckdb.so (v1.5.2, for GDAL) in the system library path, and geo-server
+# must never load that one. The binary is copied out of the cache mounts in the same RUN, because cache
+# mounts are not part of the layer.
 FROM ${RUST_IMAGE} AS build
-# DuckDB is bundled C++, so a cold build needs a C++ toolchain and clang. CARGO_BUILD_JOBS caps parallel
-# compiles to keep the peak memory of a cold build under a small builder's limit.
 ARG CARGO_BUILD_JOBS=4
+ARG DUCKDB_VERSION=2.0.1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev clang protobuf-compiler \
+    curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+RUN set -e; arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) plat=amd64; sum=e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e ;; \
+      aarch64) plat=arm64; sum=811e8b4d0226f5e531f583aadc798070ffb33b350e3823be563a2ebeb2c68593 ;; \
+      *) echo "no prebuilt DuckDB for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/libduckdb.tgz "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb-shared-libs-linux-${plat}.tar.gz"; \
+    echo "$sum  /tmp/libduckdb.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/libduckdb /opt/geo-server/lib /opt/geo-server/include; \
+    tar -xzf /tmp/libduckdb.tgz -C /tmp/libduckdb; \
+    install -m 755 /tmp/libduckdb/libduckdb.so /opt/geo-server/lib/libduckdb.so; \
+    install -m 644 /tmp/libduckdb/*.h /opt/geo-server/include/; \
+    rm -rf /tmp/libduckdb.tgz /tmp/libduckdb
+ENV DUCKDB_LIB_DIR=/opt/geo-server/lib \
+    DUCKDB_INCLUDE_DIR=/opt/geo-server/include \
+    DUCKDB_DOWNLOAD_LIB=0 \
+    RUSTFLAGS="-C link-arg=-Wl,-rpath,/opt/geo-server/lib"
 WORKDIR /src
 COPY server/ server/
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
@@ -66,6 +87,7 @@ RUN groupadd --system --gid 10001 geo \
  && chown -R geo:geo /var/lib/geo-server
 
 COPY --from=build /out/geo-server /usr/local/bin/geo-server
+COPY --from=build /opt/geo-server/lib/libduckdb.so /opt/geo-server/lib/libduckdb.so
 COPY --from=sidecar /opt/raster /opt/raster
 COPY --from=duckdb /opt/duckdb /opt/duckdb
 COPY server/docker/entrypoint.sh /usr/local/bin/geo-entrypoint
@@ -73,12 +95,14 @@ COPY server/docker/entrypoint.sh /usr/local/bin/geo-entrypoint
 COPY testdata/rainfall_sample.tif /opt/geo/fixtures/rainfall_sample.tif
 
 # Build-time driver assertion, like .arya/Dockerfile: a build that lacks a driver fails here, not in a run.
-# The entrypoint needs bash (wait -n) and tini; geo-server must link and print its help.
+# The entrypoint needs bash (wait -n) and tini; geo-server must link against the pinned DuckDB in
+# /opt/geo-server/lib (not the base image's libduckdb.so for GDAL) and print its help.
 RUN python3 --version | grep -q '^Python 3\.14\.' \
  && command -v bash ogr2ogr tini >/dev/null \
  && ogrinfo --formats | grep -Eq '^ *Parquet -vector- \(rw' \
  && gdalinfo --formats | grep -Eq '^ *COG -raster- \(.*w' \
  && /opt/raster/.venv/bin/python -c "import geo_raster.app" \
+ && ldd /usr/local/bin/geo-server | grep -Eq 'libduckdb\.so => /opt/geo-server/lib/libduckdb\.so' \
  && geo-server --help >/dev/null \
  && chmod 0755 /usr/local/bin/geo-entrypoint
 
