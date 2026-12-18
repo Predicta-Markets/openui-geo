@@ -44,6 +44,15 @@ const fake = vi.hoisted(() => {
     }
     removeLayer() {}
     moveLayer() {}
+    getZoom() {
+      return 2;
+    }
+    getStyle() {
+      return { layers: [] };
+    }
+    setLayoutProperty() {}
+    setPaintProperty() {}
+    setLayerZoomRange() {}
   }
   return { maps, FakeMap };
 });
