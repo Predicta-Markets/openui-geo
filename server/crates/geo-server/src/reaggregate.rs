@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
+use crate::access::readable;
 use crate::app::AppState;
 use crate::auth::Host;
 use crate::boundaries::api_error;
 use crate::crosswalks::visible_boundary;
-use crate::datasets::readable;
 use crate::error::ApiError;
 use crate::query::{internal, rfc3339_in_days, to_api};
 

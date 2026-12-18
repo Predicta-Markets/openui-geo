@@ -265,12 +265,13 @@ async fn ungranted_host_gets_403_and_missing_dataset_gets_404() {
 }
 
 #[tokio::test]
-async fn non_raster_kind_is_rejected() {
+async fn non_raster_kind_never_reaches_the_sidecar() {
     let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
     let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    // A DuckDB vector dataset goes to the vector tile path, which has no tiles for it.
     let (status, body, _) = get_tile(&app, "/v1/tiles/ds_v/0/0/0").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_error_shape(&body, "bad_request");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_error_shape(&body, "not_found");
     assert!(fake.seen.lock().unwrap().is_empty());
     db.drop_db().await;
 }
