@@ -21,8 +21,18 @@ export const RasterLayer = defineComponent({
         parsed.error.issues.map((i) => `${i.path.join(".") || "layer"}: ${i.message}`).join(" "),
       );
     }
-    // Null means absent: layerOptions turns the shared props' nulls into undefined (see VectorLayer.ts).
-    return createElement(CoreRasterLayer, { ...parsed.data, ...layerOptions(parsed.data) } as RasterLayerProps);
+    // Null means absent: OpenUI passes null for a skipped positional slot, and the core takes undefined.
+    const p = parsed.data;
+    const coreProps: RasterLayerProps = {
+      id: p.id,
+      dataset: p.dataset,
+      colormap: p.colormap,
+      range: p.range,
+      bandExpression: p.bandExpression ?? undefined,
+      units: p.units ?? undefined,
+      ...layerOptions(p),
+    };
+    return createElement(CoreRasterLayer, coreProps);
   },
 });
 

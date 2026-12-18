@@ -329,8 +329,15 @@
                   "additionalProperties": false,
                   "properties": {
                     "bandExpression": {
-                      "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "beforeLabels": {
                       "description": "Draw under the basemap's place labels. Default false.",
@@ -421,9 +428,16 @@
                       "type": "array"
                     },
                     "units": {
-                      "description": "Short unit shown on the legend, such as mm or %",
-                      "maxLength": 12,
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "maxLength": 12,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Short unit shown on the legend, such as mm or %"
                     },
                     "visible": {
                       "description": "Show the layer. Default true. Users can hide it too.",
@@ -863,8 +877,15 @@
         "additionalProperties": false,
         "properties": {
           "bandExpression": {
-            "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
-            "type": "string"
+            "anyOf": [
+              {
+                "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "beforeLabels": {
             "description": "Draw under the basemap's place labels. Default false.",
@@ -955,9 +976,16 @@
             "type": "array"
           },
           "units": {
-            "description": "Short unit shown on the legend, such as mm or %",
-            "maxLength": 12,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short unit shown on the legend, such as mm or %"
           },
           "visible": {
             "description": "Show the layer. Default true. Users can hide it too.",

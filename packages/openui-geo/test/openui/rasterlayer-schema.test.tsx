@@ -29,6 +29,11 @@ describe("RasterLayer schema", () => {
     expect(parse({ bandExpression: "(b2-b1)/(b2+b1)" }).success).toBe(true);
   });
 
+  it("treats a null optional slot as absent, so positional arguments can skip one", () => {
+    expect(parse({ bandExpression: null, units: "mm" }).success).toBe(true);
+    expect(parse({ bandExpression: null, units: null, opacity: 0.5 }).success).toBe(true);
+  });
+
   it("rejects a colormap that is not allow-listed", () => {
     expect(parse({ colormap: "magma" }).success).toBe(false);
     expect(parse({ colormap: "Blues" }).success).toBe(false);

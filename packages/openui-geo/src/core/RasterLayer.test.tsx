@@ -132,4 +132,16 @@ describe("RasterLayer", () => {
       error: { message: serverMessage, httpStatus: 400 },
     });
   });
+
+  it("reports a non-finite range as a layer error instead of throwing, and asks for no tiles", async () => {
+    const { registry, requests } = await render({ range: [0, Number.POSITIVE_INFINITY] }, (url) =>
+      url.endsWith("/v1/datasets/ds_rain") ? rasterDataset() : json(rasterTileJson),
+    );
+    expect(registry.statuses().get("rain")).toMatchObject({
+      status: "error",
+      component: "RasterLayer",
+      error: { message: "Range values must be finite numbers" },
+    });
+    expect(requests.some((u) => u.includes("/v1/tiles/"))).toBe(false);
+  });
 });

@@ -48,7 +48,7 @@ const bandExpression = z
 
 /**
  * The props OpenUI and the contract see. One flat object, like VectorLayer's, so the same rules run
- * here and in the component (`rasterLayerRules.safeParse`).
+ * here and in the component (`rasterLayerProps.safeParse` in RasterLayer.ts).
  */
 export const rasterLayerProps = z
   .object({
@@ -57,8 +57,9 @@ export const rasterLayerProps = z
     dataset: datasetId.describe("Raster dataset ID (ds_ prefix)"),
     colormap: z.enum(RASTER_COLORMAPS).describe("Colormap: blues, viridis, rdbu or openui"),
     range,
-    bandExpression: bandExpression.optional(),
-    units: z.string().max(12).optional().describe("Short unit shown on the legend, such as mm or %"),
+    // OpenUI passes positional arguments, so a skipped optional slot arrives as null. Null means absent.
+    bandExpression: bandExpression.nullish(),
+    units: z.string().max(12).nullish().describe("Short unit shown on the legend, such as mm or %"),
     ...layerProps,
   })
   .strict()

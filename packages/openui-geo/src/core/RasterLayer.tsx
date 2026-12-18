@@ -71,9 +71,17 @@ export function rasterParams(p: RasterLayerProps) {
 }
 
 export function RasterLayer(props: RasterLayerProps) {
-  const params = rasterParams(props);
+  // A non-finite range (possible when a host uses this component directly, without the schema)
+  // becomes a layer error instead of a throw during render; no TileJSON request is made for it.
+  let params: ReturnType<typeof rasterParams> | undefined;
+  let paramProblem: GeoError | undefined;
+  try {
+    params = rasterParams(props);
+  } catch (e) {
+    paramProblem = e instanceof GeoError ? e : new GeoError("invalid_props", String(e));
+  }
   const dataset = useDataset(props.dataset);
-  const tiles = useTileJson(props.dataset, params);
+  const tiles = useTileJson(params ? props.dataset : undefined, params);
   const isRaster = dataset.data?.kind === "raster";
   const wrongKind =
     dataset.status === "success" && !isRaster
@@ -96,6 +104,7 @@ export function RasterLayer(props: RasterLayerProps) {
   // A 400 from the TileJSON request (a rescale or expression the server refused) lands here as
   // the server's own message, shown on the layer's error card.
   const failed =
+    paramProblem ??
     wrongKind ??
     problem ??
     (dataset.status === "error" ? dataset.error : tiles.status === "error" ? tiles.error : undefined);
