@@ -231,3 +231,46 @@ jobs:
       - run: git fetch origin main
         if: github.event_name == 'pull_request'
       - run: sh .arya/checks.sh docs
+
+  # Licences are blocking on every pull request. This job is not path-gated: the rust and python
+  # jobs skip when their paths are unchanged, and a new licence can arrive with any lock-file change.
+  # cargo-deny is pinned. Advisories are reported in the job summary and do not block a PR (a new
+  # advisory on an unchanged dependency should not turn an unrelated PR red); nightly.yml fails on them.
+  audit:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Licences (blocking)
+        run: cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check licenses
+      # The gate must refuse a copyleft crate: a green run here proves it still works.
+      - name: The licence gate refuses a GPL crate (blocking)
+        run: |
+          if cargo deny --manifest-path server/deny-fixture/Cargo.toml --config server/deny.toml check licenses; then
+            echo "::error::the licence gate accepted the GPL-3.0 fixture"
+            exit 1
+          fi
+      - name: Rust advisories (report only)
+        continue-on-error: true
+        run: |
+          cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check advisories 2>&1 | tee rust-advisories.txt || true
+          { echo "### Rust advisories (report only)"; echo '```'; tail -n 200 rust-advisories.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Node advisories (report only)
+        continue-on-error: true
+        run: |
+          pnpm audit --prod 2>&1 | tee node-advisories.txt || true
+          { echo "### Node advisories, production dependencies (report only)"; echo '```'; tail -n 200 node-advisories.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: astral-sh/setup-uv@v6
+      - name: Python advisories (report only)
+        continue-on-error: true
+        working-directory: server/raster
+        run: |
+          uv export --frozen --no-hashes --all-extras > "$RUNNER_TEMP/raster-requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/raster-requirements.txt" 2>&1 | tee "$RUNNER_TEMP/python-advisories.txt" || true
+          { echo "### Python advisories, raster sidecar (report only)"; echo '```'; tail -n 200 "$RUNNER_TEMP/python-advisories.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

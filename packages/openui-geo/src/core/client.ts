@@ -97,7 +97,7 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
     getBrief: (id, detail = "short") =>
       cache.get("brief", `${id}\n${detail}`, async () =>
         json<DatasetBrief>(
-          await request(`/v1/datasets/${encodeURIComponent(id)}/brief?detail=${detail}`),
+          await request(`/v1/datasets/${encodeURIComponent(id)}/brief?${new URLSearchParams({ detail })}`),
         ),
       ),
     query: (sql, datasets, o = {}) =>

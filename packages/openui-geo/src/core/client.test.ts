@@ -211,3 +211,62 @@ describe("geo client", () => {
     await expect(c.queryPoints("SELECT * FROM ds_x", ["ds_x"])).rejects.toMatchObject({ code: "dataset_forbidden" });
   });
 });
+
+describe("geo client request paths", () => {
+  // IDs that would change the path, the query or the host if they were pasted in raw.
+  const hostile = ["../x", "a?b=1", "c#frag", "d&e=f", "g/../../h", "%2e%2e/y"];
+
+  const client = (f: ReturnType<typeof vi.fn>) =>
+    createGeoClient({ endpoint: "http://x/", token: "t", fetch: f as never });
+  const urlOf = (f: ReturnType<typeof vi.fn>) => new URL((f.mock.calls[0] as unknown as [string])[0]);
+
+  it.each(hostile)("keeps the hostile dataset ID %s in one path segment on the endpoint", async (id) => {
+    const f = vi.fn(async () => jsonRes({ id, brief: "", detail: "short" }));
+    await client(f).getBrief(id);
+    const url = urlOf(f);
+    expect(url.origin).toBe("http://x");
+    expect(url.pathname).toBe(`/v1/datasets/${encodeURIComponent(id)}/brief`);
+    expect([...url.searchParams.keys()]).toEqual(["detail"]);
+  });
+
+  it.each(hostile)("keeps the hostile ID %s in one segment for the TileJSON, match and code routes", async (id) => {
+    const f = vi.fn(async () => jsonRes({ tiles: [], vector_layers: [] }));
+    const c = client(f);
+    await c.getTileJson(id);
+    expect(urlOf(f).pathname).toBe(`/v1/tiles/${encodeURIComponent(id)}.json`);
+    expect(urlOf(f).search).toBe("");
+
+    f.mockClear();
+    await c.getMatch(id);
+    expect(urlOf(f).origin).toBe("http://x");
+    expect(urlOf(f).pathname).toBe(`/v1/geographies/match/${encodeURIComponent(id)}`);
+
+    f.mockClear();
+    await c.patchMatch(id, { action: "leave_out", value: "a" } as never);
+    expect(urlOf(f).pathname).toBe(`/v1/geographies/match/${encodeURIComponent(id)}`);
+
+    f.mockClear();
+    await c.searchCodes(id, "q", 5);
+    expect(urlOf(f).pathname).toBe(`/v1/boundaries/${encodeURIComponent(id)}/codes`);
+    expect([...urlOf(f).searchParams.keys()].sort()).toEqual(["limit", "q"]);
+  });
+
+  it("sends a hostile search term as a single query value", async () => {
+    const f = vi.fn(async () => jsonRes({ codes: [] }));
+    const q = "a&limit=999#x ?y";
+    await client(f).searchCodes("bnd_ke_adm2_2022", q, 5);
+    const url = urlOf(f);
+    expect(url.searchParams.get("q")).toBe(q);
+    expect(url.searchParams.get("limit")).toBe("5");
+  });
+
+  it("builds the TileJSON and tile URLs on the configured endpoint only", () => {
+    const c = createGeoClient({ endpoint: "http://x/", token: "t", fetch: vi.fn() as never });
+    for (const id of hostile) {
+      const u = new URL(c.tileJsonUrl(id));
+      expect(u.origin).toBe("http://x");
+      expect(u.pathname).toBe(`/v1/tiles/${encodeURIComponent(id)}.json`);
+      expect(u.search).toBe("");
+    }
+  });
+});
