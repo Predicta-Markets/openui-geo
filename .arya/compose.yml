@@ -35,6 +35,7 @@ services:
       AWS_SECRET_ACCESS_KEY: openui-geo-secret
       GEO_SERVER_TOKEN: arya-dev-only-token-not-for-production
       GEO_SERVER_BIND: 0.0.0.0:8080
+      GEO_TILE_SIGNING_SECRET: arya-dev-only-signing-secret
       GEO_RASTER_URL: http://localhost:8081
       GEO_DUCKDB_EXTENSION_DIR: /opt/duckdb/extensions
       NODE_OPTIONS: --max-old-space-size=3072

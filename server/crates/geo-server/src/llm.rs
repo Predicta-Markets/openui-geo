@@ -18,8 +18,10 @@ use utoipa::IntoParams;
 
 use crate::app::AppState;
 use crate::auth::Host;
-use crate::datasets::readable;
+use crate::access::readable;
 use crate::error::ApiError;
+use crate::geographies::{MatchRequest, TOOL_ROWS, create_join};
+use crate::geomatch_source::GuardedColumnSource;
 use crate::query::{QueryOutcome, QueryRequest, run_guarded, to_api};
 
 /// Most rows a `run_sql` result returns inline. The engine is asked for one more row to tell
@@ -182,6 +184,7 @@ pub async fn run_tool(
         "list_datasets" => list_datasets(state, host, args(body)?).await,
         "describe_dataset" => describe_dataset(state, host, args(body)?).await,
         "run_sql" => run_sql(state, host, args(body)?).await,
+        "match_geography" => match_geography(state, host, args(body)?).await,
         "register_projection" => {
             let _: RegisterArgs = args(body)?;
             Err(ApiError::new(
@@ -205,7 +208,7 @@ async fn list_datasets(state: &AppState, host: &str, a: ListArgs) -> Result<Valu
     };
     let datasets = geo_registry::list(&state.pool, host, kind, a.host.as_deref())
         .await
-        .map_err(crate::datasets::internal)?;
+        .map_err(crate::access::internal)?;
     let items: Vec<Value> = datasets
         .iter()
         .map(|d| json!({"id": d.id, "kind": d.kind.as_str(), "brief": brief::short(d)}))
@@ -303,4 +306,39 @@ async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Value, ApiE
         }),
     };
     Ok(result)
+}
+
+/// Match a column to a boundary. The result carries the codes from the match and no others: the
+/// model never supplies a code. Rows beyond `TOOL_ROWS` stay in the join, queryable by its ID.
+async fn match_geography(
+    state: &AppState,
+    host: &str,
+    req: MatchRequest,
+) -> Result<Value, ApiError> {
+    let source = GuardedColumnSource { state };
+    let view = create_join(state, &source, host, req).await?;
+    let unmatched = view.unmatched_rows;
+    let total = view.total_rows;
+    let omitted = view.rows.len().saturating_sub(TOOL_ROWS);
+    let rows: Vec<Value> = view
+        .rows
+        .iter()
+        .take(TOOL_ROWS)
+        .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+        .collect();
+    Ok(json!({
+        "kind": "geography_match",
+        "join": view.join,
+        "target": view.target,
+        "level": view.level,
+        "vintage": view.vintage,
+        "unmatched_rows": unmatched,
+        "total_rows": total,
+        "rows": rows,
+        "rows_omitted": omitted,
+        "summary": format!(
+            "{unmatched} of {total} rows did not match a {}. Use only the codes in this result; ask the user about the others.",
+            view.level
+        ),
+    }))
 }
