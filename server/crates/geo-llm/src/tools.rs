@@ -99,6 +99,39 @@ PostGIS result is not returned: add a LIMIT or an aggregate and run it again.",
             }),
         },
         ToolSpec {
+            name: "match_geography",
+            description: "Match the names in one column of a dataset to the codes of a boundary, \
+for example ward names to ward codes. The result gives each distinct name a code (matched exactly, \
+or a suggestion with a confidence), the best candidates for the rest, and the names that matched \
+nothing. Use only the codes in this result; never invent or guess a code, and ask the user about \
+names without one. The result is saved as a join dataset with its ID, and the source data is not \
+changed.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "dataset": {
+                        "type": "string",
+                        "description": "Dataset ID with the names, for example ds_stages_sample"
+                    },
+                    "column": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Column with the names, as declared in the dataset"
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Boundary ID to match to, for example bnd_ke_adm3_2022"
+                    },
+                    "parent_scope": {
+                        "type": "string",
+                        "description": "Only names under this parent code of the boundary"
+                    }
+                },
+                "required": ["dataset", "column", "target"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "register_projection",
             description: "Register a projection that the host computed. geo-server never computes \
 projections. Not available yet: the call answers 501.",
