@@ -133,6 +133,9 @@ pub struct Config {
     pub public_url: Option<String>,
     pub query_max_rows: u32,
     pub query_timeout_ms: u64,
+    /// Cost guard: a query whose planner row estimate is above this is refused (0 = no guard).
+    /// `GEO_QUERY_MAX_ESTIMATED_ROWS`; the default is high so ordinary queries pass.
+    pub query_max_estimated_rows: u64,
     pub projection_ttl_days: u32,
     pub allowed_source_prefixes: Vec<String>,
     /// Exact origins allowed to call geo-server from a browser. Empty means none.
@@ -177,6 +180,7 @@ impl fmt::Debug for Config {
             .field("public_url", &self.public_url)
             .field("query_max_rows", &self.query_max_rows)
             .field("query_timeout_ms", &self.query_timeout_ms)
+            .field("query_max_estimated_rows", &self.query_max_estimated_rows)
             .field("projection_ttl_days", &self.projection_ttl_days)
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
@@ -276,6 +280,7 @@ impl Config {
         };
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
+        let query_max_estimated_rows = number("GEO_QUERY_MAX_ESTIMATED_ROWS", 100_000_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
@@ -380,6 +385,7 @@ impl Config {
             public_url: public_url.map(|u| u.trim_end_matches('/').to_string()),
             query_max_rows,
             query_timeout_ms,
+            query_max_estimated_rows,
             projection_ttl_days,
             allowed_source_prefixes,
             cors_origins,
@@ -605,6 +611,7 @@ mod tests {
         let c = Config::from_lookup(lookup(BASE)).unwrap();
         assert_eq!(c.query_max_rows, 5000);
         assert_eq!(c.query_timeout_ms, 10_000);
+        assert_eq!(c.query_max_estimated_rows, 100_000_000);
         assert_eq!(c.projection_ttl_days, 7);
         assert!(c.allowed_source_prefixes.is_empty());
         assert!(c.cors_origins.is_empty());

@@ -168,19 +168,30 @@ const STATEMENT_WORDS: &[&str] = &[
     "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "CALL", "SET",
 ];
 
+fn fold_fullwidth(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 fn check_name(i: &Ident) -> ControlFlow<QueryError> {
     let odd = |c: char| c.is_whitespace() || "'\"`;()[].".contains(c);
     if i.value.chars().any(odd) || i.value.contains("--") || i.value.contains("/*") {
         return reject("Names cannot hold spaces, dots, quotes, brackets, semicolons or comments.");
     }
-    let n = i.value.to_ascii_lowercase();
+    // Fullwidth forms (U+FF01..U+FF5E) fold to ASCII, so `ＲＥＡＤ_ＣＳＶ` is checked as `read_csv`.
+    let folded = fold_fullwidth(&i.value);
+    let n = folded.to_ascii_lowercase();
     if DENIED_PREFIXES.iter().any(|p| n.starts_with(p)) {
         return reject(format!(
             "The name {} looks like a function that is not allowed.",
             i.value
         ));
     }
-    if i.quote_style.is_none() && STATEMENT_WORDS.contains(&i.value.to_ascii_uppercase().as_str()) {
+    if i.quote_style.is_none() && STATEMENT_WORDS.contains(&folded.to_ascii_uppercase().as_str()) {
         return reject(format!("{} cannot be used as a name.", i.value));
     }
     ControlFlow::Continue(())
@@ -325,6 +336,11 @@ impl Visitor for Walker {
                 let [ObjectNamePart::Identifier(i)] = f.name.0.as_slice() else {
                     return reject("Qualified function names are not allowed.");
                 };
+                // No function in the allowed set has a non-ASCII name; lookalike letters (fullwidth
+                // or Cyrillic) are refused rather than matched.
+                if !i.value.is_ascii() {
+                    return reject("Function names must use ASCII letters.");
+                }
                 check_name(i)?;
                 let n = i.value.to_ascii_lowercase();
                 if DENIED_PREFIXES.iter().any(|p| n.starts_with(p)) {

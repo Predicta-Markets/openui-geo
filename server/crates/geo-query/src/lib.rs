@@ -3,6 +3,7 @@
 pub mod arrow;
 pub mod duck;
 pub mod error;
+pub mod estimate;
 pub mod guard;
 pub mod pg;
 

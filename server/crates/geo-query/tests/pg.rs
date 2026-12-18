@@ -68,6 +68,51 @@ fn location_parsing() {
     }
 }
 
+/// The cost guard on PostGIS: a cross join over the limit is refused by the planner's estimate
+/// (`EXPLAIN`, nothing runs), and an ordinary query passes.
+#[tokio::test]
+async fn estimate_guard_refuses_cross_joins_and_passes_ordinary_queries() {
+    let db = db().await;
+    sqlx::query("CREATE TABLE geo_data.wards (name text, pop int, geom geometry(Point, 4326))")
+        .execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO geo_data.wards SELECT 'w' || g, g, ST_SetSRID(ST_MakePoint(36 + g, -1), 4326) FROM generate_series(1, 200) g")
+        .execute(&db.pool).await.unwrap();
+    sqlx::query("ANALYZE geo_data.wards").execute(&db.pool).await.unwrap();
+
+    let v = validate("SELECT a.name FROM ds_wards a CROSS JOIN ds_wards b").unwrap();
+    let started = std::time::Instant::now();
+    let r = pg::run(
+        &db.pool,
+        5000,
+        100,
+        10,
+        v,
+        &map("ds_wards", "wards"),
+        pg::Role::GeoQueryRo,
+    )
+    .await;
+    match r {
+        Err(QueryError::EstimateTooLarge(10)) => {}
+        other => panic!("expected the estimate guard, got {other:?}"),
+    }
+    assert!(started.elapsed().as_secs() < 5);
+
+    let v = validate("SELECT name FROM ds_wards WHERE pop < 5").unwrap();
+    let out = pg::run(
+        &db.pool,
+        5000,
+        100,
+        10_000_000,
+        v,
+        &map("ds_wards", "wards"),
+        pg::Role::GeoQueryRo,
+    )
+    .await
+    .unwrap();
+    assert_eq!(out.rows(), 4);
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn select_after_migration_and_limits() {
     let db = db().await;
@@ -82,6 +127,7 @@ async fn select_after_migration_and_limits() {
         &db.pool,
         5000,
         100,
+        u64::MAX,
         v,
         &map("ds_wards", "wards"),
         pg::Role::GeoQueryRo,
@@ -101,6 +147,7 @@ async fn select_after_migration_and_limits() {
         &db.pool,
         5000,
         3,
+        u64::MAX,
         v,
         &map("ds_wards", "wards"),
         pg::Role::GeoQueryRo,

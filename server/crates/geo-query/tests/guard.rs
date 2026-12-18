@@ -69,6 +69,45 @@ const MALICIOUS: &[&str] = &[
     "SELECT 1 AS '/etc/passwd' FROM ds_a",
     "SELECT x FROM ds_a UNION SELECT 1 AS 'y' FROM ds_b",
     "SELECT 1 AS \"x read_csv('/etc/passwd')\" FROM ds_a",
+    // Remote reads by function or literal (OUG-19): the engine refuses remote locations too.
+    "SELECT * FROM read_parquet('https://example.com/x.parquet')",
+    "SELECT * FROM read_parquet(['https://example.com/x.parquet'])",
+    "SELECT * FROM read_csv('https://example.com/x.csv', header = true)",
+    "SELECT * FROM read_json_auto('https://example.com/x.json')",
+    "SELECT * FROM st_read('https://example.com/x.geojson')",
+    "SELECT * FROM 'https://example.com/x.parquet'",
+    "SELECT * FROM ds_a JOIN read_parquet('s3://bucket/key') r ON true",
+    "SELECT * FROM ds_a WHERE x IN (SELECT * FROM read_parquet('https://example.com/x'))",
+    "SELECT * FROM ds_a WHERE x IN (SELECT * FROM read_parquet(concat('http', '://', 'x')))",
+    "SELECT * FROM parquet_scan('https://example.com/x')",
+    "SELECT * FROM ds_a\n/*\n*/ ; COPY ds_a TO '/tmp/x'",
+    // Nested functions that read files, and file reads hidden in an expression.
+    "SELECT length(read_text(read_text('/etc/passwd'))) FROM ds_a",
+    "SELECT concat(read_blob('/etc/passwd')) FROM ds_a",
+    "SELECT * FROM ds_a WHERE content = (SELECT read_text('/etc/passwd'))",
+    "SELECT CAST((SELECT read_text('/etc/hostname')) AS VARCHAR) FROM ds_a",
+    "SELECT * FROM ds_a, read_csv('/etc/passwd', header = false)",
+    "SELECT * FROM ds_a WHERE EXISTS (SELECT 1 FROM read_csv('/etc/passwd'))",
+    "SELECT * FROM ds_a UNION ALL SELECT * FROM read_csv('/etc/passwd')",
+    // Extension loading reached through a function or a name.
+    "SELECT load_extension('/tmp/x.so') FROM ds_a",
+    "SELECT install_extension('httpfs') FROM ds_a",
+    "SELECT * FROM ds_a WHERE x = (SELECT install_extension('spatial'))",
+    "SELECT * FROM ds_a WHERE x = (SELECT load_extension('x'))",
+    "SELECT * FROM ds_a WHERE x = (SELECT duckdb_extensions())",
+    // Unicode and fullwidth tricks: names and keywords spelled with lookalikes.
+    "SELECT * FROM ｄｕｃｋｄｂ_settings()",
+    "SELECT ＲＥＡＤ_ＣＳＶ('/etc/passwd') FROM ds_a",
+    "SELECT * FROM ds_a WHERE x = (SELECT rеad_csv('/etc/passwd'))",
+    "SELECT * FROM ds_a\u{00a0}; COPY ds_a TO '/tmp/x'",
+    "SELECT 1\u{200b}; DROP TABLE ds_a",
+    // COPY and export, in every position.
+    "SELECT * FROM ds_a WHERE x = (COPY ds_a TO '/tmp/x')",
+    "COPY (SELECT * FROM ds_a) TO '/tmp/out.parquet' (FORMAT PARQUET)",
+    "WITH t AS (COPY ds_a TO '/tmp/x') SELECT * FROM t",
+    // Multi-statement payloads.
+    "SELECT 1 FROM ds_a;SELECT 2 FROM ds_a",
+    "SELECT * FROM ds_a; ; ; SELECT 1",
     "",
     "   ",
     "-- just a comment",
@@ -96,6 +135,33 @@ fn malicious_corpus_is_rejected() {
             Err(QueryError::Rejected(_)) => {}
             other => panic!("expected rejection for {sql:?}, got {other:?}"),
         }
+    }
+}
+
+/// Valid SELECTs that carry attacks in comments or data. The guard accepts them, but the SQL it
+/// returns (what the engine runs) must hold no comment text and no file or URL reads.
+/// `(sql, payload)`: the guard accepts the SQL, and the payload from a comment is gone from what
+/// the engine runs. String-literal data (`'DROP TABLE ds_a'`) is allowed to stay: it is data.
+const BOUNDED: &[(&str, &str)] = &[
+    ("SELECT * FROM ds_a WHERE 1=1 -- ; COPY ds_a TO '/tmp/x'", "COPY"),
+    ("SELECT * FROM ds_a /* read_parquet('https://example.com/x') */ WHERE TRUE", "read_parquet"),
+    ("SELECT * FROM ds_a /* DROP TABLE ds_a */ WHERE TRUE", "DROP"),
+];
+
+#[test]
+fn comment_payloads_are_dropped_and_strings_stay_data() {
+    for (sql, payload) in BOUNDED {
+        let out = validate(sql).unwrap_or_else(|e| panic!("{sql:?} rejected: {e}")).sql();
+        assert!(!out.contains("/*") && !out.contains("--"), "{out}");
+        assert!(!out.contains(payload), "{out}");
+    }
+    // Strings with keywords or bidi controls are accepted as data, never executed.
+    for sql in [
+        "SELECT * FROM ds_a WHERE x = 'DROP TABLE ds_a'",
+        "SELECT * FROM ds_a WHERE x = '\u{202e}read_csv'",
+        "SELECT * FROM ds_a, ds_a, ds_a, ds_a, ds_a, ds_a, ds_a, ds_a",
+    ] {
+        validate(sql).unwrap_or_else(|e| panic!("{sql:?} rejected: {e}"));
     }
 }
 
