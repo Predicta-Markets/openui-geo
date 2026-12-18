@@ -14,6 +14,10 @@ vi.mock("maplibre-gl", () => ({
     jumpTo = vi.fn();
     setStyle = vi.fn();
     once = vi.fn();
+    on = vi.fn();
+    off = vi.fn();
+    getZoom = vi.fn(() => 2);
+    getStyle = vi.fn(() => ({ layers: [] }));
   },
 }));
 vi.mock("@deck.gl/mapbox", () => ({ MapboxOverlay: class { setProps = vi.fn(); } }));
