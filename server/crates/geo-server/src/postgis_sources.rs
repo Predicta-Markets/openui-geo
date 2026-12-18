@@ -296,6 +296,7 @@ async fn table_dataset(
         row_count: (reltuples >= 0.0).then(|| reltuples.round() as i64),
         extent,
         stats: Some(json!({ "columns": stats_columns })),
+        tiles_path: None,
     })
 }
 
@@ -350,6 +351,7 @@ async fn function_dataset(
         row_count: None,
         extent: None,
         stats: None,
+        tiles_path: None,
     })
 }
 
