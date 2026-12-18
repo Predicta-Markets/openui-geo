@@ -6,6 +6,7 @@ import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
 import { ScenarioCompare } from "./ScenarioCompare";
 import { ScenarioControl } from "./ScenarioControl";
+import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
@@ -26,6 +27,7 @@ export const geoComponents: DefinedComponent<any>[] = [
   LayerControl,
   ScenarioControl,
   ScenarioCompare,
+  GeographyMatchReview,
 ];
 
 export interface GeoLibraryOptions {

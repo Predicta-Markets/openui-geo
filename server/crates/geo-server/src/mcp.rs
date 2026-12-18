@@ -28,7 +28,8 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::auth::Host;
-use crate::datasets::{ShortBrief, internal, readable};
+use crate::access::{internal, readable};
+use crate::datasets::ShortBrief;
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::llm::run_tool;
 
