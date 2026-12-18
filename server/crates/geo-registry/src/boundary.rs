@@ -634,3 +634,93 @@ fn thousands(n: i64) -> String {
     }
     if n < 0 { format!("-{out}") } else { out }
 }
+
+/// One code of a boundary with the names that a value may match: the matcher's input.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoundaryName {
+    pub code: String,
+    pub name: Option<String>,
+    pub parent_code: Option<String>,
+    pub alt_names: Vec<String>,
+}
+
+/// The alt names of a code: a JSON array of strings. Anything else means none.
+fn alt_list(v: Option<serde_json::Value>) -> Vec<String> {
+    match v {
+        Some(serde_json::Value::Array(a)) => a
+            .into_iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every code of a boundary with its names, sorted by code. The only read of names for matching.
+pub async fn names_of(pool: &PgPool, id: &str) -> Result<Vec<BoundaryName>, RegistryError> {
+    let rows = sqlx::query(
+        "SELECT code, name, parent_code, alt_names FROM boundary_codes \
+         WHERE boundary_id = $1 ORDER BY code",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(BoundaryName {
+                code: r.try_get("code")?,
+                name: r.try_get("name")?,
+                parent_code: r.try_get("parent_code")?,
+                alt_names: alt_list(r.try_get("alt_names")?),
+            })
+        })
+        .collect()
+}
+
+/// Codes of a boundary whose code or name contains `q` (case-insensitive), at most `limit`, sorted
+/// by code. Without `q`, the first codes. For the picker: the codes come from the boundary, never
+/// from a model.
+pub async fn search_codes(
+    pool: &PgPool,
+    id: &str,
+    q: Option<&str>,
+    limit: i64,
+) -> Result<Vec<BoundaryName>, RegistryError> {
+    let pattern = q.map(|q| {
+        let escaped = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    });
+    let rows = sqlx::query(
+        "SELECT code, name, parent_code, alt_names FROM boundary_codes \
+         WHERE boundary_id = $1 AND ($2::text IS NULL OR code ILIKE $2 ESCAPE '\\' OR name ILIKE $2 ESCAPE '\\') \
+         ORDER BY code LIMIT $3",
+    )
+    .bind(id)
+    .bind(pattern)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(BoundaryName {
+                code: r.try_get("code")?,
+                name: r.try_get("name")?,
+                parent_code: r.try_get("parent_code")?,
+                alt_names: alt_list(r.try_get("alt_names")?),
+            })
+        })
+        .collect()
+}
+
+/// True when the boundary has this code.
+pub async fn has_code(pool: &PgPool, id: &str, code: &str) -> Result<bool, RegistryError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM boundary_codes WHERE boundary_id = $1 AND code = $2)",
+    )
+    .bind(id)
+    .bind(code)
+    .fetch_one(pool)
+    .await?)
+}
