@@ -136,3 +136,35 @@ describe("LayerRegistry shared props and overrides", () => {
     expect(r.stack()[0]).toMatchObject({ id: "low", beforeLabels: true, beforeId: undefined });
   });
 });
+
+describe("LayerRegistry map period and projected marks", () => {
+  it("holds the map period and tells subscribers when it changes", () => {
+    const r = new LayerRegistry();
+    const fn = vi.fn();
+    r.subscribe(fn);
+    expect(r.getPeriod()).toBeUndefined();
+    r.setPeriod(2030);
+    expect(r.getPeriod()).toBe(2030);
+    expect(fn).toHaveBeenCalledTimes(1);
+    r.setPeriod(2030);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a projected tag only for a visible, projected layer that has not failed", () => {
+    const r = new LayerRegistry();
+    expect(r.anyProjectedVisible()).toBe(false);
+    r.register({ id: "a", kind: "deck", create: () => null, meta: { projected: true } });
+    expect(r.anyProjectedVisible()).toBe(true);
+    r.setOverride("a", { visible: false });
+    expect(r.anyProjectedVisible()).toBe(false);
+    r.setOverride("a", { visible: true });
+    r.setStatus("a", { status: "error", error: { code: "x", message: "m" } });
+    expect(r.anyProjectedVisible()).toBe(false);
+  });
+
+  it("ignores an observed layer", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null, meta: { projected: false } });
+    expect(r.anyProjectedVisible()).toBe(false);
+  });
+});

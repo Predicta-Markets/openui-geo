@@ -4,9 +4,9 @@
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
-import { useDataset, useTileJson } from "./hooks";
+import { useDataset, useProjectionPeriods, useTileJson } from "./hooks";
 import { filterExpression, highlightFilter, NO_MATCH, type VectorFilter } from "./filter";
-import { useGeoMap, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { useGeoMap, useMapPeriod, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -18,6 +18,7 @@ import {
   type Scale,
   type ScaleKind,
 } from "./scale";
+import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, projectedLabel, type LayerProjectedMeta } from "./projected";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
 
 export interface VectorLayerProps extends LayerOptions {
@@ -39,14 +40,14 @@ export interface VectorLayerProps extends LayerOptions {
 }
 
 /**
- * What MapLegend reads from a VectorLayer. `projected` comes from the dataset kind, never a prop.
+ * What MapLegend reads from a VectorLayer. `projected` is never a prop: it is decided per period
+ * from the projection's `is_projected` (see projected.ts), with the dataset kind as the fallback.
  * `hasNoData` is reserved for the legend's "No data" row. No source says yet whether a layer has
  * areas without a value, so VectorLayer leaves it unset (a follow-up).
  */
-export interface VectorLayerMeta {
+export interface VectorLayerMeta extends LayerProjectedMeta {
   colorBy: string;
   scale: Scale;
-  projected: boolean;
   hasNoData?: boolean;
 }
 
@@ -100,10 +101,8 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
       id: `${p.id}-line`,
       type: "line",
       ...common,
-      // Projected areas get a dashed dark outline; observed areas a plain white one.
-      paint: projected
-        ? { "line-color": "#374151", "line-width": 1, "line-dasharray": [2, 2] }
-        : { "line-color": "#ffffff", "line-width": 0.75 },
+      // Projected areas get a dashed outline; observed areas a plain white one (projected.ts).
+      paint: projected ? { ...PROJECTED_LINE_PAINT } : { ...OBSERVED_LINE_PAINT },
       ...filter,
     },
     {
@@ -121,7 +120,12 @@ export function VectorLayer(props: VectorLayerProps) {
   const map = useGeoMap();
   const dataset = useDataset(props.dataset);
   const tiles = useTileJson(props.dataset);
-  const projected = dataset.data?.kind === "projection";
+  // Projected styling follows `is_projected` for the period shown. The periods query only feeds
+  // styling: the tiles still draw if it fails, and then the dataset kind decides (see projected.ts).
+  const isProjection = dataset.data?.kind === "projection";
+  const periods = useProjectionPeriods(isProjection ? props.dataset : null);
+  const mapPeriod = useMapPeriod();
+  const projected = isProjectedFor(periods.data, mapPeriod, isProjection);
 
   let bundle: VectorBundle | undefined;
   let problem: GeoError | undefined;
@@ -166,8 +170,8 @@ export function VectorLayer(props: VectorLayerProps) {
     : undefined;
 
   // The registration reads the latest bundle and props when GeoMap asks for the layer.
-  const latest = useRef({ bundle, props });
-  latest.current = { bundle, props };
+  const latest = useRef({ bundle, props, projected });
+  latest.current = { bundle, props, projected };
   // The shared props go in `style`: GeoMap draws them from the effective state, and a change
   // updates the layer in place (see useRegisterLayer), without rebuilding its sources.
   useRegisterLayer({
@@ -187,6 +191,7 @@ export function VectorLayer(props: VectorLayerProps) {
 interface HoverState {
   bundle: VectorBundle | undefined;
   props: VectorLayerProps;
+  projected: boolean;
 }
 
 /** Highlights the hovered area and shows a tooltip with its label and coloured value. */
@@ -205,7 +210,7 @@ function useHover(map: maplibregl.Map | null, id: string, state: () => HoverStat
     const onMove = (e: maplibregl.MapLayerMouseEvent) => {
       const feature = e.features?.[0];
       if (!feature) return;
-      const { bundle, props } = state();
+      const { bundle, props, projected } = state();
       const pcode = feature.properties?.pcode as string | number | undefined;
       if (map.getLayer(highlight)) {
         map.setFilter(highlight, highlightFilter(pcode) as maplibregl.FilterSpecification);
@@ -214,7 +219,7 @@ function useHover(map: maplibregl.Map | null, id: string, state: () => HoverStat
       const name = feature.properties?.[props.label ?? "pcode"];
       const value = feature.properties?.[props.colorBy];
       popup ??= new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
-      popup.setLngLat(e.lngLat).setDOMContent(tooltip(name, value, bundle.scale)).addTo(map);
+      popup.setLngLat(e.lngLat).setDOMContent(tooltip(name, value, bundle.scale, projected)).addTo(map);
     };
 
     map.on("mousemove", fill, onMove);
@@ -227,10 +232,14 @@ function useHover(map: maplibregl.Map | null, id: string, state: () => HoverStat
   }, [map, id]);
 }
 
-/** Tooltip body as DOM nodes, so label and value text are never parsed as HTML. */
-export function tooltip(name: unknown, value: unknown, scale: Scale): HTMLElement {
+/**
+ * Tooltip body as DOM nodes, so label and value text are never parsed as HTML. A projected value
+ * says so in the text and in the aria label.
+ */
+export function tooltip(name: unknown, value: unknown, scale: Scale, projected = false): HTMLElement {
   const root = document.createElement("div");
   root.style.cssText = "font: 12px Inter, system-ui, sans-serif; color: #111827";
+  root.setAttribute("role", "tooltip");
   const title = document.createElement("div");
   title.style.fontWeight = "600";
   title.textContent = name === undefined || name === null ? "" : String(name);
@@ -241,9 +250,11 @@ export function tooltip(name: unknown, value: unknown, scale: Scale): HTMLElemen
   swatch.style.cssText = "display: inline-block; width: 10px; height: 10px; border-radius: 2px";
   const numeric = typeof value === "number" && scale.kind !== "categorical";
   swatch.style.background = colorFor(scale, value);
-  const text = numeric ? formatValue(value as number, scale) : value === undefined || value === null ? "No value" : String(value);
+  const raw = numeric ? formatValue(value as number, scale) : value === undefined || value === null ? "No value" : String(value);
+  const text = projectedLabel(raw, projected);
   row.append(swatch, document.createTextNode(text));
 
   root.append(title, row);
+  root.setAttribute("aria-label", projectedLabel(`${title.textContent}, ${raw}`, projected));
   return root;
 }

@@ -3,6 +3,8 @@ import type { DatasetRecord, QueryResult } from "./api-types";
 import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
+import { DEFAULT_SCENARIO, readProjectionAreas, readProjectionPeriods, type AreaValues } from "./projection-adapter";
+import type { PeriodFlag } from "./projected";
 import { useGeoClient } from "./provider";
 import { queryKey } from "./sql";
 import type { TileJson } from "./tilejson";
@@ -56,6 +58,31 @@ export function useDataset(id: string | null | undefined): AsyncState<DatasetRec
 export function useTileJson(id: string | null | undefined): AsyncState<TileJson> {
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|tilejson|${id}`, () => client.getTileJson(id as string));
+}
+
+/**
+ * The periods of a projection for one scenario: one flag per period, from the projection's rows.
+ * Pass null for anything that is not a projection, so no query is made.
+ */
+export function useProjectionPeriods(
+  id: string | null | undefined,
+  scenario: string = DEFAULT_SCENARIO,
+): AsyncState<PeriodFlag[]> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|periods|${id}|${scenario}`, () =>
+    readProjectionPeriods(client, id as string, scenario),
+  );
+}
+
+/** The values of two periods for every area of a projection (see projection-adapter.ts). */
+export function useProjectionAreas(
+  input: { dataset: string; scenario?: string; baseline: number; shown: number } | null,
+): AsyncState<Map<string, AreaValues>> {
+  const client = useGeoClient();
+  const key = input
+    ? `${client.endpoint}|areas|${input.dataset}|${input.scenario ?? DEFAULT_SCENARIO}|${input.baseline}|${input.shown}`
+    : "";
+  return useAsync(!!input, key, () => readProjectionAreas(client, input!));
 }
 
 export function useQuery(

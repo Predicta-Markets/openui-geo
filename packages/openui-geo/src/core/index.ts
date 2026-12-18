@@ -4,7 +4,17 @@ export { GeoError } from "./errors";
 export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
-export { useDataset, useLayerData, useQuery, usePointQuery, useTileJson, type AsyncState, type Status } from "./hooks";
+export {
+  useDataset,
+  useLayerData,
+  useProjectionAreas,
+  useProjectionPeriods,
+  useQuery,
+  usePointQuery,
+  useTileJson,
+  type AsyncState,
+  type Status,
+} from "./hooks";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";

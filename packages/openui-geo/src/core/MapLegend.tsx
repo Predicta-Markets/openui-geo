@@ -3,9 +3,17 @@
 // the server, and it draws from the same palette as the map fill.
 import type { CSSProperties } from "react";
 import { useGeoMapLayers, useLayerMeta } from "./layer-registry";
-import { LEGEND_TEXT, LEGEND_TEXT_STRONG, NO_DATA } from "./palette";
-import { breakLabels, type NumericScale } from "./scale";
-import type { VectorLayerMeta } from "./VectorLayer";
+import { ProjectedTag } from "./ProjectedTag";
+import { LEGEND_TEXT, LEGEND_TEXT_STRONG, NO_DATA, PROJECTED_OUTLINE } from "./palette";
+import type { LayerProjectedMeta } from "./projected";
+import { breakLabels, type NumericScale, type Scale } from "./scale";
+
+/** What the legend reads from a layer's meta: its scale, and whether the values shown are projected. */
+export interface LegendMeta extends LayerProjectedMeta {
+  scale: Scale;
+  /** Reserved for the "No data" row; a layer sets it only when it has areas without a value. */
+  hasNoData?: boolean;
+}
 
 /** The card width in pixels. */
 export const LEGEND_WIDTH = 212;
@@ -42,12 +50,13 @@ const frame: CSSProperties = {
   fontFamily: "Inter, system-ui, sans-serif",
 };
 
+const titleRow: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" };
 const swatchRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6 };
 const swatch: CSSProperties = { width: 12, height: 12, borderRadius: 2, flex: "none" };
 
 export function MapLegend({ title, layer, units }: MapLegendProps) {
   const stack = useGeoMapLayers();
-  const meta = useLayerMeta<VectorLayerMeta>(layer);
+  const meta = useLayerMeta<LegendMeta>(layer);
   const onStack = stack.some((item) => item.id === layer);
 
   if (!onStack) {
@@ -62,7 +71,10 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
 
   return (
     <div role="region" aria-label={title} style={frame}>
-      <div style={{ fontWeight: 600 }}>{title}</div>
+      <div style={titleRow}>
+        <span style={{ fontWeight: 600 }}>{title}</span>
+        {meta.projected && <ProjectedTag />}
+      </div>
       {meta.scale.kind === "categorical" ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px 12px" }}>
           {meta.scale.categories.map((c, i) => (
@@ -79,7 +91,7 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
         <span style={swatchRow}>
           <span
             aria-hidden="true"
-            style={{ width: 22, height: 12, boxSizing: "border-box", border: "1.5px dashed #374151", borderRadius: 3 }}
+            style={{ width: 22, height: 12, boxSizing: "border-box", border: `1.5px dashed ${PROJECTED_OUTLINE}`, borderRadius: 3 }}
           />
           Projected values
         </span>

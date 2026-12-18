@@ -63,6 +63,15 @@ describe("MapLegend", () => {
     expect(dashed).toBeDefined();
   });
 
+  it("puts the Projected tag beside the title only when the values are projected", () => {
+    const observed = show({ title: "Change", layer: "change" }, { change: diverging });
+    expect(observed.querySelector('[aria-label="Projected values"]')).toBeNull();
+    const projected = show({ title: "Change", layer: "change" }, { change: { ...diverging, projected: true } });
+    const tag = projected.querySelector('[aria-label="Projected values"]');
+    expect(tag?.textContent).toBe("Projected");
+    expect(tag?.parentElement?.textContent).toContain("Change");
+  });
+
   it("shows the No data row only when the layer reports one", () => {
     expect(show({ layer: "change" }, { change: diverging }).textContent).not.toContain("No data");
     expect(show({ layer: "change" }, { change: { ...diverging, hasNoData: true } }).textContent).toContain("No data");

@@ -26,6 +26,17 @@
  *   It is a mid grey, distinct from every class colour, and not a mockup value.
  */
 
+/** Dashed outline around projected areas (mockup `#374151`). Only projected values get it. */
+export const PROJECTED_OUTLINE = "#374151";
+/** Solid outline around observed areas. */
+export const OBSERVED_OUTLINE = "#ffffff";
+/** Label text (mockup `#111827`). Dark text is used on every diverging fill; see contrast.ts. */
+export const TEXT_DARK = "#111827";
+/** Label halo, and the text colour where it wins on a dark fill (see contrast.ts). */
+export const TEXT_LIGHT = "#ffffff";
+/** The map card's background. Fills are composited over it for the contrast checks. */
+export const MAP_BACKGROUND = "#ffffff";
+
 /** Legend text on white (mockup `#4b5563`, about 7.6:1). */
 export const LEGEND_TEXT = "#4b5563";
 /** Stronger legend text (mockup `#374151`, about 10.3:1). */
