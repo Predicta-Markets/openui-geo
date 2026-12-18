@@ -219,7 +219,7 @@ export function ChangeLayer(props: ChangeLayerProps) {
         : { status: "loading", component: COMPONENT, dataset };
   useReportLayerStatus(id, status);
 
-  const meta: (LegendMeta & LayerProjectedMeta) | undefined = bundle ? { scale: bundle.scale, projected } : undefined;
+  const meta: (LegendMeta & LayerProjectedMeta) | undefined = bundle ? { kind: "vector", scale: bundle.scale, projected } : undefined;
   const latest = useRef({ bundle, projected });
   latest.current = { bundle, projected };
   useRegisterLayer({

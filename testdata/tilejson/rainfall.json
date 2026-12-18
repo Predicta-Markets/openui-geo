@@ -1,0 +1,11 @@
+{
+  "tilejson": "3.0.0",
+  "name": "rainfall",
+  "description": "Synthetic raster TileJSON for unit tests. Not a real tile service.",
+  "tiles": [
+    "https://tiles.example.test/v1/tiles/ds_rainfall/{z}/{x}/{y}?colormap=blues&rescale=0%2C100&exp=1700000000&host=example.test&sig=test"
+  ],
+  "minzoom": 0,
+  "maxzoom": 18,
+  "bounds": [36.6, -1.45, 37.1, -1.1]
+}
