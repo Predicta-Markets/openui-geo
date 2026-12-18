@@ -19,6 +19,16 @@ const MAX_SQL_BYTES: usize = 64 * 1024;
 
 /// Function names (last path part, lower case) that are denied, by exact name or prefix.
 const DENIED_PREFIXES: &[&str] = &[
+    // Live PostGIS sources (OUG-23): these reach other databases, large objects, or tables and SQL
+    // given as text, so model SQL must not name them. Without them, "a query naming an unregistered
+    // table is rejected" would not hold on a connection pool.
+    "dblink",
+    "lo_",
+    "table_to",
+    "schema_to",
+    "database_to",
+    "cursor_to",
+    "ts_stat",
     "read_",
     "write_",
     "parquet_",
