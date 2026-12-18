@@ -4,6 +4,7 @@ import { createLibrary, type DefinedComponent, type Library } from "@openuidev/r
 // GeoMap is defined, so the GeoMap `children` union includes them. Keep these imports above GeoMap.
 import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
+import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
@@ -24,6 +25,7 @@ export const geoComponents: DefinedComponent<any>[] = [
   ChangeLayerDefinition,
   MapLegend,
   LayerControl,
+  GeographyMatchReview,
 ];
 
 export interface GeoLibraryOptions {

@@ -42,3 +42,11 @@ export {
   type LayerStatus,
   type LayerRegistration,
 } from "./layer-registry";
+export {
+  GeographyMatchReview,
+  resolutionOf,
+  acceptAllEligible,
+  GREEN_AT,
+  type GeographyMatchReviewProps,
+  type MatchResolution,
+} from "./GeographyMatchReview";
