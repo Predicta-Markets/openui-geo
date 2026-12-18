@@ -10,24 +10,36 @@ interface DeckLayer {
   props: {
     data: { length: number; attributes: Record<string, { value: unknown }> };
     pickable: boolean;
+    beforeId?: string;
     onHover: (info: { index: number; x: number; y: number }) => void;
   };
 }
 const deck = vi.hoisted(() => ({ layers: [] as DeckLayer[] }));
+/** The basemap has one label layer; MapLibre layers added by registrations are tracked by id. */
+const ml = vi.hoisted(() => ({ drawn: new Set<string>(["basemap-labels"]) }));
 vi.mock("maplibre-gl", () => ({
   Map: class {
     zoomIn = vi.fn();
     zoomOut = vi.fn();
     addControl = vi.fn();
     remove = vi.fn();
-    getLayer = vi.fn();
+    getLayer = vi.fn((id: string) => (ml.drawn.has(id) ? { id } : undefined));
+    addLayer = vi.fn((l: { id: string }) => void ml.drawn.add(l.id));
+    removeLayer = vi.fn((id: string) => void ml.drawn.delete(id));
+    moveLayer = vi.fn();
+    getSource = vi.fn();
+    addSource = vi.fn();
+    removeSource = vi.fn();
     jumpTo = vi.fn();
     setStyle = vi.fn();
     once = vi.fn();
-    on = vi.fn();
+    // The style is already loaded in these tests, so `style.load` runs as soon as it is subscribed.
+    on = vi.fn((ev: string, fn: () => void) => {
+      if (ev === "style.load") fn();
+    });
     off = vi.fn();
     getZoom = vi.fn(() => 2);
-    getStyle = vi.fn(() => ({ layers: [] }));
+    getStyle = vi.fn(() => ({ layers: [{ id: "basemap-labels", type: "symbol" }] }));
   },
 }));
 vi.mock("@deck.gl/mapbox", () => ({
@@ -40,6 +52,7 @@ vi.mock("@deck.gl/mapbox", () => ({
 
 import { GeoMap } from "./GeoMap";
 import { GeoProvider } from "./provider";
+import { useRegisterLayer } from "./layer-registry";
 import { PointLayer, pointSource } from "./PointLayer";
 
 beforeAll(() => {
@@ -47,6 +60,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   deck.layers = [];
+  ml.drawn = new Set(["basemap-labels"]);
   document.body.innerHTML = "";
 });
 
@@ -157,6 +171,51 @@ describe("PointLayer", () => {
     const { host } = await mount(createElement(PointLayer, { id: "p", dataset: "wards" }), f as never);
     await vi.waitFor(() => expect(host.textContent).toContain("is not a dataset ID"));
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it("draws under the basemap labels with beforeLabels, and on top without it", async () => {
+    const f = vi.fn(async () => fixture("stages_sample.arrow"));
+    await mount(createElement(PointLayer, { id: "p", dataset: "ds_stages_sample", beforeLabels: true }), f as never);
+    await vi.waitFor(() => expect(layer()?.props.data.length).toBe(500));
+    expect(layer()!.props.beforeId).toBe("basemap-labels");
+    document.body.innerHTML = "";
+    deck.layers = [];
+    await mount(createElement(PointLayer, { id: "p2", dataset: "ds_stages_sample" }), f as never);
+    await vi.waitFor(() => expect(layer()?.props.data.length).toBe(500));
+    expect(layer()!.props.beforeId).toBeUndefined();
+  });
+
+  it("draws under a MapLibre layer that is above it in the stack", async () => {
+    function Fill() {
+      useRegisterLayer({
+        id: "fill",
+        kind: "maplibre",
+        order: 5,
+        create: () => ({ id: "fill-layer", type: "background", paint: {} }),
+      });
+      return null;
+    }
+    const f = vi.fn(async () => fixture("stages_sample.arrow"));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        createElement(
+          GeoProvider,
+          { endpoint: "http://geo.test", fetch: f as never },
+          createElement(
+            GeoMap,
+            null,
+            createElement(PointLayer, { id: "p", dataset: "ds_stages_sample", order: 1 }),
+            createElement(Fill),
+          ),
+        ),
+      );
+    });
+    await vi.waitFor(() => expect(layer()?.props.data.length).toBe(500));
+    expect(layer()!.props.beforeId).toBe("fill-layer");
+    act(() => root.unmount());
   });
 
   it("needs exactly one of dataset or query", () => {

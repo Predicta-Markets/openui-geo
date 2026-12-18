@@ -117,9 +117,12 @@ export function PointLayer(props: PointLayerProps) {
       kind: "deck",
       order: props.order,
       style: { visible: props.visible, opacity: props.opacity, minZoom: props.minZoom, maxZoom: props.maxZoom, beforeLabels: props.beforeLabels },
-      create: ({ visible, opacity }) =>
+      // `beforeId` puts the deck layer in the shared stack (interleaved mode); without it deck draws
+      // on top of every MapLibre layer.
+      create: ({ beforeId, visible, opacity }) =>
         new ScatterplotLayer({
           id,
+          beforeId,
           data,
           visible,
           opacity,
