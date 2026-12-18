@@ -136,7 +136,21 @@ pub struct Dataset {
     pub row_count: Option<i64>,
     pub extent: Option<Vec<f64>>,
     pub stats: Option<Value>,
+    /// Live PostGIS sources: the server-configured connection the dataset is read through.
+    pub connection: Option<String>,
+    /// Live PostGIS sources: seconds a tile may be cached, when set on the dataset.
+    pub max_age: Option<i32>,
     pub created_at: String,
+}
+
+impl Dataset {
+    /// A PostGIS tile function (OUG-23), as opposed to a table. Recorded in `provenance`.
+    pub fn is_postgis_function(&self) -> bool {
+        self.provenance
+            .get("postgis_object")
+            .and_then(Value::as_str)
+            == Some("function")
+    }
 }
 
 /// What a caller supplies to register a dataset.
@@ -168,7 +182,7 @@ fn columns_of(t: &str) -> String {
     format!(
         "{t}id, {t}kind, {t}source, {t}name, {t}location, {t}geometry_ref, {t}crs_source, {t}schema, \
          {t}provenance, {t}owner_host, to_char({t}expires_at AT TIME ZONE 'UTC', {TS}) AS expires_at, \
-         {t}pinned, {t}managed, {t}row_count, {t}extent, {t}stats, \
+         {t}pinned, {t}managed, {t}row_count, {t}extent, {t}stats, {t}connection, {t}max_age, \
          to_char({t}created_at AT TIME ZONE 'UTC', {TS}) AS created_at"
     )
 }
@@ -203,6 +217,8 @@ fn from_row(r: &PgRow) -> Result<Dataset, sqlx::Error> {
         row_count: r.try_get("row_count")?,
         extent: r.try_get("extent")?,
         stats: r.try_get("stats")?,
+        connection: r.try_get("connection")?,
+        max_age: r.try_get("max_age")?,
         created_at: r.try_get("created_at")?,
     })
 }
@@ -245,6 +261,37 @@ pub(crate) async fn insert_row(
         .fetch_one(conn)
         .await?;
     Ok(from_row(&row)?)
+}
+
+/// The extra columns of a live PostGIS source (OUG-23).
+#[derive(Debug, Clone)]
+pub struct LiveSource {
+    pub connection: String,
+    pub max_age: Option<i32>,
+}
+
+/// Register a live PostGIS source. Its `geometry_ref` names the geometry column
+/// (`{"column": "geom"}`), not a boundary join, so the join check in `insert` does not apply.
+pub async fn insert_live(
+    pool: &PgPool,
+    d: &NewDataset,
+    live: &LiveSource,
+) -> Result<Dataset, RegistryError> {
+    let mut tx = pool.begin().await?;
+    insert_row(&mut tx, d).await?;
+    let sql = format!(
+        "UPDATE datasets SET connection = $2, max_age = $3 WHERE id = $1 RETURNING {}",
+        columns()
+    );
+    let row = sqlx::query(&sql)
+        .bind(&d.id)
+        .bind(&live.connection)
+        .bind(live.max_age)
+        .fetch_one(&mut *tx)
+        .await?;
+    let out = from_row(&row)?;
+    tx.commit().await?;
+    Ok(out)
 }
 
 pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {

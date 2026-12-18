@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+mod common;
+
 use geo_query::{QueryError, pg, validate};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgPoolOptions};
 
@@ -32,6 +34,11 @@ async fn db() -> Db {
 }
 
 impl Db {
+    fn url(&self) -> String {
+        let (base, _) = self.admin_url.rsplit_once('/').unwrap();
+        format!("{base}/{}", self.name)
+    }
+
     async fn drop(self) {
         self.pool.close().await;
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
@@ -71,9 +78,16 @@ async fn select_after_migration_and_limits() {
         .execute(&db.pool).await.unwrap();
 
     let v = validate("SELECT name, pop, area, geom FROM ds_wards ORDER BY pop").unwrap();
-    let out = pg::run(&db.pool, 5000, 100, v, &map("ds_wards", "wards"))
-        .await
-        .unwrap();
+    let out = pg::run(
+        &db.pool,
+        5000,
+        100,
+        v,
+        &map("ds_wards", "wards"),
+        pg::Role::GeoQueryRo,
+    )
+    .await
+    .unwrap();
     assert_eq!(out.rows(), 5);
     assert_eq!(out.geometry_columns, ["geom"]);
     let g = out.schema.field_with_name("geom").unwrap();
@@ -83,9 +97,16 @@ async fn select_after_migration_and_limits() {
     );
 
     let v = validate("SELECT * FROM ds_wards").unwrap();
-    let out = pg::run(&db.pool, 5000, 3, v, &map("ds_wards", "wards"))
-        .await
-        .unwrap();
+    let out = pg::run(
+        &db.pool,
+        5000,
+        3,
+        v,
+        &map("ds_wards", "wards"),
+        pg::Role::GeoQueryRo,
+    )
+    .await
+    .unwrap();
     assert!(out.overflow);
     assert_eq!(out.rows(), 3);
 
@@ -99,7 +120,9 @@ async fn select_after_migration_and_limits() {
         "DROP TABLE geo_data.wards",
     ] {
         assert!(
-            pg::probe(&db.pool, 5000, sql).await.is_err(),
+            pg::probe(&db.pool, 5000, sql, pg::Role::GeoQueryRo)
+                .await
+                .is_err(),
             "should fail: {sql}"
         );
     }
@@ -111,11 +134,126 @@ async fn select_after_migration_and_limits() {
     db.drop().await;
 }
 
+#[test]
+fn table_location_parsing() {
+    assert_eq!(
+        pg::parse_table("public.live_wards").unwrap(),
+        ("public".to_string(), "live_wards".to_string())
+    );
+    assert_eq!(
+        pg::parse_table("Survey.Wards_2022").unwrap().1,
+        "Wards_2022"
+    );
+    for bad in [
+        "public",
+        "public.",
+        "pg_catalog.pg_class",
+        "information_schema.tables",
+        "public.x; drop table y",
+        "public.\"x\"",
+        "public.1abc",
+        "",
+    ] {
+        assert!(pg::parse_table(bad).is_err(), "{bad}");
+    }
+}
+
+/// Connects as a non-superuser LOGIN role. The role layer, the READ ONLY transaction and the guard
+/// are three separate limits; each test below bypasses the other two and expects the one it names.
+async fn login_pool(db: &Db, grants: &str) -> (PgPool, String) {
+    let role = format!(
+        "geo_pg_{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    let pw = uuid::Uuid::new_v4().simple().to_string();
+    common::exec(
+        &db.pool,
+        &format!("CREATE ROLE {role} LOGIN PASSWORD '{pw}' NOSUPERUSER NOCREATEDB NOCREATEROLE"),
+    )
+    .await;
+    common::exec(&db.pool, &format!("GRANT USAGE ON SCHEMA public TO {role}")).await;
+    let url = common::role_url(&db.url(), &role, &pw);
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .unwrap();
+    if !grants.is_empty() {
+        common::exec(
+            &db.pool,
+            &format!("GRANT {grants} ON public.ro_t TO {role}"),
+        )
+        .await;
+    }
+    (pool, role)
+}
+
+/// Role layer alone (no READ ONLY transaction, no guard): a SELECT-only login role cannot write.
+#[tokio::test]
+async fn role_layer_alone_refuses_writes_and_drops() {
+    let db = db().await;
+    common::exec(&db.pool, "CREATE TABLE public.ro_t (a int)").await;
+    common::exec(&db.pool, "INSERT INTO public.ro_t VALUES (1)").await;
+    let (login, _role) = login_pool(&db, "SELECT").await;
+
+    pg::probe_role_only(&login, 5000, "SELECT count(*) FROM public.ro_t")
+        .await
+        .expect("the role can read");
+    for sql in [
+        "INSERT INTO public.ro_t VALUES (2)",
+        "UPDATE public.ro_t SET a = 3",
+        "DELETE FROM public.ro_t",
+        "DROP TABLE public.ro_t",
+        "CREATE TABLE public.t2 (a int)",
+    ] {
+        match pg::probe_role_only(&login, 5000, sql).await {
+            Err(QueryError::Rejected(m)) => {
+                assert_eq!(m, "Permission denied for this query.", "{sql}")
+            }
+            other => panic!("expected the role to refuse {sql:?}, got {other:?}"),
+        }
+    }
+    login.close().await;
+    db.drop().await;
+}
+
+/// Transaction layer alone (no guard, no SET ROLE): the login role owns a throwaway table and can
+/// write it, so only READ ONLY stops the writes.
+#[tokio::test]
+async fn read_only_transaction_alone_refuses_writes_and_drops() {
+    let db = db().await;
+    let (login, role) = login_pool(&db, "").await;
+    common::exec(&db.pool, "CREATE TABLE public.rw_t (a int)").await;
+    common::exec(
+        &db.pool,
+        &format!("ALTER TABLE public.rw_t OWNER TO {role}"),
+    )
+    .await;
+
+    for sql in [
+        "INSERT INTO public.rw_t VALUES (1)",
+        "DROP TABLE public.rw_t",
+    ] {
+        match pg::probe(&login, 5000, sql, pg::Role::Login).await {
+            Err(QueryError::Rejected(m)) => {
+                assert_eq!(m, "Only read-only queries are allowed.", "{sql}")
+            }
+            other => panic!("expected READ ONLY to refuse {sql:?}, got {other:?}"),
+        }
+    }
+    // Control: without the transaction the same role can write, so the refusal above is the transaction's.
+    pg::probe_role_only(&login, 5000, "INSERT INTO public.rw_t VALUES (1)")
+        .await
+        .expect("the role can write without READ ONLY");
+    login.close().await;
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn pg_sleep_times_out() {
     let db = db().await;
     let t = std::time::Instant::now();
-    match pg::probe(&db.pool, 300, "SELECT pg_sleep(30)").await {
+    match pg::probe(&db.pool, 300, "SELECT pg_sleep(30)", pg::Role::GeoQueryRo).await {
         Err(QueryError::Timeout(300)) => {}
         other => panic!("expected timeout, got {other:?}"),
     }

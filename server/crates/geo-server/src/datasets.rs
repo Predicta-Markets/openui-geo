@@ -4,18 +4,15 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use geo_registry::{Blocker, Dataset, Kind, RegistryError, Removal, brief};
+use geo_registry::{Blocker, Dataset, Kind, Removal, brief};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::access::{internal, readable};
 use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
-
-pub(crate) fn internal(e: RegistryError) -> ApiError {
-    tracing::error!(error = %e, "registry error");
-    ApiError::internal()
-}
+use crate::postgis_sources;
 
 #[derive(Serialize, ToSchema)]
 pub struct DatasetList {
@@ -43,22 +40,6 @@ pub struct ShortBrief {
     pub id: String,
     /// One line, under 300 characters, no rows.
     pub brief: String,
-}
-
-/// Fetch a dataset the host may read, or the 404/403 to answer with. Shared with the query route.
-pub(crate) async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
-    let d = geo_registry::get(&state.pool, id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(ApiError::dataset_not_found)?;
-    let granted = geo_registry::is_granted(&state.pool, id, host)
-        .await
-        .map_err(internal)?;
-    if geo_registry::can_read(&d, host, granted) {
-        Ok(d)
-    } else {
-        Err(ApiError::forbidden())
-    }
 }
 
 async fn owned(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
@@ -122,6 +103,30 @@ pub async fn get_one(
     Path(id): Path<String>,
 ) -> Result<Json<Dataset>, ApiError> {
     Ok(Json(readable(&state, &id, &host).await?))
+}
+
+/// Register a dataset from a server-side source. Only `source: "postgis"` exists so far: a table
+/// or a tile function on a connection the operator configured. The body never carries a URL.
+#[utoipa::path(
+    post,
+    path = "/v1/datasets",
+    summary = "Register a dataset",
+    request_body(content = Object, description = "{source: \"postgis\", connection, table | function, name?, max_age?}"),
+    security(("bearer" = [])),
+    responses(
+        (status = 201, description = "The registered dataset", body = Object),
+        (status = 400, description = "Bad body, unknown connection, or the connection's role or object is refused", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "The PostGIS connection is not reachable", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub async fn register(
+    State(state): State<AppState>,
+    axum::Extension(Host(host)): axum::Extension<Host>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Result<(StatusCode, Json<Dataset>), ApiError> {
+    let d = postgis_sources::register(&state, &host, body).await?;
+    Ok((StatusCode::CREATED, Json(d)))
 }
 
 /// Delete a dataset. Owner only.
