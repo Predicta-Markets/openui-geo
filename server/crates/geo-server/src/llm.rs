@@ -165,12 +165,25 @@ pub async fn call_tool(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    match name.as_str() {
-        "list_datasets" => list_datasets(&state, &host, args(&body)?).await,
-        "describe_dataset" => describe_dataset(&state, &host, args(&body)?).await,
-        "run_sql" => run_sql(&state, &host, args(&body)?).await,
+    run_tool(&state, &host, &name, &body).await.map(Json)
+}
+
+/// Run one tool call for `host`. The HTTP route and the MCP endpoint both call this, so they give
+/// the same results and the same errors. `body` is the tool's arguments as JSON; empty counts as
+/// `{}`. The arguments stay bytes until a known tool parses them, so an unknown name answers 404
+/// whatever the body holds.
+pub async fn run_tool(
+    state: &AppState,
+    host: &str,
+    name: &str,
+    body: &[u8],
+) -> Result<Value, ApiError> {
+    match name {
+        "list_datasets" => list_datasets(state, host, args(body)?).await,
+        "describe_dataset" => describe_dataset(state, host, args(body)?).await,
+        "run_sql" => run_sql(state, host, args(body)?).await,
         "register_projection" => {
-            let _: RegisterArgs = args(&body)?;
+            let _: RegisterArgs = args(body)?;
             Err(ApiError::new(
                 StatusCode::NOT_IMPLEMENTED,
                 "not_implemented",
@@ -181,7 +194,7 @@ pub async fn call_tool(
     }
 }
 
-async fn list_datasets(state: &AppState, host: &str, a: ListArgs) -> Result<Json<Value>, ApiError> {
+async fn list_datasets(state: &AppState, host: &str, a: ListArgs) -> Result<Value, ApiError> {
     let kind = match a.kind.as_deref() {
         None => None,
         Some(k) => Some(Kind::parse(k).ok_or_else(|| {
@@ -197,14 +210,14 @@ async fn list_datasets(state: &AppState, host: &str, a: ListArgs) -> Result<Json
         .iter()
         .map(|d| json!({"id": d.id, "kind": d.kind.as_str(), "brief": brief::short(d)}))
         .collect();
-    Ok(Json(json!({"kind": "datasets", "datasets": items})))
+    Ok(json!({"kind": "datasets", "datasets": items}))
 }
 
 async fn describe_dataset(
     state: &AppState,
     host: &str,
     a: DescribeArgs,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Value, ApiError> {
     let d: Dataset = readable(state, &a.id, host).await?;
     let full = match a.detail.as_deref() {
         None | Some("short") => false,
@@ -213,17 +226,17 @@ async fn describe_dataset(
     };
     if full {
         let v = serde_json::to_value(brief::full(&d)).map_err(|_| ApiError::internal())?;
-        return Ok(Json(json!({"kind": "brief", "detail": "full", "brief": v})));
+        return Ok(json!({"kind": "brief", "detail": "full", "brief": v}));
     }
-    Ok(Json(json!({
+    Ok(json!({
         "kind": "brief",
         "detail": "short",
         "id": d.id,
         "brief": brief::short(&d),
-    })))
+    }))
 }
 
-async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Json<Value>, ApiError> {
+async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Value, ApiError> {
     let max = INLINE_ROWS.min(state.config.query_max_rows);
     let req = QueryRequest {
         sql: a.sql,
@@ -289,5 +302,5 @@ async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Json<Value>
             "message": format!("Result over {max} rows; add a LIMIT or aggregate."),
         }),
     };
-    Ok(Json(result))
+    Ok(result)
 }
