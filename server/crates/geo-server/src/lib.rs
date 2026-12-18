@@ -1,3 +1,4 @@
+pub mod access;
 pub mod app;
 pub mod auth;
 pub mod boundaries;
@@ -9,12 +10,16 @@ pub mod error;
 pub mod expiry;
 pub mod ingest;
 pub mod jobs;
+pub mod geographies;
+pub mod geomatch_source;
 pub mod llm;
 pub mod mcp;
 pub mod openapi;
 pub mod query;
 pub mod raster;
+pub mod sign;
 pub mod telemetry;
+pub mod tiles;
 
 use std::sync::Arc;
 
@@ -71,6 +76,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
         config: Arc::new(config),
         pool,
         store,
+        tiles: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

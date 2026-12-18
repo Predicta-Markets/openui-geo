@@ -67,6 +67,13 @@ impl ApiError {
     pub fn dataset_not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "No such dataset.")
     }
+    pub fn no_tiles() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "This dataset has no vector tiles.",
+        )
+    }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }

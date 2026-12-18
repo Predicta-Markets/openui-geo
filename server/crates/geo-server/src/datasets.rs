@@ -5,20 +5,16 @@ use axum::Json;
 use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use geo_registry::{Blocker, Dataset, Kind, RegistryError, Removal, brief};
+use geo_registry::{Blocker, Dataset, Kind, Removal, brief};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::access::{internal, readable};
 use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
 use crate::ingest::{self, RegisterRequest, WorkDir};
-
-pub(crate) fn internal(e: RegistryError) -> ApiError {
-    tracing::error!(error = %e, "registry error");
-    ApiError::internal()
-}
 
 #[derive(Serialize, ToSchema)]
 pub struct DatasetList {
@@ -46,22 +42,6 @@ pub struct ShortBrief {
     pub id: String,
     /// One line, under 300 characters, no rows.
     pub brief: String,
-}
-
-/// Fetch a dataset the host may read, or the 404/403 to answer with. Shared with the query route.
-pub(crate) async fn readable(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
-    let d = geo_registry::get(&state.pool, id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(ApiError::dataset_not_found)?;
-    let granted = geo_registry::is_granted(&state.pool, id, host)
-        .await
-        .map_err(internal)?;
-    if geo_registry::can_read(&d, host, granted) {
-        Ok(d)
-    } else {
-        Err(ApiError::forbidden())
-    }
 }
 
 async fn owned(state: &AppState, id: &str, host: &str) -> Result<Dataset, ApiError> {
