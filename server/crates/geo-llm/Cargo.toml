@@ -1,10 +1,15 @@
 [package]
 name = "geo-llm"
-description = "Tool definitions for the model: the spatial_join tool in OpenAI, Anthropic and MCP shapes. Minimal for OUG-30; OUG-15 adds briefs and the prompt fragment."
+description = "The LLM surface: a byte-stable prompt fragment for the map components, and one tool-definition source rendered for OpenAI, Anthropic and MCP."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+regex = "1"

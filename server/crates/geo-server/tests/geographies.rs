@@ -586,3 +586,56 @@ async fn the_generated_sql_is_accepted_for_a_bnd_prefixed_boundary() {
     );
     e.db.drop_db().await;
 }
+
+fn tool_call(token: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/llm/tools/spatial_join")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_spatial_join_tool_call_runs_the_same_join() {
+    let e = env().await;
+    let u = e
+        .ward_boundary
+        .trim_start_matches("bnd_ke_")
+        .split('_')
+        .next()
+        .unwrap()
+        .to_string();
+    let args = json!({"points": format!("ds_points_{u}"), "target": e.ward_boundary});
+    let (res, body) = send(&e.app, tool_call("tok-levdex", args.clone())).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let tool = json(&body);
+    assert_eq!(tool["kind"], "spatial_join");
+    let (res, body) = send(&e.app, join("tok-levdex", args)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let http = json(&body);
+    assert_eq!(tool["summary"], http["summary"]);
+    assert_eq!(tool["row_count"], http["row_count"]);
+    assert_eq!(
+        table_rows(&e.app, tool["dataset_id"].as_str().unwrap()).await,
+        table_rows(&e.app, http["dataset_id"].as_str().unwrap()).await
+    );
+
+    // The schema allows no other arguments, and neither does the call.
+    for bad in [
+        json!({"points": format!("ds_points_{u}"), "target": e.ward_boundary, "geometry": [[36.8, -1.3]]}),
+        json!({"points": format!("ds_points_{u}"), "target": e.ward_boundary, "aggregates": [{"column": "visits", "fn": "sum", "where": "1=1"}]}),
+    ] {
+        let (res, _) = send(&e.app, tool_call("tok-levdex", bad.clone())).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        let (res, _) = send(&e.app, join("tok-levdex", bad.clone())).await;
+        assert!(res.status().is_client_error(), "{bad}");
+    }
+    e.db.drop_db().await;
+}

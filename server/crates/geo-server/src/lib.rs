@@ -8,6 +8,8 @@ pub mod db;
 pub mod error;
 pub mod expiry;
 pub mod geographies;
+pub mod llm;
+pub mod mcp;
 pub mod openapi;
 pub mod query;
 pub mod raster;

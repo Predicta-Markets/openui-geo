@@ -25,6 +25,7 @@ use crate::error::ApiError;
 use crate::query::{internal, rfc3339_in_days, to_api};
 
 #[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SpatialJoinRequest {
     /// Points dataset ID: a file dataset with point geometry in EPSG:4326.
     pub points: String,
@@ -37,6 +38,7 @@ pub struct SpatialJoinRequest {
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateRequest {
     /// A column of the points dataset.
     pub column: String,
@@ -111,6 +113,15 @@ pub async fn spatial_join(
     axum::Extension(Host(host)): axum::Extension<Host>,
     Json(req): Json<SpatialJoinRequest>,
 ) -> Result<Response, ApiError> {
+    Ok(Json(run_spatial_join(&state, &host, &req).await?).into_response())
+}
+
+/// The join for `host`. The HTTP route and the `spatial_join` tool (HTTP and MCP) both call this.
+pub async fn run_spatial_join(
+    state: &AppState,
+    host: &str,
+    req: &SpatialJoinRequest,
+) -> Result<SpatialJoinResponse, ApiError> {
     let cfg = &state.config;
     let (max_rows, timeout_ms) = (cfg.query_max_rows, cfg.query_timeout_ms);
     let api = |e: QueryError| to_api(e, max_rows, timeout_ms);
@@ -126,7 +137,7 @@ pub async fn spatial_join(
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
 
-    let points = readable(&state, &req.points, &host).await?;
+    let points = readable(state, &req.points, host).await?;
     if !matches!(points.kind, Kind::Vector | Kind::Points) {
         return Err(api(QueryError::rejected(format!(
             "Dataset {} is not a points or vector dataset.",
@@ -146,7 +157,7 @@ pub async fn spatial_join(
         ));
     }
 
-    let boundary = readable(&state, &req.target, &host).await?;
+    let boundary = readable(state, &req.target, host).await?;
     if boundary.kind != Kind::Boundary {
         return Err(api(QueryError::rejected(format!(
             "{} is not a boundary.",
@@ -319,7 +330,7 @@ pub async fn spatial_join(
         crs_source: None,
         schema: json!({ "columns": columns }),
         provenance: json!({ "derived_from": [points.id, boundary.id], "join": "spatial_join" }),
-        owner_host: host.clone(),
+        owner_host: host.to_string(),
         expires_at: Some(expires_at.clone()),
         pinned: false,
         // geo-server owns the file; OUG-8 moves managed files to S3.
@@ -332,11 +343,10 @@ pub async fn spatial_join(
         let _ = std::fs::remove_file(&m.path);
         return Err(internal(e));
     }
-    Ok(Json(SpatialJoinResponse {
+    Ok(SpatialJoinResponse {
         dataset_id: id,
         row_count: m.rows,
         expires_at,
         summary,
     })
-    .into_response())
 }

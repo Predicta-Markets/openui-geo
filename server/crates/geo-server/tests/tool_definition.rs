@@ -2,7 +2,7 @@
 //! aggregate functions the endpoint accepts.
 mod common;
 
-use geo_llm::{AGGREGATE_FUNCTIONS, spatial_join_parameters};
+use geo_llm::tools::{AGGREGATE_FUNCTIONS, spatial_join_parameters};
 use geo_query::join::AggFn;
 use geo_server::geographies::{AggregateRequest, SpatialJoinRequest};
 use serde_json::{Value, json};
