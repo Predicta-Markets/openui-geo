@@ -10,3 +10,6 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+
+# Local dataset IDs written by scripts/seed.sh
+examples/host-app/fixtures/datasets.json

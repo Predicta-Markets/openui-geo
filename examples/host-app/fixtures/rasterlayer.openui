@@ -1,0 +1,2 @@
+r = RasterLayer("rain", "{{dataset:rainfall_sample}}", "blues", [0, 100], null, "mm")
+root = GeoMap([36.8, -1.3], 9, "light", [r])

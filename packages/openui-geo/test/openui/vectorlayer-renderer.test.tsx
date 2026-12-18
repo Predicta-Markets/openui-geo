@@ -107,6 +107,16 @@ describe("VectorLayer and MapLegend through the Renderer", () => {
     expect(fake.maps[0]!.calls).toContain("addLayer change-fill");
   });
 
+  it("draws a categorical layer when the skipped breaks and classes slots arrive as null", async () => {
+    const { host: h, errors } = await show(
+      `v = VectorLayer("wards", "ds_wards", "change_pct", "categorical", null, null, ["KE047A", "KE047B"])\n` +
+        `root = GeoMap([0, 20], 3, "light", [v])`,
+    );
+    expect(errors).toEqual([]);
+    expect(h.querySelector('[role="alert"]')).toBeNull();
+    expect(fake.maps[0]!.calls).toContain("addLayer wards-fill");
+  });
+
   it("shows the error and draws no layer when the dataset is a coordinate array", async () => {
     const { host: h, errors } = await show(
       `v = VectorLayer("change", [36.8, -1.3], "change_pct", "diverging", [-5, 0, 10])\n` +

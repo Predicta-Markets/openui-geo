@@ -1,0 +1,3 @@
+w = VectorLayer("wards", "{{dataset:wards_sample}}", "parent_pcode", "categorical", null, null, ["KE047A", "KE047B"])
+l = MapLegend("Parent area", "wards")
+root = GeoMap([36.8, -1.3], 10, "light", [w, l])

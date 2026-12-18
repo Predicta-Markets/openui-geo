@@ -13,7 +13,9 @@ export const VectorLayer = defineComponent({
   description:
     "Colours an area dataset by a column (numeric: sequential or diverging, centred on 0; or categorical) on a map. The dataset is a dataset ID, never coordinates. Projection datasets draw with dashed outlines.",
   component: ({ props }) => {
-    const parsed = vectorLayerRules.safeParse(props);
+    // OpenUI passes a skipped optional slot as null, and null means absent. Drop those keys first, or
+    // the strict categorical branch rejects `breaks: null` and `classes: null` (categorical layers).
+    const parsed = vectorLayerRules.safeParse(Object.fromEntries(Object.entries(props).filter(([, v]) => v !== null)));
     if (!parsed.success) {
       return createElement(
         "div",
