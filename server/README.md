@@ -32,7 +32,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
 | `GEO_RASTER_URL` | unset | Base URL of the TiTiler sidecar used by the tile proxy, for example `http://localhost:8081`. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
-| `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; TileJSON answers 503 naming this setting while it is unset. Tiles still work. |
+| `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; while it is unset, vector TileJSON uses the request `Host` header and raster TileJSON answers 503 naming this setting. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
 | `GEO_PROJECTION_TTL_DAYS` | `7` | |
@@ -77,4 +77,4 @@ without loading anything from the network.
 
 The client may send only `colormap` (`blues`, `viridis`, `rdbu` or `openui`), `rescale` (`min,max`) and `expression` (band references such as `b1`, numbers, `+ - * /` and parentheses, at most 200 characters). Any other key, including `url`, and any repeated key gets 400. The dataset's location is read from the registry and is never accepted from a client.
 
-Only raster datasets have tiles for now. Other kinds get 400 until vector tiles arrive. `/v1/tiles/{tile}` reads `.json` from its segment, because axum does not allow a parameter followed by a literal in one segment.
+The same routes serve vector tiles for every other dataset kind (see `docs/tiles.md`); the handler picks the raster path when the dataset's kind is `raster`. `/v1/tiles/{id}` reads `.json` from its segment, because axum does not allow a parameter followed by a literal in one segment; a segment without `.json` is 404.
