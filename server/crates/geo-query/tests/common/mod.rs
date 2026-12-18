@@ -43,3 +43,32 @@ pub fn stages() -> Dataset {
         location: testdata("stages_sample.geoparquet"),
     }
 }
+
+/// Run one statement given as text, retrying the cluster-wide role races that parallel test
+/// databases can hit (the same retry as migration `0004`). The SQL is not printed: it may hold a password.
+pub async fn exec(pool: &sqlx::PgPool, sql: &str) {
+    let mut attempt = 0u64;
+    loop {
+        match sqlx::query(sql).execute(pool).await {
+            Ok(_) => return,
+            Err(e) => {
+                let code = e
+                    .as_database_error()
+                    .and_then(|d| d.code().map(|c| c.to_string()));
+                let racing = matches!(code.as_deref(), Some("XX000" | "42710" | "23505"));
+                attempt += 1;
+                if !racing || attempt >= 40 {
+                    panic!("statement failed: {e}");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50 * attempt)).await;
+            }
+        }
+    }
+}
+
+/// A URL for `role` on the same server and database as `db_url`.
+pub fn role_url(db_url: &str, role: &str, password: &str) -> String {
+    let rest = db_url.split_once("://").expect("a postgres URL").1;
+    let host = rest.rsplit_once('@').expect("credentials in the URL").1;
+    format!("postgres://{role}:{password}@{host}")
+}

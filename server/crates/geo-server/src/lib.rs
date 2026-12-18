@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod llm;
 pub mod mcp;
 pub mod openapi;
+pub mod postgis_sources;
 pub mod query;
 pub mod raster;
 pub mod sign;
@@ -72,9 +73,11 @@ pub async fn serve(config: Config) -> Result<(), String> {
             stopped,
         )
     });
+    let pg = postgis_sources::pools(&config)?;
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
+        pg,
         store,
         tiles: Default::default(),
     });

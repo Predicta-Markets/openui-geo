@@ -99,6 +99,27 @@ fn malicious_corpus_is_rejected() {
     }
 }
 
+/// Functions that read other databases, large objects, or tables and SQL given as text (OUG-23).
+/// Each is refused by name, so model SQL cannot reach a table outside the registered datasets.
+#[test]
+fn live_source_escape_functions_are_denied_by_name() {
+    for sql in [
+        "SELECT table_to_xml('ds_a', true, false, '') FROM ds_a",
+        "SELECT database_to_xml(true, false, '') FROM ds_a",
+        "SELECT schema_to_xml('public', true, false, '') FROM ds_a",
+        "SELECT * FROM ds_a WHERE cursor_to_xml('c', 1, true, false, '') IS NOT NULL",
+        "SELECT * FROM dblink('dbname=other', 'SELECT 1') AS t(a int) JOIN ds_a ON true",
+        "SELECT dblink_exec('dbname=other', 'DROP TABLE x') FROM ds_a",
+        "SELECT lo_import('/etc/passwd') FROM ds_a",
+        "SELECT ts_stat('SELECT 1') FROM ds_a",
+    ] {
+        match validate(sql) {
+            Err(QueryError::Rejected(_)) => {}
+            other => panic!("expected rejection for {sql:?}, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn valid_selects_are_accepted() {
     for sql in VALID {

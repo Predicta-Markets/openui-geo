@@ -129,6 +129,8 @@ mod tests {
             extent: None,
             stats: None,
             tiles_path: None,
+            connection: None,
+            max_age: None,
             created_at: "2026-01-01T00:00:00Z".into(),
         }
     }

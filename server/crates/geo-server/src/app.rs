@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -30,6 +31,8 @@ use crate::tiles;
 pub struct AppState {
     pub config: Arc<Config>,
     pub pool: PgPool,
+    /// Live PostGIS sources: one pool per configured connection (OUG-23).
+    pub pg: HashMap<String, PgPool>,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
     /// Opened tile sources.

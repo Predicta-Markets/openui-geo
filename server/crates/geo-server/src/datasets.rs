@@ -15,6 +15,7 @@ use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
 use crate::ingest::{self, RegisterRequest, WorkDir};
+use crate::postgis_sources;
 
 #[derive(Serialize, ToSchema)]
 pub struct DatasetList {
@@ -277,17 +278,20 @@ fn multipart_err(e: axum::extract::multipart::MultipartError) -> ApiError {
     }
 }
 
-/// Register a dataset from an upload (multipart) or a URL (JSON).
+/// Register a dataset from an upload (multipart), a URL (JSON) or a PostGIS source (JSON).
 ///
 /// Multipart: a `file` part, and optional `kind`, `metadata` (JSON object), `ttl_days` and
 /// `pinned`. Files above `GEO_ASYNC_THRESHOLD_BYTES` return `202` with a job to poll.
 /// JSON: `{url, kind, metadata?, ttl_days?, pinned?}`. The URL is not copied.
+/// JSON with `source: "postgis"`: `{source, connection, table | function, name?, max_age?}`, a
+/// live table or tile function on a connection the operator configured; answers `201` with the
+/// dataset.
 #[utoipa::path(
     post,
     path = "/v1/datasets",
-    summary = "Register a dataset from an upload or a URL",
+    summary = "Register a dataset from an upload, a URL or a PostGIS source",
     security(("bearer" = [])),
-    request_body(content = Object, description = "multipart/form-data with a file part, or application/json with a url"),
+    request_body(content = Object, description = "multipart/form-data with a file part, application/json with a url, or application/json {source: \"postgis\", connection, table | function, name?, max_age?}"),
     responses(
         (status = 201, description = "Registered", body = Created),
         (status = 202, description = "Accepted as a background job", body = JobAccepted),
@@ -295,6 +299,7 @@ fn multipart_err(e: axum::extract::multipart::MultipartError) -> ApiError {
         (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
         (status = 413, description = "Upload larger than GEO_MAX_UPLOAD_BYTES", body = crate::error::ErrorEnvelope),
         (status = 422, description = "Unsupported kind, source, format or conversion failure", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "The PostGIS connection is not reachable", body = crate::error::ErrorEnvelope),
     )
 )]
 pub async fn create(
@@ -319,9 +324,16 @@ async fn create_from_url(
     host: String,
     req: Request,
 ) -> Result<Response, ApiError> {
-    let Json(body) = Json::<UrlRegistration>::from_request(req, &state)
+    let Json(value) = Json::<serde_json::Value>::from_request(req, &state)
         .await
         .map_err(bad)?;
+    // A body tagged with `source` names a server-side source (only `postgis` so far); the
+    // dataset itself is the answer, as before.
+    if value.get("source").is_some() {
+        let d = postgis_sources::register(&state, &host, value).await?;
+        return Ok((StatusCode::CREATED, Json(d)).into_response());
+    }
+    let body: UrlRegistration = serde_json::from_value(value).map_err(bad)?;
     let declared = ingest::parse_declared(&body.kind)?;
     let url = ingest::url::check(&body.url, &state.config.allowed_source_prefixes)?;
     let reg = RegisterRequest {
