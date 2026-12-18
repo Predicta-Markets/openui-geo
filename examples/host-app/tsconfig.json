@@ -2,9 +2,19 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@predicta-markets/openui-geo/core": ["../../packages/openui-geo/src/core/index.ts"],
-      "@predicta-markets/openui-geo/openui": ["../../packages/openui-geo/src/openui/index.ts"]
+      "@predicta-markets/openui-geo/core": [
+        "../../packages/openui-geo/src/core/index.ts"
+      ],
+      "@predicta-markets/openui-geo/openui": [
+        "../../packages/openui-geo/src/openui/index.ts"
+      ]
     }
   },
-  "include": ["src", "fixtures", "vite.config.ts"]
+  "include": [
+    "src",
+    "fixtures",
+    "e2e",
+    "vite.config.ts",
+    "playwright.config.ts"
+  ]
 }

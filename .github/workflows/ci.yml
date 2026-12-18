@@ -222,6 +222,50 @@ jobs:
           uv run mypy src
           uv run pytest -q
 
+  # Screens of the canned answers (examples/host-app). Everything is stubbed: no geo-server, model or
+  # network. The runner image must already have chromium's shared libraries (no sudo here, so
+  # `playwright install --with-deps` is not used); see examples/host-app/README.md.
+  e2e:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changed paths
+        id: paths
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch origin main
+          if git diff --name-only origin/main...HEAD | grep -qE '^(examples/|packages/openui-geo/|\.github/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No example or package files changed; skipping."
+          fi
+      - uses: pnpm/action-setup@v4
+        if: steps.paths.outputs.run == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.paths.outputs.run == 'true'
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install
+        if: steps.paths.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Chromium
+        if: steps.paths.outputs.run == 'true'
+        run: pnpm -C examples/host-app exec playwright install chromium
+      - name: Screens of the canned answers
+        if: steps.paths.outputs.run == 'true'
+        run: pnpm -C examples/host-app e2e
+      - name: Upload the screens
+        if: steps.paths.outputs.run == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canned-answer-screens
+          path: examples/host-app/test-results/screens
+          if-no-files-found: ignore
+
   docs:
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
     steps:

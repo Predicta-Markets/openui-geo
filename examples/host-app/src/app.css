@@ -60,3 +60,28 @@ body {
   color: #991b1b;
   font-size: 14px;
 }
+.live {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #fff;
+  border: 1px dashed #d1d5db;
+  border-radius: 12px;
+  padding: 16px;
+}
+.live textarea {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+}
+.live button {
+  align-self: flex-start;
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #3b5bdb;
+  background: #3b5bdb;
+  color: #fff;
+}
