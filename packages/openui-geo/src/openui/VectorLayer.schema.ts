@@ -2,6 +2,7 @@
 // Rule 1: `dataset` is a dataset ID only. Coordinates and GeoJSON never pass this schema.
 import { z } from "zod";
 import { DATASET_ID } from "./ids";
+import { checkLayerProps, layerProps } from "./layer-props";
 
 /** A layer id: unique on the map; MapLegend refers to a layer by it. */
 export const LAYER_ID = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -109,6 +110,7 @@ const common = {
   colorBy: column.describe("Column to colour by: a number for sequential or diverging, a value for categorical"),
   filter: filterSchema.optional().describe("Simple condition on one column: column, op (eq, ne, lt, lte, gt, gte, in), value"),
   label: column.optional().describe("Column shown on each area in the hover tooltip"),
+  ...layerProps,
 };
 
 /** Exactly one of breaks or classes, and 0 among the breaks of a diverging scale. */
@@ -155,7 +157,10 @@ const sequentialLayer = z
     classes: sequentialClasses.optional(),
   })
   .strict()
-  .superRefine((p, ctx) => checkNumeric(p, "sequential", ctx));
+  .superRefine((p, ctx) => {
+    checkNumeric(p, "sequential", ctx);
+    checkLayerProps(p, ctx);
+  });
 
 const divergingLayer = z
   .object({
@@ -165,7 +170,10 @@ const divergingLayer = z
     classes: divergingClasses.optional(),
   })
   .strict()
-  .superRefine((p, ctx) => checkNumeric(p, "diverging", ctx));
+  .superRefine((p, ctx) => {
+    checkNumeric(p, "diverging", ctx);
+    checkLayerProps(p, ctx);
+  });
 
 const categoricalLayer = z
   .object({
@@ -173,7 +181,8 @@ const categoricalLayer = z
     scale: z.literal("categorical"),
     categories,
   })
-  .strict();
+  .strict()
+  .superRefine((p, ctx) => checkLayerProps(p, ctx));
 
 /**
  * The rules: a discriminated union on `scale`. Numeric scales take breaks or classes, a categorical
@@ -209,6 +218,7 @@ export const vectorLayerProps = z
     categories: categories.optional(),
     filter: common.filter,
     label: common.label,
+    ...layerProps,
   })
   .strict()
   .superRefine((p, ctx) => {
