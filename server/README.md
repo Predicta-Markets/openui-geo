@@ -80,7 +80,9 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 - **Smoke test.** `bash server/docker/smoke.sh <image>` starts PostGIS and the image on a private network,
   registers the sample raster and checks `/health`, `/docs`, the TileJSON and a PNG tile, the non-root user,
   that 8081 is unreachable from a second container (8080 answers), that killing the sidecar stops the
-  container, and that `docker stop` exits without SIGKILL.
+  container, and that `docker stop` exits without SIGKILL. `POSTGIS_IMAGE` picks the PostGIS image (default
+  `postgis/postgis:17-3.5`). That tag is amd64 only, so on arm64 set it to a multi-arch build of the same
+  versions; the CI arm64 leg uses `imresamu/postgis:17-3.5` (linux/amd64 and linux/arm64/v8).
 - **Supervisor test.** `bash server/docker/entrypoint_test.sh` runs the six supervisor scenarios with stub
   binaries. It needs no Docker or database.
 - **Sample data.** The image bakes in `testdata/rainfall_sample.tif` under `/opt/geo/fixtures/`, and the

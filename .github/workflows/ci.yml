@@ -203,10 +203,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # postgis/postgis:17-3.5 (the repo's PostGIS) is amd64 only; arm64 smoke-tests against a
+          # multi-arch build of the same Postgres and PostGIS versions.
           - arch: amd64
             runner: ubuntu-24.04
+            postgis: postgis/postgis:17-3.5
           - arch: arm64
             runner: ubuntu-24.04-arm
+            postgis: imresamu/postgis:17-3.5
     runs-on: ${{ matrix.runner }}
     env:
       IMAGE: geo-server:ci-${{ matrix.arch }}
@@ -246,6 +250,8 @@ jobs:
           [ "$size" -le "$budget" ] || { echo "the image is over its size budget" >&2; exit 1; }
       - name: Smoke test
         if: steps.paths.outputs.run == 'true'
+        env:
+          POSTGIS_IMAGE: ${{ matrix.postgis }}
         run: bash server/docker/smoke.sh "$IMAGE"
       - name: Licence gate and report
         if: steps.paths.outputs.run == 'true'

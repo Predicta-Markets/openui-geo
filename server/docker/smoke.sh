@@ -4,11 +4,14 @@
 #
 #   bash server/docker/smoke.sh IMAGE
 #
-# Needs a Docker daemon and bash. It pulls postgis/postgis:17-3.5 on first use. It runs in the Arya DinD
-# daemon and in CI. No bind mounts: the daemon may not see this filesystem.
+# Needs a Docker daemon and bash. It pulls the PostGIS image on first use: POSTGIS_IMAGE, by default
+# postgis/postgis:17-3.5. That tag is amd64 only, so arm64 hosts set POSTGIS_IMAGE to a multi-arch build of
+# the same versions (CI uses imresamu/postgis:17-3.5). It runs in the Arya DinD daemon and in CI. No bind
+# mounts: the daemon may not see this filesystem.
 set -euo pipefail
 
 image="${1:?usage: bash server/docker/smoke.sh IMAGE}"
+postgis_image="${POSTGIS_IMAGE:-postgis/postgis:17-3.5}"
 run="geo-smoke-$$"
 net="$run-net"
 pg="$run-pg"
@@ -115,11 +118,11 @@ wait_health() {
   die "/health was not 200 with raster up after 120 s (last status $STATUS)"
 }
 
-step "PostGIS on a private network"
+step "PostGIS ($postgis_image) on a private network"
 docker network create "$net" >/dev/null
 docker run -d --name "$pg" --network "$net" \
   -e POSTGRES_USER=geo -e POSTGRES_PASSWORD=geo -e POSTGRES_DB=geo \
-  postgis/postgis:17-3.5 >/dev/null
+  "$postgis_image" >/dev/null
 ready=0
 for _ in $(seq 1 90); do
   # Over TCP inside the container: the init server listens on the socket only, so this waits for the real one.
