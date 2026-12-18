@@ -1,0 +1,47 @@
+# Keeps GitHub Actions cache storage under the repository's 10 GB limit.
+# - A closed pull request's caches are deleted at once (they can't be used again).
+# - Weekly, and once when this file lands on main: every cache not on main is deleted, and main's
+#   caches nobody has restored for 3 days (superseded keys after a Cargo.lock or lockfile change).
+name: cache cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/cache-cleanup.yml]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Delete the closed pull request's caches
+        if: github.event_name == 'pull_request'
+        env:
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          gh api --paginate "repos/$REPO/actions/caches?ref=$REF&per_page=100" --jq '.actions_caches[].id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$REPO/actions/caches/$id" >/dev/null && echo "deleted $id"
+            done
+
+      - name: Delete caches off main and stale ones on main
+        if: github.event_name != 'pull_request'
+        run: |
+          cutoff=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
+            --jq ".actions_caches[] | select(.ref != \"refs/heads/main\" or .last_accessed_at < \"$cutoff\") | \"\(.id) \(.ref) \(.key)\"" |
+            while read -r id ref key; do
+              gh api -X DELETE "repos/$REPO/actions/caches/$id" >/dev/null && echo "deleted $ref $key"
+            done
+          gh api "repos/$REPO/actions/cache/usage" --jq '"now \(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1048576 | floor) MB"'

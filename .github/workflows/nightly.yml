@@ -60,9 +60,12 @@ jobs:
           "$RUNNER_TEMP/duckdb-venv/bin/pip" install -q duckdb==2.0.1
           "$RUNNER_TEMP/duckdb-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
           echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
+      # Restores the cache main's CI writes (same shared key); never saves a second copy.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+          shared-key: server
+          save-if: false
       - name: Start S3 store (rustfs) and create the bucket
         run: |
           dir="$(mktemp -d)"
@@ -93,6 +96,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: server/raster/uv.lock
+          save-cache: false
       - working-directory: server/raster
         run: uv sync --locked --extra dev
       - working-directory: server/raster

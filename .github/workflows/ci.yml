@@ -118,10 +118,14 @@ jobs:
           "$RUNNER_TEMP/duckdb-venv/bin/pip" install -q duckdb==2.0.1
           "$RUNNER_TEMP/duckdb-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
           echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
+      # One Rust cache, written only by main. Pull requests restore it and never save, so each
+      # branch doesn't add its own ~1 GB copy (that is what filled the 10 GB cache limit).
       - uses: Swatinem/rust-cache@v2
         if: steps.paths.outputs.run == 'true'
         with:
           workspaces: server
+          shared-key: server
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Start S3 store (rustfs) and create the bucket
         if: steps.paths.outputs.run == 'true'
         run: |
@@ -174,6 +178,9 @@ jobs:
         if: steps.paths.outputs.run == 'true'
         with:
           python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: server/raster/uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install
         if: steps.paths.outputs.run == 'true'
         working-directory: server/raster
