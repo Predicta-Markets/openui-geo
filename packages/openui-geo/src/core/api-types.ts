@@ -41,3 +41,54 @@ export interface QueryOptions {
   limit?: number;
   signal?: AbortSignal;
 }
+
+/** Status of one distinct value in a geography join (geo-server `status.rs`). */
+export type MatchStatus = "auto" | "suggested" | "accepted" | "chosen" | "left_out" | "unmatched";
+
+export interface MatchCandidate {
+  code: string;
+  name: string | null;
+  score: number;
+}
+
+/** One distinct value of the source column. `value` is "" for a blank value. */
+export interface MatchRow {
+  value: string;
+  row_count: number;
+  status: MatchStatus;
+  code: string | null;
+  name: string | null;
+  confidence: number | null;
+  candidates: MatchCandidate[];
+}
+
+/** A geography join: header counts, the target, and every row. */
+export interface MatchView {
+  join: string;
+  source: string;
+  column: string;
+  target: string;
+  level: string;
+  vintage: string;
+  unmatched_rows: number;
+  total_rows: number;
+  accept_all_threshold: number;
+  rows: MatchRow[];
+}
+
+/** One decision on a join (`PATCH /v1/geographies/match/{join}`). */
+export type MatchAction =
+  | { action: "accept"; value: string }
+  | { action: "accept_all_above"; threshold: number }
+  | { action: "choose"; value: string; code: string }
+  | { action: "leave_out"; value: string };
+
+export interface CodeItem {
+  code: string;
+  name: string | null;
+  parent_code: string | null;
+}
+
+export interface CodeList {
+  codes: CodeItem[];
+}
