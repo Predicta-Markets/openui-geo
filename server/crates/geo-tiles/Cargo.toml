@@ -1,0 +1,21 @@
+[package]
+name = "geo-tiles"
+description = "Vector tiles for geo-server: PMTiles sources through martin-core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+martin-core = { version = "0.20", default-features = false, features = ["pmtiles"] }
+martin-tile-utils = "0.9"
+object_store = { version = "0.14", default-features = false, features = ["aws", "http"] }
+flate2 = "1"
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

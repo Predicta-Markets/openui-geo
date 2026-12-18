@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
+use crate::access::readable;
 use crate::app::AppState;
 use crate::auth::Host;
-use crate::datasets::readable;
 use crate::error::ApiError;
 
 #[derive(Deserialize, ToSchema)]

@@ -9,15 +9,12 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, RawQuery, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use geo_registry::{Dataset, Kind};
+use geo_registry::Dataset;
 use serde_json::{Map, Value, json};
 
 use crate::app::AppState;
-use crate::auth::Host;
-use crate::datasets::readable;
 use crate::error::ApiError;
 
 /// Named colormaps a client may ask for. `openui` is the placeholder palette.
@@ -227,17 +224,6 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
-/// Dataset access (404, 403) and then the kind. Vector tiles (OUG-10) add a branch here.
-async fn raster_dataset(state: &AppState, host: &str, id: &str) -> Result<Dataset, ApiError> {
-    let dataset = readable(state, id, host).await?;
-    if dataset.kind != Kind::Raster {
-        return Err(ApiError::bad_request(
-            "Only raster datasets have tiles yet.",
-        ));
-    }
-    Ok(dataset)
-}
-
 fn query_pairs(raw: Option<String>) -> Vec<(String, String)> {
     raw.map(|q| {
         form_urlencoded::parse(q.as_bytes())
@@ -298,40 +284,16 @@ pub async fn sidecar_status(base: &str) -> &'static str {
     }
 }
 
-/// `GET /v1/tiles/{id}/{z}/{x}/{y}`: one PNG tile of a raster dataset.
-#[utoipa::path(
-    get,
-    path = "/v1/tiles/{id}/{z}/{x}/{y}",
-    summary = "Raster tile",
-    params(
-        ("id" = String, Path, description = "Dataset ID"),
-        ("z" = u32, Path, description = "Zoom level, 0 to 24"),
-        ("x" = u32, Path, description = "Tile column"),
-        ("y" = u32, Path, description = "Tile row"),
-        ("colormap" = Option<String>, Query, description = "blues, viridis, rdbu or openui"),
-        ("rescale" = Option<String>, Query, description = "Value range as min,max"),
-        ("expression" = Option<String>, Query, description = "Band maths over b1, b2, ... with + - * / and parentheses"),
-    ),
-    security(("bearer" = [])),
-    responses(
-        (status = 200, description = "PNG tile", content_type = "image/png"),
-        (status = 400, description = "Bad parameter or tile", body = crate::error::ErrorEnvelope),
-        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
-        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
-        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
-        (status = 502, description = "Tile service failed", body = crate::error::ErrorEnvelope),
-        (status = 503, description = "Tile service is not reachable", body = crate::error::ErrorEnvelope),
-    )
-)]
-pub async fn tile(
-    State(state): State<AppState>,
-    axum::Extension(Host(host)): axum::Extension<Host>,
-    Path((id, z, x, y)): Path<(String, String, String, String)>,
-    RawQuery(raw): RawQuery,
+/// `GET /v1/tiles/{id}/{z}/{x}/{y}` for a raster dataset: one PNG tile from the sidecar. The
+/// caller (`tiles::tile`) has already checked access and the kind.
+pub(crate) async fn tile(
+    state: &AppState,
+    dataset: &Dataset,
+    (z, x, y): (&str, &str, &str),
+    raw: Option<String>,
 ) -> Result<Response, ApiError> {
-    let dataset = raster_dataset(&state, &host, &id).await?;
     let params = validate_params(&query_pairs(raw))?;
-    let t = validate_tile(&z, &x, &y)?;
+    let t = validate_tile(z, x, y)?;
     let base = state
         .config
         .raster_url
@@ -344,42 +306,13 @@ pub async fn tile(
     Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response())
 }
 
-/// `GET /v1/tiles/{tile}` where `tile` is `{dataset_id}.json`: TileJSON whose `tiles` template
-/// points at geo-server. axum 0.8 does not allow a parameter followed by a literal in one segment,
-/// so the `.json` suffix is read here. Any other segment is 400.
-#[utoipa::path(
-    get,
-    path = "/v1/tiles/{tile}",
-    summary = "Raster TileJSON",
-    params(
-        ("tile" = String, Path, description = "Dataset ID followed by .json, for example ds_abc.json"),
-        ("colormap" = Option<String>, Query, description = "blues, viridis, rdbu or openui"),
-        ("rescale" = Option<String>, Query, description = "Value range as min,max"),
-        ("expression" = Option<String>, Query, description = "Band maths, as for tiles"),
-    ),
-    security(("bearer" = [])),
-    responses(
-        (status = 200, description = "TileJSON", body = Object),
-        (status = 400, description = "Bad parameter", body = crate::error::ErrorEnvelope),
-        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
-        (status = 403, description = "Dataset is not visible to this host", body = crate::error::ErrorEnvelope),
-        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
-        (status = 502, description = "Tile service failed", body = crate::error::ErrorEnvelope),
-        (status = 503, description = "GEO_PUBLIC_URL is not set, or the tile service is not reachable", body = crate::error::ErrorEnvelope),
-    )
-)]
-pub async fn tilejson(
-    State(state): State<AppState>,
-    axum::Extension(Host(host)): axum::Extension<Host>,
-    Path(tile): Path<String>,
-    RawQuery(raw): RawQuery,
-) -> Result<Json<Value>, ApiError> {
-    let id = tile.strip_suffix(".json").ok_or_else(|| {
-        ApiError::bad_request(
-            "TileJSON is /v1/tiles/{dataset_id}.json; tiles are /v1/tiles/{id}/{z}/{x}/{y}.",
-        )
-    })?;
-    let dataset = raster_dataset(&state, &host, id).await?;
+/// `GET /v1/tiles/{id}.json` for a raster dataset: TileJSON whose `tiles` template points at
+/// geo-server. The caller (`tiles::tilejson`) has already checked access and the kind.
+pub(crate) async fn tilejson(
+    state: &AppState,
+    dataset: &Dataset,
+    raw: Option<String>,
+) -> Result<Response, ApiError> {
     let params = validate_params(&query_pairs(raw))?;
     let public = state.config.public_url.as_deref().ok_or_else(|| {
         ApiError::unavailable_with("GEO_PUBLIC_URL is not set, so TileJSON cannot be built.")
@@ -410,7 +343,7 @@ pub async fn tilejson(
         "tiles".to_string(),
         json!([tiles_template(public, &dataset.id, &params)]),
     );
-    Ok(Json(Value::Object(out)))
+    Ok(Json(Value::Object(out)).into_response())
 }
 
 /// The client-facing template. Only validated public parameters appear in the query.
