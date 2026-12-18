@@ -17,6 +17,9 @@ importers:
       '@predicta-markets/openui-geo':
         specifier: workspace:*
         version: link:../../packages/openui-geo
+      maplibre-gl:
+        specifier: ^6.0.0
+        version: 6.22.0(@types/react@18.3.33)(react@18.3.1)
       react:
         specifier: ^18.3.0
         version: 18.3.1

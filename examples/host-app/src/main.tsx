@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { TileView } from "./TileView";
 import {
   ChangeLayer,
   GeoMap,
@@ -64,6 +65,7 @@ function TestLayer({ id, dataset, component }: { id: string; dataset: string; co
 }
 
 function App() {
+  if (new URLSearchParams(location.search).get("view") === "tiles") return <TileView />;
   const state = new URLSearchParams(location.search).get("state") ?? "error";
   const loading = state === "loading";
   if (state === "change") {

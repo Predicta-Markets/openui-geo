@@ -26,6 +26,8 @@ impl Modify for BearerAuth {
         crate::datasets::delete_one,
         crate::datasets::pin,
         crate::datasets::brief,
+        crate::tiles::tilejson,
+        crate::tiles::tile,
         crate::query::query,
         crate::llm::prompt,
         crate::llm::tools,
@@ -36,8 +38,6 @@ impl Modify for BearerAuth {
         crate::geographies::get_one,
         crate::geographies::patch,
         crate::geographies::codes,
-        crate::raster::tile,
-        crate::raster::tilejson,
     ),
     components(schemas(
         crate::error::ErrorEnvelope,

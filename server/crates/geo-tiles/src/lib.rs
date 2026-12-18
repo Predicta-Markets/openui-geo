@@ -1,0 +1,287 @@
+//! Vector tiles for geo-server.
+//!
+//! Serves PMTiles files (local, S3 or HTTP) through martin-core's PMTiles source.
+//! GeoParquet datasets are served through the PMTiles made at registration; DuckDB tiling
+//! waits for geo-query. This crate never runs SQL that came from a request.
+
+use std::path::{Component, Path};
+use std::sync::Arc;
+
+use martin_core::CacheZoomRange;
+use martin_core::tiles::Source;
+use martin_core::tiles::pmtiles::{NO_PMT_CACHE, PmtCacheInstance, PmtilesSource};
+use martin_tile_utils::{Encoding, TileCoord};
+use object_store::ObjectStore;
+use object_store::aws::AmazonS3Builder;
+use object_store::http::HttpBuilder;
+use serde_json::{Value, json};
+
+pub mod postgis;
+
+#[derive(Debug, thiserror::Error)]
+pub enum TileError {
+    #[error("location is not allowed: {0}")]
+    NotAllowed(String),
+    #[error("cannot open tile source: {0}")]
+    Open(String),
+    #[error("cannot read tile: {0}")]
+    Read(String),
+    #[error("unsupported tile encoding")]
+    Encoding,
+}
+
+/// Where sources may be read from, and how to reach S3.
+#[derive(Clone, Default)]
+pub struct SourceSettings {
+    /// A location must start with one of these. Empty means nothing is allowed.
+    pub allowed_prefixes: Vec<String>,
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: Option<String>,
+    pub s3_region: Option<String>,
+    pub s3_access_key_id: Option<String>,
+    pub s3_secret_access_key: Option<String>,
+}
+
+impl SourceSettings {
+    fn allows(&self, location: &str) -> bool {
+        if let Some(b) = &self.s3_bucket
+            && location.starts_with(&format!("s3://{b}/"))
+        {
+            return true;
+        }
+        self.allowed_prefixes
+            .iter()
+            .any(|p| !p.is_empty() && location.starts_with(p.as_str()))
+    }
+}
+
+/// An opened PMTiles source.
+#[derive(Clone)]
+pub struct TileSource {
+    inner: Arc<PmtilesSource>,
+    gzipped: bool,
+}
+
+/// One tile, always gzip-encoded MVT. `data` is empty when the tile does not exist.
+pub struct TileData {
+    pub data: Vec<u8>,
+}
+
+fn has_traversal(p: &str) -> bool {
+    Path::new(p)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+}
+
+impl TileSource {
+    /// Open the PMTiles file at `location` after checking it against the allowed prefixes.
+    pub async fn open(id: &str, location: &str, s: &SourceSettings) -> Result<Self, TileError> {
+        if !s.allows(location) || has_traversal(location) {
+            return Err(TileError::NotAllowed(location.to_string()));
+        }
+        let cache = PmtCacheInstance::new_auto_id(martin_core::tiles::pmtiles::PmtCache::new(
+            8 * 1024 * 1024,
+            None,
+            None,
+        ));
+        let _ = NO_PMT_CACHE;
+        let zoom = CacheZoomRange::default();
+        let open_err = |e: &dyn std::fmt::Display| TileError::Open(e.to_string());
+        let src = if let Some(rest) = location.strip_prefix("s3://") {
+            let (bucket, key) = rest
+                .split_once('/')
+                .ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            let mut b = AmazonS3Builder::new()
+                .with_bucket_name(bucket)
+                .with_allow_http(true);
+            if let Some(v) = &s.s3_endpoint {
+                b = b.with_endpoint(v);
+            }
+            b = b.with_region(s.s3_region.as_deref().unwrap_or("us-east-1"));
+            if let (Some(k), Some(sec)) = (&s.s3_access_key_id, &s.s3_secret_access_key) {
+                b = b.with_access_key_id(k).with_secret_access_key(sec);
+            }
+            let store: Box<dyn ObjectStore> = Box::new(b.build().map_err(|e| open_err(&e))?);
+            PmtilesSource::new(cache, id.into(), store, key.to_string(), zoom).await
+        } else if location.starts_with("http://") || location.starts_with("https://") {
+            let u = url_split(location).ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            let store: Box<dyn ObjectStore> = Box::new(
+                HttpBuilder::new()
+                    .with_url(u.0)
+                    .build()
+                    .map_err(|e| open_err(&e))?,
+            );
+            PmtilesSource::new(cache, id.into(), store, u.1, zoom).await
+        } else {
+            PmtilesSource::new_local(cache, id.into(), location, zoom).await
+        }
+        .map_err(|e| open_err(&e))?;
+        let gzipped = match src.get_tile_info().encoding {
+            Encoding::Gzip => true,
+            Encoding::Uncompressed => false,
+            _ => return Err(TileError::Encoding),
+        };
+        Ok(Self {
+            inner: Arc::new(src),
+            gzipped,
+        })
+    }
+
+    pub fn min_zoom(&self) -> Option<u8> {
+        self.inner.get_tilejson().minzoom
+    }
+    pub fn max_zoom(&self) -> Option<u8> {
+        self.inner.get_tilejson().maxzoom
+    }
+
+    /// TileJSON 3.0 from the PMTiles header and metadata, with the given tile URL templates.
+    pub fn tilejson(&self, name: &str, tiles: &[String]) -> Value {
+        let tj = serde_json::to_value(self.inner.get_tilejson()).unwrap_or_else(|_| json!({}));
+        let nums = |v: &Value| -> Option<Value> {
+            match v {
+                Value::Array(_) => Some(v.clone()),
+                Value::String(s) => s
+                    .split(',')
+                    .map(|p| p.trim().parse::<f64>().ok().map(|f| json!(f)))
+                    .collect::<Option<Vec<_>>>()
+                    .map(Value::Array),
+                _ => None,
+            }
+        };
+        let mut out = json!({
+            "tilejson": "3.0.0",
+            "name": name,
+            "scheme": "xyz",
+            "format": "pbf",
+            "tiles": tiles,
+            "minzoom": tj["minzoom"],
+            "maxzoom": tj["maxzoom"],
+            "vector_layers": tj.get("vector_layers").cloned().unwrap_or_else(|| json!([])),
+        });
+        if let Some(b) = nums(&tj["bounds"]) {
+            out["bounds"] = b;
+        }
+        if let Some(c) = nums(&tj["center"]) {
+            out["center"] = c;
+        }
+        out
+    }
+
+    /// The gzip MVT bytes of a tile; empty when the tile is not in the file.
+    pub async fn tile(&self, z: u8, x: u32, y: u32) -> Result<TileData, TileError> {
+        let Some(c) = TileCoord::new_checked(z, x, y) else {
+            return Ok(TileData { data: vec![] });
+        };
+        let raw = self
+            .inner
+            .get_tile(c, None)
+            .await
+            .map_err(|e| TileError::Read(e.to_string()))?;
+        let raw: Vec<u8> = raw.to_vec();
+        if raw.is_empty() || self.gzipped {
+            return Ok(TileData { data: raw });
+        }
+        Ok(TileData { data: gzip(&raw) })
+    }
+}
+
+/// Opened sources, kept so a file's header and directories are read once.
+#[derive(Default)]
+pub struct SourceCache(tokio::sync::Mutex<std::collections::HashMap<(String, String), TileSource>>);
+
+impl SourceCache {
+    pub async fn get(
+        &self,
+        id: &str,
+        location: &str,
+        s: &SourceSettings,
+    ) -> Result<TileSource, TileError> {
+        let key = (id.to_string(), location.to_string());
+        let mut map = self.0.lock().await;
+        if let Some(src) = map.get(&key) {
+            return Ok(src.clone());
+        }
+        let src = TileSource::open(id, location, s).await?;
+        map.retain(|(i, _), _| i != id);
+        map.insert(key, src.clone());
+        Ok(src)
+    }
+
+    /// Forget a dataset, for example after it is deleted.
+    pub async fn forget(&self, id: &str) {
+        self.0.lock().await.retain(|(i, _), _| i != id);
+    }
+}
+
+pub fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let _ = e.write_all(bytes);
+    e.finish().unwrap_or_default()
+}
+
+/// Split `https://host/a/b.pmtiles` into (`https://host`, `a/b.pmtiles`).
+fn url_split(u: &str) -> Option<(String, String)> {
+    let (scheme, rest) = u.split_once("://")?;
+    let (host, path) = rest.split_once('/')?;
+    (!path.is_empty()).then(|| (format!("{scheme}://{host}"), path.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> String {
+        let d = std::fs::canonicalize(format!("{}/../../../testdata", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        format!("{}/", d.display())
+    }
+    fn fixture() -> String {
+        format!("{}wards_sample.pmtiles", dir())
+    }
+    fn settings() -> SourceSettings {
+        SourceSettings {
+            allowed_prefixes: vec![dir()],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn header_values() {
+        let s = TileSource::open("ds_w", &fixture(), &settings())
+            .await
+            .unwrap();
+        assert_eq!(s.min_zoom(), Some(8));
+        assert_eq!(s.max_zoom(), Some(12));
+        let tj = s.tilejson("wards", &["http://x/{z}/{x}/{y}".into()]);
+        assert_eq!(tj["bounds"][0], 36.65, "{tj}");
+        assert_eq!(tj["vector_layers"][0]["id"], "wards");
+        assert_eq!(tj["tiles"][0], "http://x/{z}/{x}/{y}");
+    }
+
+    #[tokio::test]
+    async fn tile_inside_and_outside_zoom_range() {
+        let s = TileSource::open("ds_w", &fixture(), &settings())
+            .await
+            .unwrap();
+        // Nairobi at z8: x=153, y=125.
+        let t = s.tile(8, 154, 128).await.unwrap();
+        assert!(!t.data.is_empty());
+        assert_eq!(&t.data[..2], &[0x1f, 0x8b]);
+        assert!(s.tile(3, 4, 3).await.unwrap().data.is_empty());
+    }
+
+    #[tokio::test]
+    async fn disallowed_locations_are_refused() {
+        let none = SourceSettings::default();
+        assert!(matches!(
+            TileSource::open("a", &fixture(), &none).await,
+            Err(TileError::NotAllowed(_))
+        ));
+        let traversal = format!("{}x/../../etc/passwd", settings().allowed_prefixes[0]);
+        assert!(matches!(
+            TileSource::open("a", &traversal, &settings()).await,
+            Err(TileError::NotAllowed(_))
+        ));
+    }
+}

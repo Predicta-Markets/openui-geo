@@ -23,8 +23,8 @@ use crate::error::ApiError;
 use crate::geographies;
 use crate::llm;
 use crate::openapi::ApiDoc;
-use crate::raster;
 use crate::telemetry;
+use crate::tiles;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -32,6 +32,8 @@ pub struct AppState {
     pub pool: PgPool,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Opened tile sources.
+    pub tiles: Arc<geo_tiles::SourceCache>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -139,6 +141,9 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
+        ("/v1/tiles/{id}", get(tiles::tilejson)),
+        ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
         ("/v1/query", post(crate::query::query)),
         ("/v1/llm/prompt", get(llm::prompt)),
         ("/v1/llm/tools", get(llm::tools)),
@@ -155,8 +160,6 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
             get(geographies::get_one).patch(geographies::patch),
         ),
         ("/v1/boundaries/{id}/codes", get(geographies::codes)),
-        ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
-        ("/v1/tiles/{tile}", get(raster::tilejson)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
@@ -207,7 +210,10 @@ async fn shape_method_not_allowed(res: Response) -> Response {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let auth = Arc::new(Authenticator::new(&state.config.tokens));
+    let auth = Arc::new(
+        Authenticator::new(&state.config.tokens)
+            .with_signing(state.config.tile_signing_secret.as_bytes()),
+    );
     let origins: Vec<HeaderValue> = state
         .config
         .cors_origins

@@ -18,7 +18,7 @@ use utoipa::IntoParams;
 
 use crate::app::AppState;
 use crate::auth::Host;
-use crate::datasets::readable;
+use crate::access::readable;
 use crate::error::ApiError;
 use crate::geographies::{MatchRequest, TOOL_ROWS, create_join};
 use crate::geomatch_source::GuardedColumnSource;
@@ -208,7 +208,7 @@ async fn list_datasets(state: &AppState, host: &str, a: ListArgs) -> Result<Valu
     };
     let datasets = geo_registry::list(&state.pool, host, kind, a.host.as_deref())
         .await
-        .map_err(crate::datasets::internal)?;
+        .map_err(crate::access::internal)?;
     let items: Vec<Value> = datasets
         .iter()
         .map(|d| json!({"id": d.id, "kind": d.kind.as_str(), "brief": brief::short(d)}))
