@@ -501,6 +501,25 @@
       }
     },
     {
+      "description": "Rows of a column that did not match a code of the geography (for example ward names), with a suggestion and a confidence. The user accepts, picks a code, or leaves a row out; the source data is not changed. Takes a join ID from match_geography only.",
+      "name": "GeographyMatchReview",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "join": {
+            "description": "Dataset ID of a geography join, as returned by match_geography",
+            "pattern": "^ds_[a-z0-9_]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "join"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "description": "A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
       "name": "LayerControl",
       "props": {
