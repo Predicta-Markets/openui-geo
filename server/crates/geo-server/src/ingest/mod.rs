@@ -705,6 +705,7 @@ pub async fn register_url(
         &local,
         state.config.max_upload_bytes,
         state.store.as_ref(),
+        &state.config.allow_private_sources,
     )
     .await?;
     let (kind, source, crs, extent, row_count, schema) =

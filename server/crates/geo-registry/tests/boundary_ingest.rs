@@ -24,6 +24,8 @@ fn reg_config(db: &TestDb, timeout: Duration) -> RegisterConfig {
         },
         fetch: FetchConfig {
             allowed_prefixes: vec!["s3://openui-geo/".into(), "http://rustfs:9000/".into()],
+            // rustfs resolves to a private address in compose, so it is listed as a private source.
+            allow_private: geo_net::PrivateSources::parse(["rustfs:9000"]).unwrap(),
             s3: Some(s3_settings()),
             max_bytes: 256 * MIB,
             timeout: Duration::from_secs(60),

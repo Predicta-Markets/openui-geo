@@ -138,6 +138,9 @@ pub struct Config {
     pub query_max_estimated_rows: u64,
     pub projection_ttl_days: u32,
     pub allowed_source_prefixes: Vec<String>,
+    /// Hosts that may resolve to a private, loopback, link-local or metadata address, for every
+    /// server-side fetch (`GEO_ALLOW_PRIVATE_SOURCES`). Empty by default; the prefix list grants nothing.
+    pub allow_private_sources: geo_net::PrivateSources,
     /// Exact origins allowed to call geo-server from a browser. Empty means none.
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
@@ -183,6 +186,7 @@ impl fmt::Debug for Config {
             .field("query_max_estimated_rows", &self.query_max_estimated_rows)
             .field("projection_ttl_days", &self.projection_ttl_days)
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
+            .field("allow_private_sources", &self.allow_private_sources)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
             .field("async_threshold_bytes", &self.async_threshold_bytes)
@@ -329,6 +333,13 @@ impl Config {
                 }
             })
             .collect();
+        let allow_private_sources = match geo_net::PrivateSources::parse(list("GEO_ALLOW_PRIVATE_SOURCES")) {
+            Ok(p) => p,
+            Err(e) => {
+                problems.push(format!("GEO_ALLOW_PRIVATE_SOURCES: {e}"));
+                geo_net::PrivateSources::default()
+            }
+        };
         let s3_bucket = get("GEO_S3_BUCKET");
         let s3_keys = (get("AWS_ACCESS_KEY_ID"), get("AWS_SECRET_ACCESS_KEY"));
         if s3_bucket.is_some() && (s3_keys.0.is_none() || s3_keys.1.is_none()) {
@@ -388,6 +399,7 @@ impl Config {
             query_max_estimated_rows,
             projection_ttl_days,
             allowed_source_prefixes,
+            allow_private_sources,
             cors_origins,
             expiry_interval_secs,
             async_threshold_bytes,
@@ -431,6 +443,7 @@ impl Config {
             },
             fetch: FetchConfig {
                 allowed_prefixes: self.allowed_source_prefixes.clone(),
+                allow_private: self.allow_private_sources.clone(),
                 s3: self.managed_storage(),
                 max_bytes: self.boundary_max_bytes,
                 timeout,
@@ -653,6 +666,36 @@ mod tests {
         pairs.push(("GEO_BOUNDARY_MAX_BYTES", "0"));
         let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
         assert!(err.to_string().contains("GEO_BOUNDARY_MAX_BYTES"));
+    }
+
+    #[test]
+    fn private_sources_are_empty_by_default_and_validated() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert!(c.allow_private_sources.is_empty());
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ALLOW_PRIVATE_SOURCES", "rustfs:9000,[::1]:8080"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert!(c.allow_private_sources.allows("rustfs", Some(9000)));
+        // The prefix list grants nothing: only this list does.
+        assert!(!c.allow_private_sources.allows("169.254.169.254", None));
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ALLOW_PRIVATE_SOURCES", "http://rustfs:9000"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_ALLOW_PRIVATE_SOURCES"), "{err}");
+    }
+
+    #[test]
+    fn query_cost_guard_has_a_high_default() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.query_max_estimated_rows, 100_000_000);
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_QUERY_MAX_ESTIMATED_ROWS", "5000"));
+        assert_eq!(
+            Config::from_lookup(lookup(&pairs))
+                .unwrap()
+                .query_max_estimated_rows,
+            5000
+        );
     }
 
     #[test]

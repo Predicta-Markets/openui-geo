@@ -1754,6 +1754,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo-net"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "geo-query"
 version = "0.0.0"
 dependencies = [
@@ -1774,6 +1782,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "futures",
+ "geo-net",
  "object_store 0.12.5",
  "reqwest 0.12.28",
  "serde",
@@ -1798,6 +1807,7 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "geo-llm",
+ "geo-net",
  "geo-query",
  "geo-registry",
  "geo-tiles",
@@ -1828,9 +1838,11 @@ name = "geo-tiles"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "geo-net",
  "martin-core",
  "martin-tile-utils",
  "object_store 0.14.3",
+ "reqwest 0.13.5",
  "serde_json",
  "sqlx",
  "thiserror",

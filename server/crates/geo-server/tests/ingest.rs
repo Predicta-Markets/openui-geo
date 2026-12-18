@@ -536,10 +536,17 @@ async fn redirects_are_refused_and_never_followed() {
     let dir = std::env::temp_dir().join(format!("geo-redirect-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = geo_registry::LoggingFileStore;
-    let err: ApiError =
-        fetch::download(&format!("http://{addr}/r"), &dir.join("x"), 1 << 20, &store)
-            .await
-            .unwrap_err();
+    // The fixture server is on 127.0.0.1, a private address, so the test lists it explicitly.
+    let allow = geo_net::PrivateSources::parse([addr.to_string()]).unwrap();
+    let err: ApiError = fetch::download(
+        &format!("http://{addr}/r"),
+        &dir.join("x"),
+        1 << 20,
+        &store,
+        &allow,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "redirect_refused");
     assert_eq!(
         hits.load(Ordering::SeqCst),
@@ -547,6 +554,30 @@ async fn redirects_are_refused_and_never_followed() {
         "the redirect target must not be requested"
     );
     std::fs::remove_dir_all(dir).ok();
+}
+
+/// A literal private or metadata address is refused with 422 and "private" in the message, even
+/// when its prefix is on `GEO_ALLOWED_SOURCE_PREFIXES`: the prefix list grants no exemption.
+#[tokio::test]
+async fn private_and_metadata_urls_on_the_prefix_list_are_refused_with_422() {
+    let db = TestDb::new().await;
+    let config = config_with(&[(
+        "GEO_ALLOWED_SOURCE_PREFIXES",
+        "https://169.254.169.254/,https://10.0.0.1/",
+    )]);
+    let store = Arc::new(s3_store(&config));
+    let app = router_with_pool(config.clone(), db.pool.clone(), store);
+    for url in [
+        "https://169.254.169.254/latest/meta-data/x.pmtiles",
+        "https://10.0.0.1/x.pmtiles",
+    ] {
+        let (res, body) = send(&app, post_url(url, "vector", json!({}))).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+        assert_eq!(error_code(&body), "source_private_address", "{url}");
+        let msg = json(&body)["error"]["message"].as_str().unwrap_or_default().to_string();
+        assert!(msg.contains("private"), "{msg}");
+    }
+    db.drop_db().await;
 }
 
 #[tokio::test]

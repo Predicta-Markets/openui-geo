@@ -481,3 +481,37 @@ async fn health_reports_sidecar_up_or_down_without_its_address() {
     db.drop_db().await;
     db2.drop_db().await;
 }
+
+/// A raster stored at a private or metadata address is refused before the sidecar is asked to read
+/// it: 422 with no location in the body, and the sidecar receives no request (OUG-19).
+#[tokio::test]
+async fn private_raster_sources_are_refused_before_the_sidecar_is_called() {
+    let (base, fake) = fake_sidecar(200, Some("image/png"), None, PNG).await;
+    let (db, app) = setup(Some(&base), Some(PUBLIC)).await;
+    for (id, location) in [
+        ("ds_priv", "http://10.0.0.1/secret-location/rainfall.tif"),
+        ("ds_meta", "https://169.254.169.254/secret-location/rainfall.tif"),
+    ] {
+        let mut ds = raster(id, "levdex");
+        ds.location = location.into();
+        geo_registry::insert(&db.pool, &ds).await.unwrap();
+        for path in [
+            format!("/v1/tiles/{id}/0/0/0"),
+            format!("/v1/tiles/{id}.json"),
+        ] {
+            let (status, body, _) = get_tile(&app, &path).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+            assert_error_shape(&body, "source_private_address");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                !text.contains("10.0.0.1") && !text.contains("169.254") && !text.contains("secret-location"),
+                "{path}: {text}"
+            );
+        }
+    }
+    assert!(
+        fake.seen.lock().unwrap().is_empty(),
+        "the sidecar must receive no request for a private source"
+    );
+    db.drop_db().await;
+}
