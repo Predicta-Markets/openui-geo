@@ -6,6 +6,7 @@ import type * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useTileJson } from "./hooks";
 import { useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import type { RasterColormap } from "./raster-colormaps";
 import { rescaleParam, toRasterSource, type RasterSourceSpec, type TileJson } from "./tilejson";
 import type { VectorLayerMeta } from "./VectorLayer";
 
@@ -15,7 +16,7 @@ export interface RasterLayerProps extends LayerOptions {
   /** Raster dataset ID (`ds_`). */
   dataset: string;
   /** Allow-listed colormap name. */
-  colormap: string;
+  colormap: RasterColormap;
   /** `[min, max]` in data units; values outside it take the end colours. */
   range: [number, number];
   /** Optional band expression such as `(b2-b1)/(b2+b1)`; geo-server evaluates it per pixel. */
@@ -30,7 +31,7 @@ export interface RasterLayerProps extends LayerOptions {
  */
 export interface RasterLayerMeta {
   kind: "raster";
-  colormap: string;
+  colormap: RasterColormap;
   range: [number, number];
   units?: string;
 }

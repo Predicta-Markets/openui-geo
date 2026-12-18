@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { LayerRegistry, GeoMapContext } from "./layer-registry";
 import { ATTRIBUTION_HEIGHT, LEGEND_BOTTOM, MapLegend } from "./MapLegend";
 import { categoricalScale, numericScale } from "./scale";
+import type { RasterLayerMeta } from "./RasterLayer";
 import type { VectorLayerMeta } from "./VectorLayer";
 
 beforeAll(() => {
@@ -98,5 +99,40 @@ describe("MapLegend", () => {
   it("renders the card with the title as its accessible name", () => {
     const h = show({ layer: "change" }, { change: diverging });
     expect(h.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("Change");
+  });
+});
+
+const rain: RasterLayerMeta = { kind: "raster", colormap: "blues", range: [0, 100], units: "mm" };
+
+describe("MapLegend for a RasterLayer", () => {
+  it("shows the range's minimum, midpoint and maximum, with the layer's units on the ends", () => {
+    const h = show({ layer: "rain" }, { rain });
+    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    expect(labels).toEqual(["0 mm", "50", "100 mm"]);
+  });
+
+  it("draws a gradient bar in the colormap's colours, not a class ramp", () => {
+    const h = show({ layer: "rain" }, { rain });
+    const bar = h.querySelector<HTMLElement>('[aria-hidden="true"][style*="linear-gradient"]');
+    expect(bar).not.toBeNull();
+    expect(bar!.style.background).toContain("#08306b");
+    expect(bar!.style.background).toContain("#f7fbff");
+  });
+
+  it("lets the legend's units override the layer's", () => {
+    const h = show({ layer: "rain", units: "%" }, { rain });
+    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    expect(labels).toEqual(["0%", "50", "100%"]);
+  });
+
+  it("shows no units when neither the layer nor the legend sets them", () => {
+    const h = show({ layer: "rain" }, { rain: { ...rain, units: undefined } });
+    expect(h.textContent).not.toContain("mm");
+  });
+
+  it("does not show vector-only rows (Projected, No data) for a raster", () => {
+    const h = show({ layer: "rain" }, { rain: { ...rain, colormap: "viridis" } });
+    expect(h.textContent).not.toContain("Projected values");
+    expect(h.textContent).not.toContain("No data");
   });
 });
