@@ -1,3 +1,4 @@
+pub mod access;
 pub mod app;
 pub mod auth;
 pub mod boundaries;
@@ -12,9 +13,12 @@ pub mod geomatch_source;
 pub mod llm;
 pub mod mcp;
 pub mod openapi;
+pub mod postgis_sources;
 pub mod query;
 pub mod raster;
+pub mod sign;
 pub mod telemetry;
+pub mod tiles;
 
 use std::sync::Arc;
 
@@ -61,10 +65,13 @@ pub async fn serve(config: Config) -> Result<(), String> {
             stopped,
         )
     });
+    let pg = postgis_sources::pools(&config)?;
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
+        pg,
         store,
+        tiles: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

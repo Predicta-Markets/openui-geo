@@ -2,9 +2,12 @@
 //!
 //! `Config::from_lookup` takes a lookup function so tests never touch the process env.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+
+use serde::Deserialize;
 
 /// One configured host token. Tokens are secrets: `Debug` never prints them.
 #[derive(Clone, PartialEq, Eq)]
@@ -20,6 +23,70 @@ impl fmt::Debug for TokenEntry {
             .field("token", &"<redacted>")
             .finish()
     }
+}
+
+/// One named PostGIS connection (`GEO_PG_CONNECTIONS`, OUG-23). The URL logs in as a read-only role,
+/// so it is a secret: `Debug` never prints the password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PgConnectionConfig {
+    pub url: String,
+    /// Default tile cache age in seconds for datasets on this connection.
+    pub max_age: Option<u32>,
+}
+
+impl fmt::Debug for PgConnectionConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PgConnectionConfig")
+            .field("url", &redact_url(&self.url))
+            .field("max_age", &self.max_age)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPgConnection {
+    url: String,
+    max_age: Option<u32>,
+}
+
+/// Parse `{"name": {"url": "postgres://...", "max_age": 30}}`. Error messages never echo a URL.
+pub fn parse_pg_connections(raw: &str) -> Result<BTreeMap<String, PgConnectionConfig>, String> {
+    let parsed: BTreeMap<String, RawPgConnection> = serde_json::from_str(raw).map_err(|e| {
+        format!("must be a JSON object like {{\"name\": {{\"url\": \"postgres://...\"}}}}: {e}")
+    })?;
+    let mut out = BTreeMap::new();
+    for (name, c) in parsed {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(format!(
+                "connection name {name:?} must use lower case letters, digits and _"
+            ));
+        }
+        if !(c.url.starts_with("postgres://") || c.url.starts_with("postgresql://"))
+            || c.url.contains(char::is_whitespace)
+        {
+            return Err(format!(
+                "connection {name:?} needs a postgres:// URL with no spaces"
+            ));
+        }
+        if c.max_age.is_some_and(|m| !(1..=86_400).contains(&m)) {
+            return Err(format!(
+                "connection {name:?} has a max_age outside 1 to 86400 seconds"
+            ));
+        }
+        out.insert(
+            name,
+            PgConnectionConfig {
+                url: c.url,
+                max_age: c.max_age,
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// Default largest boundary file, 256 MiB. Overridden by `GEO_BOUNDARY_MAX_BYTES`.
@@ -60,8 +127,9 @@ pub struct Config {
     pub s3: S3Config,
     /// Sidecar base URL, reached only by geo-server. Never sent to clients.
     pub raster_url: Option<String>,
-    /// Public base URL of geo-server, used in TileJSON `tiles`. Optional at startup; TileJSON
-    /// answers 503 while it is unset.
+    /// Public base URL of geo-server, used in TileJSON `tiles`, without a trailing slash.
+    /// Optional at startup: vector TileJSON then uses the request `Host` header, raster TileJSON
+    /// answers 503.
     pub public_url: Option<String>,
     pub query_max_rows: u32,
     pub query_timeout_ms: u64,
@@ -71,6 +139,10 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// HMAC key for signed tile URLs. A secret: `Debug` never prints it.
+    pub tile_signing_secret: String,
+    /// How long a signed tile URL stays valid.
+    pub tile_sig_ttl_secs: u64,
     /// Directory with the pre-installed DuckDB spatial extension (`GEO_DUCKDB_EXTENSION_DIR`).
     pub duckdb_extension_dir: Option<String>,
     /// Where materialized query results are written (`GEO_QUERY_DERIVED_DIR`).
@@ -83,6 +155,9 @@ pub struct Config {
     pub boundary_max_bytes: u64,
     /// Seconds allowed for one boundary fetch, GDAL run or upload.
     pub ingest_timeout_secs: u64,
+    /// Named PostGIS connections for live sources, from `GEO_PG_CONNECTIONS`. Clients name one;
+    /// they never pass a URL.
+    pub pg_connections: BTreeMap<String, PgConnectionConfig>,
 }
 
 impl fmt::Debug for Config {
@@ -100,12 +175,15 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("tile_signing_secret", &"<redacted>")
+            .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
             .field("duckdb_extension_dir", &self.duckdb_extension_dir)
             .field("query_derived_dir", &self.query_derived_dir)
             .field("query_derived_ttl_days", &self.query_derived_ttl_days)
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
+            .field("pg_connections", &self.pg_connections)
             .finish()
     }
 }
@@ -154,6 +232,7 @@ impl Config {
         let bind_raw = required("GEO_SERVER_BIND");
         let token_raw = required("GEO_SERVER_TOKEN");
         let database_url = required("GEO_DATABASE_URL");
+        let tile_signing_secret = required("GEO_TILE_SIGNING_SECRET");
 
         let bind = bind_raw.and_then(|v| match v.parse::<SocketAddr>() {
             Ok(a) => Some(a),
@@ -189,6 +268,7 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
         let query_derived_ttl_days =
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
@@ -230,6 +310,14 @@ impl Config {
             problems.push(format!("GEO_PUBLIC_URL: {e}"));
         }
 
+        let pg_connections = match get("GEO_PG_CONNECTIONS") {
+            None => BTreeMap::new(),
+            Some(v) => parse_pg_connections(&v).unwrap_or_else(|e| {
+                problems.push(format!("GEO_PG_CONNECTIONS {e}"));
+                BTreeMap::new()
+            }),
+        };
+
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
@@ -245,13 +333,15 @@ impl Config {
                 secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
             },
             raster_url: get("GEO_RASTER_URL"),
-            public_url,
+            public_url: public_url.map(|u| u.trim_end_matches('/').to_string()),
             query_max_rows,
             query_timeout_ms,
             projection_ttl_days,
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            tile_signing_secret: tile_signing_secret.expect("checked above"),
+            tile_sig_ttl_secs,
             duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
             query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
                 .unwrap_or_else(|| "./data/derived".into()),
@@ -259,6 +349,7 @@ impl Config {
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,
+            pg_connections,
         })
     }
 
@@ -379,6 +470,7 @@ mod tests {
         ("GEO_SERVER_BIND", "127.0.0.1:8080"),
         ("GEO_SERVER_TOKEN", "secret-one"),
         ("GEO_DATABASE_URL", "postgres://geo:hunter2@db:5432/geo"),
+        ("GEO_TILE_SIGNING_SECRET", "sign-secret-value"),
     ];
 
     #[test]
@@ -388,7 +480,8 @@ mod tests {
         assert!(msg.contains("GEO_SERVER_BIND"));
         assert!(msg.contains("GEO_SERVER_TOKEN"));
         assert!(msg.contains("GEO_DATABASE_URL"));
-        assert_eq!(err.problems.len(), 3);
+        assert!(msg.contains("GEO_TILE_SIGNING_SECRET"));
+        assert_eq!(err.problems.len(), 4);
     }
 
     #[test]
@@ -401,6 +494,8 @@ mod tests {
         assert!(c.cors_origins.is_empty());
         assert_eq!(c.tokens[0].host, "default");
         assert_eq!(c.expiry_interval_secs, 300);
+        assert_eq!(c.tile_sig_ttl_secs, 3600);
+        assert!(!format!("{c:?}").contains("sign-secret-value"));
     }
 
     #[test]
@@ -535,6 +630,61 @@ mod tests {
             pairs.push(("GEO_PUBLIC_URL", bad));
             assert!(Config::from_lookup(lookup(&pairs)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn pg_connections_parse_and_default() {
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_PG_CONNECTIONS",
+            r#"{"levdex_ro": {"url": "postgres://geo_ro:pw-one@postgis:5432/app", "max_age": 30}, "other": {"url": "postgresql://ro:pw-two@db/x"}}"#,
+        ));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.pg_connections.len(), 2);
+        assert_eq!(c.pg_connections["levdex_ro"].max_age, Some(30));
+        assert_eq!(c.pg_connections["other"].max_age, None);
+        assert!(
+            Config::from_lookup(lookup(BASE))
+                .unwrap()
+                .pg_connections
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pg_connections_reject_bad_values() {
+        let bad = [
+            "not json",
+            r#"["a"]"#,
+            r#"{"Bad-Name": {"url": "postgres://a@b/c"}}"#,
+            r#"{"": {"url": "postgres://a@b/c"}}"#,
+            r#"{"ok": {"url": "mysql://a@b/c"}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c d"}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "max_age": 0}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "max_age": 90000}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "dsn": "x"}}"#,
+        ];
+        for raw in bad {
+            let mut pairs = BASE.to_vec();
+            pairs.push(("GEO_PG_CONNECTIONS", raw));
+            let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+            assert!(err.to_string().contains("GEO_PG_CONNECTIONS"), "{raw}");
+            assert!(!err.to_string().contains("postgres://a@b"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn debug_redacts_pg_connection_passwords() {
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_PG_CONNECTIONS",
+            r#"{"ro": {"url": "postgres://geo_ro:pg-conn-secret@postgis:5432/app"}}"#,
+        ));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        let d = format!("{c:?}");
+        assert!(!d.contains("pg-conn-secret"), "{d}");
+        assert!(d.contains("geo_ro:<redacted>@postgis"), "{d}");
+        assert!(!format!("{:?}", c.pg_connections["ro"]).contains("pg-conn-secret"));
     }
 
     #[test]

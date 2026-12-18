@@ -18,6 +18,10 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
             "levdex=tok-levdex,other=tok-other".into(),
         ),
         ("GEO_DATABASE_URL".into(), db),
+        (
+            "GEO_TILE_SIGNING_SECRET".into(),
+            "test-signing-secret".into(),
+        ),
         ("GEO_DUCKDB_EXTENSION_DIR".into(), extension_dir()),
     ];
     for (k, v) in extra {
@@ -34,9 +38,11 @@ pub fn router_with(config: Config) -> Router {
         .connect_lazy(&config.database_url)
         .unwrap();
     build_router(AppState {
+        pg: geo_server::postgis_sources::pools(&config).unwrap(),
         config: Arc::new(config),
         pool,
         store: Arc::new(geo_registry::LoggingFileStore),
+        tiles: Default::default(),
     })
 }
 
@@ -47,9 +53,11 @@ pub fn router_with_pool(
     store: Arc<dyn geo_registry::FileStore>,
 ) -> Router {
     build_router(AppState {
+        pg: geo_server::postgis_sources::pools(&config).unwrap(),
         config: Arc::new(config),
         pool,
         store,
+        tiles: Default::default(),
     })
 }
 
@@ -148,4 +156,34 @@ pub fn extension_dir() -> String {
         Ok(v) if !v.is_empty() && std::path::Path::new(&v).is_dir() => v,
         _ => "/cache/duckdb-extensions".into(),
     }
+}
+
+/// Run one statement given as text. Parallel test databases can race on cluster-wide roles
+/// (`tuple concurrently updated`), so the statement is retried, as migration `0004` does.
+pub async fn exec(pool: &sqlx::PgPool, sql: &str) {
+    let mut attempt = 0u64;
+    loop {
+        match sqlx::query(sql).execute(pool).await {
+            Ok(_) => return,
+            Err(e) => {
+                let code = e
+                    .as_database_error()
+                    .and_then(|d| d.code().map(|c| c.to_string()));
+                let racing = matches!(code.as_deref(), Some("XX000" | "42710" | "23505"));
+                attempt += 1;
+                if !racing || attempt >= 40 {
+                    // The SQL is not printed: it can carry a password.
+                    panic!("statement failed: {e}");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50 * attempt)).await;
+            }
+        }
+    }
+}
+
+/// A connection URL for `role` on the same database and server as `db_url`.
+pub fn role_url(db_url: &str, role: &str, password: &str) -> String {
+    let rest = db_url.split_once("://").expect("a postgres URL").1;
+    let host = rest.rsplit_once('@').expect("credentials in the URL").1;
+    format!("postgres://{role}:{password}@{host}")
 }

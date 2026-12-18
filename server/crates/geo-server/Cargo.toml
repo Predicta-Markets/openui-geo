@@ -23,6 +23,8 @@ bundled = ["geo-query/bundled"]
 axum.workspace = true
 async-trait = "0.1"
 geo-registry = { path = "../geo-registry" }
+geo-tiles = { path = "../geo-tiles" }
+hmac = "0.12"
 geo-query = { path = "../geo-query" }
 geo-llm = { path = "../geo-llm" }
 reqwest.workspace = true
@@ -44,6 +46,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+flate2 = "1"
 arrow = { version = "=60.2.0", default-features = false, features = ["ipc"] }
 http-body-util = "0.1"
 object_store = { version = "0.12", default-features = false, features = ["aws"] }
