@@ -489,6 +489,7 @@ fn app_state(db: &TestDb, config: geo_server::config::Config) -> AppState {
         config: Arc::new(config),
         pool: db.pool.clone(),
         store: Arc::new(LoggingFileStore),
+        projections: Arc::new(FixtureSource::default()),
     }
 }
 
