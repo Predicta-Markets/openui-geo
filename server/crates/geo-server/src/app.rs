@@ -20,9 +20,11 @@ use crate::config::Config;
 use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
+use crate::geographies;
+use crate::llm;
 use crate::openapi::ApiDoc;
-use crate::raster;
 use crate::telemetry;
+use crate::tiles;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -30,6 +32,8 @@ pub struct AppState {
     pub pool: PgPool,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Opened tile sources.
+    pub tiles: Arc<geo_tiles::SourceCache>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -45,6 +49,8 @@ pub struct HealthResponse {
 pub struct VersionResponse {
     pub version: String,
     pub git_sha: String,
+    /// The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
+    pub contract_version: String,
 }
 
 /// Liveness and database readiness, plus the raster sidecar when it is configured. Open: no token
@@ -92,6 +98,7 @@ pub async fn version() -> Json<VersionResponse> {
     Json(VersionResponse {
         version: env!("CARGO_PKG_VERSION").to_string(),
         git_sha: env!("GEO_BUILD_SHA").to_string(),
+        contract_version: geo_llm::CONTRACT_VERSION.to_string(),
     })
 }
 
@@ -134,15 +141,25 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
+        ("/v1/tiles/{id}", get(tiles::tilejson)),
+        ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
         ("/v1/query", post(crate::query::query)),
+        ("/v1/llm/prompt", get(llm::prompt)),
+        ("/v1/llm/tools", get(llm::tools)),
+        ("/v1/llm/tools/{name}", post(llm::call_tool)),
         (
             "/v1/boundaries",
             get(boundaries::list)
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
-        ("/v1/tiles/{id}/{z}/{x}/{y}", get(raster::tile)),
-        ("/v1/tiles/{tile}", get(raster::tilejson)),
+        ("/v1/geographies/match", post(geographies::create)),
+        (
+            "/v1/geographies/match/{join_id}",
+            get(geographies::get_one).patch(geographies::patch),
+        ),
+        ("/v1/boundaries/{id}/codes", get(geographies::codes)),
         ("/openapi.json", get(openapi_json)),
         ("/docs", get(docs)),
     ]
@@ -193,7 +210,10 @@ async fn shape_method_not_allowed(res: Response) -> Response {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let auth = Arc::new(Authenticator::new(&state.config.tokens));
+    let auth = Arc::new(
+        Authenticator::new(&state.config.tokens)
+            .with_signing(state.config.tile_signing_secret.as_bytes()),
+    );
     let origins: Vec<HeaderValue> = state
         .config
         .cors_origins
@@ -203,7 +223,13 @@ pub fn build_router(state: AppState) -> Router {
     let cors = (!origins.is_empty()).then(|| {
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(origins))
-            .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
             .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
             .expose_headers([HeaderName::from_static("x-request-id")])
     });
@@ -212,7 +238,10 @@ pub fn build_router(state: AppState) -> Router {
     for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
         router = router.route(path, handler);
     }
+    // `/mcp` is not in the route table: that table is state-free and the OpenAPI test reads it
+    // without state. Mounted here, the layers below (auth, panic, trace, request id, CORS) wrap it.
     router
+        .nest_service("/mcp", crate::mcp::service(state.clone()))
         .fallback(not_found)
         .layer(middleware::map_response(shape_method_not_allowed))
         .layer(middleware::from_fn_with_state(auth, auth::require_token))

@@ -56,7 +56,7 @@ case "$suite" in
 
   rust)
     [ -f server/Cargo.toml ] || skip "nothing to check yet (no server/Cargo.toml)"
-    files="$(changed 'server/*.toml' 'server/Cargo.lock' 'server/crates/*' 'server/crates/**/*' 'server/migrations/*')"
+    files="$(changed 'server/*.toml' 'server/Cargo.lock' 'server/crates/*' 'server/crates/**/*' 'server/migrations/*' 'packages/openui-geo/contract/*' 'packages/openui-geo/package.json')"
     [ -n "$files" ] || skip "no Rust files changed"
     cd server
     cargo fmt --all -- --check

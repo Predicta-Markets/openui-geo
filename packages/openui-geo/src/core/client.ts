@@ -1,8 +1,11 @@
 import type {
   ApiErrorBody,
   BriefDetail,
+  CodeList,
   DatasetBrief,
   DatasetRecord,
+  MatchAction,
+  MatchView,
   QueryOptions,
   QueryResult,
   Row,
@@ -35,6 +38,12 @@ export interface GeoClient {
   /** A point query: decodes WKB points and numeric columns straight from Arrow buffers. */
   queryPoints(sql: string, datasets: string[] | undefined, opts?: PointQueryOptions): Promise<PointData>;
   tileJsonUrl(id: string): string;
+  /** A geography join: its header counts and every row. Read by the owner or a granted host. */
+  getMatch(joinId: string): Promise<MatchView>;
+  /** One decision on a join. Only the owner may change it; the source data is not touched. */
+  patchMatch(joinId: string, action: MatchAction): Promise<MatchView>;
+  /** Codes of a boundary whose code or name contains `q`, for the picker. */
+  searchCodes(boundaryId: string, q: string, limit?: number): Promise<CodeList>;
   clearCache(): void;
 }
 
@@ -141,6 +150,23 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
       });
     },
     tileJsonUrl: (id) => `${endpoint}/v1/tiles/${encodeURIComponent(id)}.json`,
+    getMatch: async (joinId) =>
+      json<MatchView>(await request(`/v1/geographies/match/${encodeURIComponent(joinId)}`)),
+    patchMatch: async (joinId, action) =>
+      json<MatchView>(
+        await request(`/v1/geographies/match/${encodeURIComponent(joinId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(action),
+        }),
+      ),
+    searchCodes: async (boundaryId, q, limit = 20) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (q.trim()) params.set("q", q.trim());
+      return json<CodeList>(
+        await request(`/v1/boundaries/${encodeURIComponent(boundaryId)}/codes?${params}`),
+      );
+    },
     clearCache: () => cache.clear(),
   };
 }

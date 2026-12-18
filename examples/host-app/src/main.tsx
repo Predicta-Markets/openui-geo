@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { TileView } from "./TileView";
 import {
   FeatureTable,
   GeoAnswer,
@@ -94,6 +95,7 @@ function App() {
   const params = new URLSearchParams(location.search);
   const state = params.get("state") ?? "error";
   const view = params.get("view");
+  if (view === "tiles") return <TileView />;
   const loading = state === "loading";
 
   if (view === "table") {

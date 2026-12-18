@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/geo-server", "crates/geo-registry", "crates/geo-query"]
+members = ["crates/geo-server", "crates/geo-registry", "crates/geo-tiles", "crates/geo-query", "crates/geo-llm"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ publish = false
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "tokio", "tracing", "matched-path", "query"] }
 clap = { version = "4", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false }
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 form_urlencoded = "1"

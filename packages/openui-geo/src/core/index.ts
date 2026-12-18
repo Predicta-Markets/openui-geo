@@ -1,6 +1,7 @@
 // Map core: components, layers, controls and the geo-server client. No OpenUI imports.
 export * from "./api-types";
 export { GeoError, readableError, QUERY_ERROR_MESSAGES } from "./errors";
+export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
 export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
 export {
@@ -39,3 +40,11 @@ export {
   type LayerStatus,
   type LayerRegistration,
 } from "./layer-registry";
+export {
+  GeographyMatchReview,
+  resolutionOf,
+  acceptAllEligible,
+  GREEN_AT,
+  type GeographyMatchReviewProps,
+  type MatchResolution,
+} from "./GeographyMatchReview";
