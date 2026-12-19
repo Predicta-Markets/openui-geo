@@ -619,3 +619,64 @@ impl FileStore for Recorder {
         self.inner.remove_locations(locations).await
     }
 }
+
+#[tokio::test]
+async fn the_agent_tool_returns_the_saved_dataset_and_no_rows_or_geometry() {
+    let env = env().await;
+    env.fake.answer(
+        200,
+        stats_file(),
+        Some(summary(12, &["pcode", "mean", "geometry"])),
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/llm/tools/raster_stats")
+        .header("authorization", "Bearer tok-levdex")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"raster": "ds_rain", "zones": "ds_zones", "stats": ["mean", "count"]})
+                .to_string(),
+        ))
+        .unwrap();
+    let (res, bytes) = send(&env.app, req).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let result = json(&bytes);
+    assert_eq!(result["kind"], "dataset");
+    let id = result["dataset_id"].as_str().unwrap();
+    assert!(id.starts_with("ds_"));
+    assert_eq!(result["row_count"], 12);
+    assert_eq!(result["columns"], json!(["pcode", "mean"]));
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(
+        !text.contains("rows") && !text.contains("geometry\":"),
+        "{text}"
+    );
+    assert!(result["summary"].as_str().unwrap().contains(id));
+    assert_eq!(env.fake.last()["stats"], json!(["mean", "count"]));
+
+    // Arguments are checked before anything runs, and an unknown field is refused.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/llm/tools/raster_stats")
+        .header("authorization", "Bearer tok-levdex")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"raster": "ds_rain", "zones": "ds_zones", "stats": ["mean"], "rows": 5})
+                .to_string(),
+        ))
+        .unwrap();
+    let (res, bytes) = send(&env.app, req).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_error_shape(&bytes, "bad_request");
+    assert_eq!(
+        env.fake.calls(),
+        1,
+        "the refused call must not reach the sidecar"
+    );
+    env.finish().await;
+}

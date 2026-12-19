@@ -421,42 +421,64 @@ pub struct StatsRequest {
 pub fn validate_stats_body(bytes: &[u8]) -> Result<StatsRequest, ApiError> {
     let body: StatsBody = serde_json::from_slice(bytes)
         .map_err(|_| bad("Body must be JSON with zones and stats."))?;
-    if body.zones.trim().is_empty() {
+    check_stats(body.zones, body.stats, body.band, body.zone_field)
+}
+
+/// The same checks for the HTTP body and for the `raster_stats` tool's arguments.
+pub fn check_stats(
+    zones: String,
+    stats: Vec<String>,
+    band: Option<u32>,
+    zone_field: Option<String>,
+) -> Result<StatsRequest, ApiError> {
+    if zones.trim().is_empty() {
         return Err(bad("zones is required."));
     }
-    if body.stats.is_empty() {
+    if stats.is_empty() {
         return Err(bad("stats must list one or more statistics."));
     }
-    if body.stats.iter().any(|s| !STAT_NAMES.contains(&s.as_str())) {
+    if stats.iter().any(|s| !STAT_NAMES.contains(&s.as_str())) {
         return Err(bad(&format!(
             "stats may only contain: {}.",
             STAT_NAMES.join(", ")
         )));
     }
     let mut seen: Vec<&str> = Vec::new();
-    for stat in &body.stats {
+    for stat in &stats {
         if seen.contains(&stat.as_str()) {
             return Err(bad("stats may name each statistic once."));
         }
         seen.push(stat);
     }
-    let band = body.band.unwrap_or(1);
+    let band = band.unwrap_or(1);
     if !(1..=MAX_STATS_BAND).contains(&band) {
         return Err(bad("band must be a band number from 1."));
     }
-    if let Some(field) = &body.zone_field
-        && (field.trim().is_empty() || body.stats.contains(field))
+    if let Some(field) = &zone_field
+        && (field.trim().is_empty() || stats.contains(field))
     {
         return Err(bad(
             "zone_field must name a column that is not a statistic.",
         ));
     }
     Ok(StatsRequest {
-        zones: body.zones,
-        stats: body.stats,
+        zones,
+        stats,
         band,
-        zone_field: body.zone_field,
+        zone_field,
     })
+}
+
+/// What a statistics run registered: the result's ID, name, row count and column names. No
+/// geometry and no rows.
+#[derive(Debug, Clone)]
+pub struct StatsResult {
+    pub id: String,
+    pub name: String,
+    pub row_count: i64,
+    pub columns: Vec<String>,
+    pub zone_field: String,
+    pub statistics: Vec<String>,
 }
 
 /// The zones a run covers, checked against the registry.
@@ -695,11 +717,36 @@ pub(crate) async fn stats(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let req = validate_stats_body(&body)?;
-    let raster = access::readable(&state, &id, &host).await?;
+    let result = run_stats(&state, &host, &id, req).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": result.id,
+            "summary": {
+                "name": result.name,
+                "row_count": result.row_count,
+                "zone_field": result.zone_field,
+                "columns": result.columns,
+                "statistics": result.statistics,
+            },
+        })),
+    )
+        .into_response())
+}
+
+/// Runs a checked statistics request for `host` on raster dataset `id`, and registers the result.
+/// The HTTP route and the `raster_stats` tool both call this.
+pub async fn run_stats(
+    state: &AppState,
+    host: &str,
+    id: &str,
+    req: StatsRequest,
+) -> Result<StatsResult, ApiError> {
+    let raster = access::readable(state, id, host).await?;
     if raster.kind != Kind::Raster {
         return Err(bad("Only raster datasets have statistics."));
     }
-    let zones = resolve_zones(&state, &host, &req.zones, req.zone_field.as_deref()).await?;
+    let zones = resolve_zones(state, host, &req.zones, req.zone_field.as_deref()).await?;
     let max_zones = state.config.raster_stats_max_zones;
     if zones.row_count.is_some_and(|n| n > max_zones as i64) {
         return Err(ApiError::payload_too_large(format!(
@@ -807,7 +854,7 @@ pub(crate) async fn stats(
             },
             "managed": true,
         }),
-        owner_host: host.clone(),
+        owner_host: host.to_string(),
         expires_at: Some(rfc3339_in_days(state.config.query_derived_ttl_days)),
         pinned: false,
         managed: true,
@@ -819,18 +866,14 @@ pub(crate) async fn stats(
         let _ = state.store.remove_locations(&written).await;
         return Err(crate::boundaries::api_error(e));
     }
-    let summary = json!({
-        "name": name,
-        "row_count": sidecar.zone_count,
-        "zone_field": zones.zone_field,
-        "columns": names,
-        "statistics": req.stats,
-    });
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "id": new_id, "summary": summary })),
-    )
-        .into_response())
+    Ok(StatsResult {
+        id: new_id,
+        name,
+        row_count: sidecar.zone_count,
+        columns: names,
+        zone_field: zones.zone_field,
+        statistics: req.stats,
+    })
 }
 
 #[cfg(test)]

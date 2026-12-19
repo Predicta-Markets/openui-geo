@@ -28,6 +28,7 @@ so a host can cache the prompt fragment as a prompt prefix.
 | `list_datasets` | `kind?`, `host?` | Datasets the caller owns or was granted, with one-line briefs. No rows. |
 | `describe_dataset` | `id`, `detail?` (`short` or `full`) | The short brief, or the full brief with schema, statistics and up to 10 stored sample rows. Runs no query. |
 | `run_sql` | `sql` | One read-only SELECT over datasets. See the result rules below. |
+| `raster_stats` | `raster`, `zones`, `stats`, `band?`, `zone_field?` | Per-zone statistics of one raster band over a boundary or a vector layer (GeoParquet), saved as a table dataset keyed by the zones' code field. The result gives the dataset ID, row count and columns, never rows or geometry. Raster and zones must both be EPSG:4326. Limits in [Zonal statistics](#zonal-statistics). |
 | `register_projection` | `name`, `location` | Not available yet: 501. The argument shape is provisional and may change with the projections card. |
 
 Arguments are strict: an unknown field is a 400.
@@ -41,6 +42,29 @@ Arguments are strict: an unknown field is a 400.
 - `mcp`: `{"name", "description", "inputSchema"}`.
 
 All three come from one definition list in `server/crates/geo-llm/src/tools.rs`.
+
+## Zonal statistics
+
+`POST /v1/raster/{id}/stats` (the `raster_stats` tool calls the same code) computes, for each zone,
+the statistics of one band of a raster dataset: `mean`, `min`, `max`, `sum`, `count`, `p10` and
+`p90`. Body: `zones` (a boundary ID or a vector dataset ID), `stats` (one or more of those names,
+each once), `band` (default 1) and, for a vector layer only, `zone_field` (the column that holds the
+zone code; by default the first string column named `code`, `pcode` or `id`).
+
+- A pixel belongs to a zone when its centre lies inside the polygon. Nodata cells are left out.
+- The result is a table dataset registered with the zones' code field as its key, so it joins to a
+  boundary or layer on that field and renders as a vector layer through its TileJSON. A boundary
+  join is recorded in the dataset's `geometry_ref`. The result is kept for `GEO_QUERY_DERIVED_TTL_DAYS`
+  (7 by default) unless the host pins it.
+- Raster and zones must both be in EPSG:4326. Nothing is reprojected: a source in another CRS is a 400.
+- A vector layer can be zones only when it is a GeoParquet file stored in the managed bucket or on
+  an allowed path. A PMTiles layer or a live PostGIS table has no polygon file and is a 400.
+- Limits: at most `GEO_RASTER_STATS_MAX_ZONES` zones (5,000 by default; over the limit is 413
+  `payload_too_large`, checked before the sidecar is called), a raster of at most 50 million cells
+  (413, checked by the sidecar), and `GEO_RASTER_STATS_TIMEOUT_SECS` seconds per run (60 by default;
+  504 `timeout`).
+- A boundary registered before zone statistics existed has no zone file. Its statistics are a 400
+  that asks for a new registration; there is no backfill.
 
 ## MCP endpoint
 
