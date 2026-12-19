@@ -45,7 +45,11 @@ function checkEndpointOnce(client: GeoClient): Promise<ContractMismatch | null> 
         );
         return { server: result.server, expected: result.expected };
       },
-    ).catch(() => null);
+    ).catch(() => {
+      // A failed check is silent and not kept, so a later provider for this endpoint tries again.
+      versionChecks.delete(client.endpoint);
+      return null;
+    });
     versionChecks.set(client.endpoint, check);
   }
   return check;
@@ -75,6 +79,8 @@ export function GeoProvider({ endpoint, token, getToken, fetch: fetchImpl, child
   const [mismatch, setMismatch] = useState<ContractMismatch | null>(null);
   useEffect(() => {
     let active = true;
+    // A new endpoint starts with no notice; the old endpoint's result must not stay up.
+    setMismatch(null);
     checkEndpointOnce(client).then((m) => {
       if (active) setMismatch(m);
     });

@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import pkg from "../../package.json";
+import { version } from "../../package.json";
 import { CONTRACT_VERSION, checkContractVersion } from "./version";
 import { ContractVersionNotice } from "./ContractVersionNotice";
 import { GeoProvider, resetContractVersionCheck } from "./provider";
@@ -46,7 +46,7 @@ function mount(node: React.ReactElement) {
 
 describe("contract version constant", () => {
   it("is the major.minor of the package version", () => {
-    expect(CONTRACT_VERSION).toBe(pkg.version.split(".").slice(0, 2).join("."));
+    expect(CONTRACT_VERSION).toBe(version.split(".").slice(0, 2).join("."));
   });
 
   it("compares by major.minor only", () => {
@@ -105,5 +105,41 @@ describe("GeoProvider contract check", () => {
     expect(versionCalls(f)).toHaveLength(1);
     expect(host!.querySelector('[data-testid="contract-version-notice"]')).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("checks again in a later provider after a failed call", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fail = vi.fn(async () => jsonRes({ error: { code: "unauthorized", message: "no" } }, 401));
+    mount(createElement(GeoProvider, { endpoint: "http://retry.test", fetch: fail as never },
+      createElement(ContractVersionNotice)));
+    await flush();
+    act(() => root?.unmount());
+    host?.remove();
+    root = undefined;
+
+    const f = versionAnswer("99.0");
+    mount(createElement(GeoProvider, { endpoint: "http://retry.test", fetch: f as never },
+      createElement(ContractVersionNotice)));
+    await flush();
+    expect(versionCalls(f)).toHaveLength(1);
+    expect(host!.querySelector('[data-testid="contract-version-notice"]')).not.toBeNull();
+  });
+
+  it("clears the notice when the endpoint changes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith("http://old.test")) {
+        return jsonRes({ version: "9.9.9", git_sha: "abc", contract_version: "99.0" });
+      }
+      return jsonRes({ error: { code: "unauthorized", message: "no" } }, 401);
+    });
+    const tree = (endpoint: string) =>
+      createElement(GeoProvider, { endpoint, fetch: f as never }, createElement(ContractVersionNotice));
+    mount(tree("http://old.test"));
+    await flush();
+    expect(host!.querySelector('[data-testid="contract-version-notice"]')).not.toBeNull();
+    act(() => root!.render(tree("http://new.test")));
+    await flush();
+    expect(host!.querySelector('[data-testid="contract-version-notice"]')).toBeNull();
   });
 });

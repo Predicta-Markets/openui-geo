@@ -1,11 +1,12 @@
-import pkg from "../../package.json";
+// A named import, so the bundle keeps only the version and not the rest of package.json.
+import { version } from "../../package.json";
 
 /**
  * The contract version this package expects: the package version's major.minor. It is derived
  * from package.json when the package is built or tested, so it cannot drift from the version
  * that is published. geo-server reports the same value at `/v1/version` (`contract_version`).
  */
-export const CONTRACT_VERSION: string = pkg.version.split(".").slice(0, 2).join(".");
+export const CONTRACT_VERSION: string = version.split(".").slice(0, 2).join(".");
 
 export interface ContractVersionCheck {
   /** True when the server's major.minor equals this package's. */

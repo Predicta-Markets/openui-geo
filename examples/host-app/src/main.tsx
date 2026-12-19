@@ -62,7 +62,8 @@ const neverFetch: typeof fetch = () => new Promise<Response>(() => {});
 
 /**
  * The version-mismatch scene: /v1/version answers a contract this package does not expect. Its own
- * fetch, so the shared mockFetch (and every other scene) stays matching and shows no notice.
+ * fetch. The shared mockFetch answers /v1/version with a 404, and a failed check is silent, so
+ * every other scene shows no notice.
  */
 const versionMismatchFetch: typeof fetch = async (input, init) => {
   if (String(input).endsWith("/v1/version")) {

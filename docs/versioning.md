@@ -38,6 +38,7 @@ server's `contract_version` differs from the package's in major.minor:
 
 When the versions match, nothing is shown. A failed call (network error, or 401 because the host
 has no token yet) is silent, so a host behind auth is not warned about a server it cannot ask.
+A failed call is not remembered: the next `GeoProvider` for that endpoint checks again.
 
 A mismatch usually means the host's package and geo-server come from different releases. Upgrade the
 side that is behind.
