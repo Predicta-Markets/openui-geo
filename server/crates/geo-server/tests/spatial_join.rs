@@ -46,6 +46,7 @@ fn file_dataset(id: &str, owner: &str, kind: Kind, file: &str, crs: Option<&str>
         source: Source::Duckdb,
         name: id.into(),
         location: testdata(file).to_string_lossy().into_owned(),
+        tiles_path: None,
         geometry_ref: None,
         crs_source: crs.map(str::to_string),
         schema: json!({"columns": []}),
@@ -383,6 +384,7 @@ async fn the_output_is_a_table_keyed_by_the_boundary_code_with_geometry_ref() {
     geo_registry::boundary::validate_join(
         &mut conn,
         &json!({"boundary": e.ward_boundary, "join_key": "pcode"}),
+        d.kind,
         &d.schema,
         "levdex",
     )
