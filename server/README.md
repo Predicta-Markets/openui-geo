@@ -97,8 +97,10 @@ tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the
 
 ## Image size, licences and scans
 
-The CI `docker` job (`.github/workflows/ci.yml`) builds the image on a native runner for each architecture
-(`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64, no QEMU). For each one it:
+The CI `docker` job (`.github/workflows/ci.yml`) runs on the same self-hosted runners as the other jobs
+(`CI_RUNS_ON`; x64, no sudo). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
+it runs only on pushes to main. Pull requests read the BuildKit cache and only main writes it. For each
+architecture it:
 
 - **Size budget.** Fails when the image is over `server/docker/size-budget-bytes` (4,500,000,000 bytes).
   The number comes from a build with the Rust stage stubbed (3,905,084,360 bytes); the real geo-server

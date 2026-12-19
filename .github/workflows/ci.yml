@@ -232,23 +232,16 @@ jobs:
       - run: sh .arya/checks.sh docs
 
   docker:
-    # One image for geo-server and the raster sidecar (server/Dockerfile). Each architecture builds on a native
-    # runner (no QEMU). The build uses the gha cache; the full Rust release build is slow on a cold cache.
+    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on the same self-hosted runners
+    # as every other job (CI_RUNS_ON; x64, Docker, no sudo). amd64 builds natively on every pull request.
+    # arm64 is built under QEMU, which is slow for a Rust release build, so it runs only on pushes to main.
     # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
     # failure.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # postgis/postgis:17-3.5 (the repo's PostGIS) is amd64 only; arm64 smoke-tests against a
-          # multi-arch build of the same Postgres and PostGIS versions.
-          - arch: amd64
-            runner: ubuntu-24.04
-            postgis: postgis/postgis:17-3.5
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            postgis: imresamu/postgis:17-3.5
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ github.event_name == 'push' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
     env:
       IMAGE: geo-server:ci-${{ matrix.arch }}
     steps:
@@ -266,15 +259,14 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "No server or image files changed; skipping."
           fi
-      # The hosted runner has about 14 GB free; the builder's cache plus the exported tarball plus the loaded
-      # image ran out of it on amd64. Toolchains this job never uses take about 25 GB.
-      - name: Free runner disk
+      # Other jobs share this runner's Docker, so nothing here prunes it: the job removes only its own image.
+      - run: df -h /
         if: steps.paths.outputs.run == 'true'
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker system prune -af >/dev/null
-          df -h /
+      - name: QEMU (arm64 only)
+        if: steps.paths.outputs.run == 'true' && matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v3
         if: steps.paths.outputs.run == 'true'
       - name: Build (gha cache, loads the image, does not push)
@@ -283,10 +275,13 @@ jobs:
         with:
           context: .
           file: server/Dockerfile
+          platforms: linux/${{ matrix.arch }}
           load: true
           tags: ${{ env.IMAGE }}
+          # Pull requests only read the cache. Only main writes it (mode=max writes many blob keys, and the
+          # repository's Actions cache limit is 10 GB; see cache-cleanup.yml).
           cache-from: type=gha,scope=geo-server-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=geo-server-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=geo-server-{0}', matrix.arch) || '' }}
       - name: Size budget (server/docker/size-budget-bytes)
         if: steps.paths.outputs.run == 'true'
         run: |
@@ -297,7 +292,9 @@ jobs:
       - name: Smoke test
         if: steps.paths.outputs.run == 'true'
         env:
-          POSTGIS_IMAGE: ${{ matrix.postgis }}
+          # postgis/postgis:17-3.5 (the repo's PostGIS) is amd64 only; arm64 smoke-tests against a
+          # multi-arch build of the same Postgres and PostGIS versions.
+          POSTGIS_IMAGE: ${{ matrix.arch == 'arm64' && 'imresamu/postgis:17-3.5' || 'postgis/postgis:17-3.5' }}
         run: bash server/docker/smoke.sh "$IMAGE"
       - name: Licence gate and report
         if: steps.paths.outputs.run == 'true'
@@ -330,3 +327,6 @@ jobs:
           name: image-reports-${{ matrix.arch }}
           path: reports/
           if-no-files-found: warn
+      - name: Remove this job's image
+        if: always()
+        run: docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
