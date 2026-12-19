@@ -6,7 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useTileJson } from "./hooks";
 import { filterExpression, highlightFilter, NO_MATCH, type VectorFilter } from "./filter";
-import { useGeoMap, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { useGeoMap, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -19,6 +19,7 @@ import {
   type ScaleKind,
 } from "./scale";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
+import { scenarioFilter, type ScenarioFilter } from "./scenario-source";
 
 export interface VectorLayerProps extends LayerOptions {
   /** Layer id, unique on the map. MapLegend refers to the layer by it. */
@@ -36,6 +37,11 @@ export interface VectorLayerProps extends LayerOptions {
   filter?: VectorFilter;
   /** Column shown on each area in the tooltip. */
   label?: string;
+  /**
+   * Internal, not in the OpenUI schema: a scenario or period filter from scenario-source, ANDed
+   * with `filter`. Its columns must be in the tiles, or the layer reports `invalid_props`.
+   */
+  extraFilter?: ScenarioFilter;
 }
 
 /**
@@ -74,7 +80,9 @@ export function scaleFor(p: VectorLayerProps): Scale {
  */
 export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, projected: boolean): VectorBundle {
   const info = tileLayerInfo(tilejson);
-  const needed = [p.colorBy, p.filter?.column, p.label, "pcode"].filter((c): c is string => !!c);
+  const needed = [p.colorBy, p.filter?.column, p.label, "pcode", ...(p.extraFilter?.columns ?? [])].filter(
+    (c): c is string => !!c,
+  );
   const problem = missingColumn(info, needed);
   if (problem) throw new GeoError("invalid_props", problem);
 
@@ -85,7 +93,11 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
     throw new GeoError("invalid_props", e instanceof Error ? e.message : String(e));
   }
 
-  const filter = p.filter ? { filter: filterExpression(p.filter) as maplibregl.FilterSpecification } : {};
+  // The layer's own filter and the scenario filter, both must hold.
+  const parts: unknown[] = [];
+  if (p.filter) parts.push(filterExpression(p.filter));
+  if (p.extraFilter) parts.push(p.extraFilter.expression);
+  const filter = parts.length === 0 ? {} : { filter: (parts.length === 1 ? parts[0] : ["all", ...parts]) as maplibregl.FilterSpecification };
   const common = { source: p.id, "source-layer": info.sourceLayer };
   const layers: maplibregl.LayerSpecification[] = [
     {
@@ -119,11 +131,18 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
   return { sources: { [p.id]: toSource(tilejson) }, layers, scale };
 }
 
-export function VectorLayer(props: VectorLayerProps) {
+export function VectorLayer(callerProps: VectorLayerProps) {
   const map = useGeoMap();
-  const dataset = useDataset(props.dataset);
-  const tiles = useTileJson(props.dataset);
+  const dataset = useDataset(callerProps.dataset);
+  const tiles = useTileJson(callerProps.dataset);
   const projected = dataset.data?.kind === "projection";
+  // A projection layer with no scenario of its own follows the map's ScenarioControl. Other layers
+  // ignore the map's scenario, so a ScenarioControl never changes them.
+  const scenario = useScenario();
+  const props: VectorLayerProps =
+    callerProps.extraFilter === undefined && projected && scenario !== undefined
+      ? { ...callerProps, extraFilter: scenarioFilter({ scenario }) }
+      : callerProps;
 
   let bundle: VectorBundle | undefined;
   let problem: GeoError | undefined;
@@ -159,6 +178,7 @@ export function VectorLayer(props: VectorLayerProps) {
         props.classes,
         props.categories,
         props.filter,
+        props.extraFilter,
         projected,
         tiles.data.tiles,
       ])

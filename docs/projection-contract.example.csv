@@ -1,0 +1,7 @@
+feature_id,period,scenario,value,low,high,is_projected,method
+KE047001,2024,baseline,750.05,,,false,observed
+KE047001,2025,baseline,780.05,741.05,819.05,true,synthetic growth
+KE047001,2024,low,750.05,,,false,observed
+KE047001,2025,low,757.55,719.67,795.43,true,synthetic growth
+KE047001,2024,high,750.05,,,false,observed
+KE047001,2025,high,810.05,769.55,850.55,true,synthetic growth

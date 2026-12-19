@@ -16,6 +16,8 @@ pub mod llm;
 pub mod mcp;
 pub mod openapi;
 pub mod postgis_sources;
+pub mod projection_source;
+pub mod projections;
 pub mod query;
 pub mod raster;
 pub mod sign;
@@ -79,12 +81,17 @@ pub async fn serve(config: Config) -> Result<(), String> {
             stopped,
         )
     });
+    let projections = Arc::new(
+        projection_source::HttpSource::new()
+            .map_err(|e| format!("cannot start the HTTP client: {e}"))?,
+    );
     let pg = postgis_sources::pools(&config)?;
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
         pg,
         store,
+        projections,
         tiles: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)

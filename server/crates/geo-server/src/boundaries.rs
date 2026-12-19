@@ -191,6 +191,7 @@ fn into_new_boundary(b: BoundaryRequest, owner: String) -> NewBoundary {
             min_zoom: b.min_zoom,
             max_zoom: b.max_zoom,
             repaired_count: 0,
+            geometry_location: None,
         },
     }
 }

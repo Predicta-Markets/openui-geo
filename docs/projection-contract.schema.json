@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Predicta-Markets/openui-geo/docs/projection-contract.schema.json",
+  "title": "Projection contract (long format)",
+  "description": "One row per feature, period and scenario. See projection-contract.md for the rules that JSON Schema cannot express (one period form per file, observed and projected rows present, feature IDs in the geometry_ref dataset).",
+  "type": "object",
+  "required": ["feature_id", "period", "scenario", "value", "is_projected", "method"],
+  "additionalProperties": true,
+  "x-contract-version": 1,
+  "properties": {
+    "feature_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Join key into the geometry_ref dataset. Trimmed before use."
+    },
+    "period": {
+      "description": "An ISO date (YYYY-MM-DD) or a four-digit year. In Parquet, a date or integer column is also accepted. One form per file.",
+      "anyOf": [
+        { "type": "string", "format": "date" },
+        { "type": "string", "pattern": "^[0-9]{4}$" },
+        { "type": "integer", "minimum": 0 }
+      ]
+    },
+    "scenario": {
+      "type": "string",
+      "minLength": 1,
+      "description": "baseline, low, high, or a named scenario."
+    },
+    "value": {
+      "type": "number",
+      "description": "Point estimate. Finite decimal number; no thousands separators. Unit given in the request."
+    },
+    "low": {
+      "type": ["number", "null"],
+      "description": "Lower bound of the uncertainty interval. Set together with high, or leave both empty."
+    },
+    "high": {
+      "type": ["number", "null"],
+      "description": "Upper bound of the uncertainty interval. Set together with low, or leave both empty."
+    },
+    "is_projected": {
+      "type": "boolean",
+      "description": "false for observed history, true for model output. CSV accepts true, false, 1 or 0 (case-insensitive)."
+    },
+    "method": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Method and parameters, for display and audit."
+    }
+  },
+  "x-columns": [
+    { "name": "feature_id", "type": "string", "required": true },
+    { "name": "period", "type": "date|integer", "required": true },
+    { "name": "scenario", "type": "string", "required": true },
+    { "name": "value", "type": "number", "required": true, "unit": "request.units" },
+    { "name": "low", "type": "number", "required": false, "unit": "request.units", "pairedWith": "high" },
+    { "name": "high", "type": "number", "required": false, "unit": "request.units", "pairedWith": "low" },
+    { "name": "is_projected", "type": "boolean", "required": true },
+    { "name": "method", "type": "string", "required": true }
+  ],
+  "x-rules": [
+    "low <= value <= high when an interval is set",
+    "low and high are both empty or both set",
+    "at least one row with is_projected false and one with is_projected true",
+    "period uses one form per file",
+    "every feature_id exists in the geometry_ref dataset"
+  ]
+}

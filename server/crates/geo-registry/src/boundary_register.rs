@@ -20,6 +20,44 @@ use crate::{FileStore, Kind, RegistryError, Source};
 pub struct RegisterConfig {
     pub ingest: IngestConfig,
     pub fetch: FetchConfig,
+    /// Local directory for the GeoParquet copies that spatial joins read. A plain path with no
+    /// scheme, never the managed store: DuckDB reads it directly.
+    pub geometry_dir: PathBuf,
+}
+
+/// A name for one registration's geometry copy: `<id>-<32 hex>.parquet`. Each attempt writes its
+/// own file, as with tiles.
+pub fn geometry_file_name(id: &str) -> String {
+    format!("{id}-{}.parquet", uuid::Uuid::new_v4().simple())
+}
+
+/// Copies the ingested GeoParquet into `dir` and returns its absolute path, the one the record
+/// stores. A failure to write is reported with the directory, so the cause is clear.
+pub fn store_geometry(src: &Path, dir: &Path, id: &str) -> Result<PathBuf, RegistryError> {
+    let io = |e: std::io::Error| {
+        RegistryError::Store(format!(
+            "cannot write boundary geometry to {}: {e}",
+            dir.display()
+        ))
+    };
+    let dir = std::path::absolute(dir).map_err(io)?;
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let dest = dir.join(geometry_file_name(id));
+    if let Err(e) = std::fs::copy(src, &dest) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(io(e));
+    }
+    Ok(dest)
+}
+
+/// Removes a geometry copy by the path the record holds. A copy that is already gone counts as
+/// removed; any other failure is returned, and the caller keeps the record.
+pub fn remove_geometry(path: &str) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot remove boundary geometry {path}: {e}")),
+    }
 }
 
 /// The extension GDAL needs to pick a driver (GeoParquet is only recognised by name), when the name
@@ -117,7 +155,31 @@ pub async fn register(
     let got = boundary_ingest::ingest(pool, &cfg.ingest, &path, &ingest_spec, work).await?;
     spec.repaired_count = got.repaired_count;
 
-    let key = tiles_key(&id);
+    let geometry = store_geometry(&got.geometry, &cfg.geometry_dir, &id)?;
+    let geometry_location = geometry.to_string_lossy().into_owned();
+    spec.geometry_location = Some(geometry_location.clone());
+
+    let outcome = commit(pool, store, nb.dataset, spec, got, origin, &id).await;
+    if outcome.is_err() {
+        // The record was not written, so the copy must not outlive it.
+        if let Err(e) = remove_geometry(&geometry_location) {
+            tracing::warn!(id = %id, error = %e, "could not remove the geometry copy after a failed registration");
+        }
+    }
+    outcome
+}
+
+/// Uploads the tiles and commits the record. A failed commit removes the uploaded tiles.
+async fn commit(
+    pool: &PgPool,
+    store: &dyn FileStore,
+    dataset_in: crate::NewDataset,
+    spec: crate::boundary::BoundarySpec,
+    got: boundary_ingest::Ingested,
+    origin: &str,
+    id: &str,
+) -> Result<Boundary, RegistryError> {
+    let key = tiles_key(id);
     let location = store.put(&key, &got.tiles).await?;
 
     let mut columns: Vec<serde_json::Value> = got
@@ -140,7 +202,7 @@ pub async fn register(
         managed: true,
         row_count: Some(got.feature_count),
         extent: got.extent.clone(),
-        ..nb.dataset
+        ..dataset_in
     };
     let record = NewBoundary { dataset, spec };
     match boundary::insert(pool, &record, &got.codes).await {

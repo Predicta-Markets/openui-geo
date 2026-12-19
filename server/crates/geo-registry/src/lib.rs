@@ -304,7 +304,7 @@ pub async fn insert_live(
 pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {
     let mut tx = pool.begin().await?;
     if let Some(geometry_ref) = &d.geometry_ref {
-        boundary::validate_join(&mut tx, geometry_ref, &d.schema, &d.owner_host).await?;
+        boundary::validate_join(&mut tx, geometry_ref, d.kind, &d.schema, &d.owner_host).await?;
     }
     let out = insert_row(&mut tx, d).await?;
     tx.commit().await?;
@@ -524,6 +524,7 @@ pub async fn remove(
     else {
         return Ok(Removal::Missing);
     };
+    let mut geometry: Option<String> = None;
     if d.kind == Kind::Boundary {
         if boundary::has_children(&mut tx, id).await? {
             return Ok(Removal::Blocked(Blocker::Children));
@@ -531,9 +532,19 @@ pub async fn remove(
         if !boundary::referenced_by(&mut tx, id).await?.is_empty() {
             return Ok(Removal::Blocked(Blocker::Referenced));
         }
+        geometry = sqlx::query_scalar("SELECT geometry_location FROM boundaries WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
     }
     if d.managed {
         store.remove(&d).await.map_err(RegistryError::Store)?;
+    }
+    // The local GeoParquet copy goes after the managed file, inside the transaction: if it cannot
+    // be removed, the record stays and the caller can retry.
+    if let Some(path) = geometry {
+        boundary_register::remove_geometry(&path).map_err(RegistryError::Store)?;
     }
     // A geography join's table goes with its record, in the same transaction; its match rows
     // follow through ON DELETE CASCADE.
