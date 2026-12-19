@@ -1,7 +1,7 @@
 # Local dev stack: `cp .env.example .env && docker compose up`.
-# PostGIS, S3 (rustfs) and the bucket always start. geo-server, raster and host-app are in the
-# `app` profile (`docker compose --profile app up`) because their Dockerfiles and commands come
-# from later cards; drop the profile once they exist.
+# PostGIS, S3 (rustfs) and the bucket always start. geo-server and host-app are in the `app` profile
+# (`docker compose --profile app up`). geo-server is one image (server/Dockerfile): geo-server and the
+# TiTiler raster sidecar run in one container, so the sidecar has no port here.
 # S3 is ready when `rustfs-init` has exited 0 (`docker compose ps -a`).
 # Arya runs use .arya/compose.yml instead; do not edit that file for local dev.
 name: openui-geo
@@ -51,32 +51,21 @@ services:
       || aws --endpoint-url http://rustfs:9000 s3 mb "s3://$$BUCKET"; do sleep 1; done'
     restart: "no"
 
-  # Needs server/Dockerfile and the migrate and serve subcommands (later cards).
+  # One image for geo-server and the raster sidecar (server/Dockerfile). The entrypoint runs `migrate`,
+  # then `serve`, and starts the sidecar on 127.0.0.1 inside the container; only 8080 is published.
   geo-server:
     profiles: [app]
-    build: { context: server }
-    command: sh -c "geo-server migrate && geo-server serve"
+    build: { context: ., dockerfile: server/Dockerfile }
     env_file: .env
     environment:
       GEO_SERVER_BIND: 0.0.0.0:8080
       GEO_DATABASE_URL: postgres://${GEO_PG_USER:-geo}:${GEO_PG_PASSWORD:-geo}@postgis:5432/${GEO_PG_DB:-geo}
       GEO_S3_ENDPOINT_URL: http://rustfs:9000
-      GEO_RASTER_URL: http://raster:8081
       GEO_PUBLIC_URL: http://localhost:8080
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgis: { condition: service_healthy }
       rustfs-init: { condition: service_completed_successfully }
-
-  # Needs server/raster/Dockerfile (later card).
-  raster:
-    profiles: [app]
-    build: { context: server/raster }
-    env_file: .env
-    environment:
-      GEO_S3_ENDPOINT_URL: http://rustfs:9000
-    ports: ["127.0.0.1:8081:8081"]
-    depends_on: [rustfs]
 
   # Needs examples/host-app/Dockerfile (later card).
   host-app:

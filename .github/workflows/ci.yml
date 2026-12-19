@@ -274,3 +274,103 @@ jobs:
           uv export --frozen --no-hashes --all-extras > "$RUNNER_TEMP/raster-requirements.txt"
           uvx pip-audit -r "$RUNNER_TEMP/raster-requirements.txt" 2>&1 | tee "$RUNNER_TEMP/python-advisories.txt" || true
           { echo "### Python advisories, raster sidecar (report only)"; echo '```'; tail -n 200 "$RUNNER_TEMP/python-advisories.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on the same self-hosted runners
+    # as every other job (CI_RUNS_ON; x64, Docker, no sudo). amd64 builds natively on every pull request.
+    # arm64 is built under QEMU, which is slow for a Rust release build, so it runs only on pushes to main.
+    # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
+    # failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ github.event_name == 'push' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    env:
+      IMAGE: geo-server:ci-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changed paths
+        id: paths
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch origin main
+          if git diff --name-only origin/main...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No server or image files changed; skipping."
+          fi
+      # Other jobs share this runner's Docker, so nothing here prunes it: the job removes only its own image.
+      - run: df -h /
+        if: steps.paths.outputs.run == 'true'
+      - name: QEMU (arm64 only)
+        if: steps.paths.outputs.run == 'true' && matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+        if: steps.paths.outputs.run == 'true'
+      - name: Build (gha cache, loads the image, does not push)
+        if: steps.paths.outputs.run == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: ${{ env.IMAGE }}
+          # Pull requests only read the cache. Only main writes it (mode=max writes many blob keys, and the
+          # repository's Actions cache limit is 10 GB; see cache-cleanup.yml).
+          cache-from: type=gha,scope=geo-server-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=geo-server-{0}', matrix.arch) || '' }}
+      - name: Size budget (server/docker/size-budget-bytes)
+        if: steps.paths.outputs.run == 'true'
+        run: |
+          size="$(docker image inspect -f '{{.Size}}' "$IMAGE")"
+          budget="$(cat server/docker/size-budget-bytes)"
+          echo "image size $size bytes, budget $budget bytes"
+          [ "$size" -le "$budget" ] || { echo "the image is over its size budget" >&2; exit 1; }
+      - name: Smoke test
+        if: steps.paths.outputs.run == 'true'
+        env:
+          # postgis/postgis:17-3.5 (the repo's PostGIS) is amd64 only; arm64 smoke-tests against a
+          # multi-arch build of the same Postgres and PostGIS versions.
+          POSTGIS_IMAGE: ${{ matrix.arch == 'arm64' && 'imresamu/postgis:17-3.5' || 'postgis/postgis:17-3.5' }}
+        run: bash server/docker/smoke.sh "$IMAGE"
+      - name: Licence gate and report
+        if: steps.paths.outputs.run == 'true'
+        run: bash server/docker/licence-check.sh "$IMAGE" reports
+      - name: SBOM (syft)
+        if: steps.paths.outputs.run == 'true'
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}
+          format: spdx-json
+          output-file: reports/sbom-${{ matrix.arch }}.spdx.json
+          upload-artifact: false
+      - name: Trivy (CRITICAL, unfixed ignored, reasons in .trivyignore)
+        if: steps.paths.outputs.run == 'true'
+        # Pinned to the commit of v0.36.0: upstream dropped the unprefixed tags
+        # (0.28.0 no longer resolves) and tags have been rewritten before.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: server/docker/.trivyignore
+          format: table
+          output: reports/trivy-${{ matrix.arch }}.txt
+      - name: Upload SBOM, licence and Trivy reports
+        if: always() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-reports-${{ matrix.arch }}
+          path: reports/
+          if-no-files-found: warn
+      - name: Remove this job's image
+        if: always()
+        run: docker image rm -f "$IMAGE" >/dev/null 2>&1 || true

@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => {
     layout = new Map<string, Record<string, unknown>>();
     zoomRange = new Map<string, [number, number]>();
     /** The spec each layer was added with, by id. */
-    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }>();
+    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }>();
     sources = new Map<string, unknown>();
     constructor() {
       maps.push(this);
@@ -58,7 +58,11 @@ const fake = vi.hoisted(() => {
       if (ev === "style.load") this.loadListeners.push(fn);
     }
     off() {}
-    setFilter() {}
+    setFilter(id: string, filter: unknown) {
+      this.calls.push(`setFilter ${id}`);
+      const spec = this.specs.get(id) as { filter?: unknown } | undefined;
+      if (spec) spec.filter = filter ?? undefined;
+    }
     getLayer(id: string) {
       return this.layers.includes(id) ? { id } : undefined;
     }
@@ -73,7 +77,7 @@ const fake = vi.hoisted(() => {
       this.calls.push(`removeSource ${id}`);
       this.sources.delete(id);
     }
-    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }, before?: string) {
+    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }, before?: string) {
       this.calls.push(`addLayer ${spec.id}`);
       this.specs.set(spec.id, spec);
       this.layout.set(spec.id, { ...spec.layout });
@@ -178,6 +182,8 @@ interface Harness {
   gate?: Promise<void>;
   /** Holds the dataset record back until it resolves. */
   datasetGate?: Promise<void>;
+  /** The TileJSON the fake server returns for the vector dataset. */
+  tiles?: unknown;
 }
 
 const BASE_VECTOR: VectorLayerProps = {
@@ -196,7 +202,7 @@ function Probe() {
   return null;
 }
 
-function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>) {
+function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>, tiles: unknown = tilejson) {
   return async (input: RequestInfo | URL) => {
     const url = String(input);
     requests.push(url);
@@ -206,7 +212,7 @@ function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<voi
     }
     if (url.endsWith("/v1/tiles/ds_wards.json")) {
       if (gate) await gate;
-      return json(tilejson);
+      return json(tiles);
     }
     return json({ error: { code: "not_found", message: "no" } }, 404);
   };
@@ -246,7 +252,7 @@ function tree(h: Harness) {
   ];
   return createElement(
     GeoProvider,
-    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate) as typeof fetch },
+    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate, h.tiles) as typeof fetch },
     createElement(GeoMap, { basemap: h.basemap }, ...children),
   );
 }
@@ -430,5 +436,64 @@ describe("GeoMap shared layer props", () => {
     expect(map.specs.get("change-fill")?.paint).toBeDefined();
     expect(map.calls).toEqual(expect.arrayContaining(["setPaintProperty change-fill fill-opacity", "setPaintProperty change-line line-opacity", "setPaintProperty change-highlight line-opacity"]));
   });
-});
 
+  describe("period", () => {
+    // The wards tiles plus a period column, as the projection tiles carry it.
+    const withPeriod = {
+      ...tilejson,
+      vector_layers: [{ id: "wards", fields: { ...tilejson.vector_layers[0].fields, period: "String" } }],
+    };
+    const PERIOD_FILTER = ["==", ["to-string", ["get", "period"]], "2020"];
+
+    it("applies a period in place: filters the fill, outline and highlight, and rebuilds nothing", async () => {
+      const map = await render({ tiles: withPeriod });
+      const calls = map.calls.length;
+      const fetched = requests.length;
+
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+
+      const after = map.calls.slice(calls);
+      expect(after).toEqual(expect.arrayContaining(["setFilter change-fill", "setFilter change-line", "setFilter change-highlight"]));
+      expect(rebuilds(after)).toEqual([]);
+      expect(requests.length).toBe(fetched);
+      expect(map.specs.get("change-fill")?.filter).toEqual(PERIOD_FILTER);
+      expect(map.specs.get("change-line")?.filter).toEqual(PERIOD_FILTER);
+      expect(map.specs.get("change-highlight")?.filter).toEqual(["all", PERIOD_FILTER, ["==", 1, 0]]);
+    });
+
+    it("keeps the model's own filter and requires both conditions", async () => {
+      const map = await render({ tiles: withPeriod, vector: { filter: { column: "pop", op: "gt", value: 100 } } });
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+      expect(map.specs.get("change-fill")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
+      expect(map.specs.get("change-line")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
+    });
+
+    it("returns the layers to unfiltered when the period is cleared", async () => {
+      const map = await render({ tiles: withPeriod });
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await act(async () => registry!.setPeriod("ds_wards", undefined));
+      await flush();
+      expect(map.specs.get("change-fill")?.filter).toBeUndefined();
+      expect(map.specs.get("change-line")?.filter).toBeUndefined();
+    });
+
+    it("shows the layer's error card when the tiles lack the period column", async () => {
+      await render({});
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+      const status = registry!.statuses().get("change");
+      expect(status?.status).toBe("error");
+      expect(status?.error?.message).toContain('"period"');
+    });
+
+    it("does not change the layer's version when the period changes", async () => {
+      await render({ tiles: withPeriod });
+      const version = registry!.entry("change")?.version;
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2021" }));
+      await flush();
+      expect(registry!.entry("change")?.version).toBe(version);
+    });
+  });
+});
