@@ -167,6 +167,10 @@ fn route_table(
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
+        (
+            "/v1/geographies/spatial-join",
+            post(geographies::spatial_join),
+        ),
         ("/v1/geographies/match", post(geographies::create)),
         (
             "/v1/geographies/match/{join_id}",

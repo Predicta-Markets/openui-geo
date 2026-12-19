@@ -161,6 +161,9 @@ pub struct Config {
     pub boundary_max_bytes: u64,
     /// Seconds allowed for one boundary fetch, GDAL run or upload.
     pub ingest_timeout_secs: u64,
+    /// Local directory for boundary GeoParquet copies, read by spatial joins
+    /// (`GEO_BOUNDARY_GEOMETRY_DIR`). Must be on storage that survives a restart.
+    pub boundary_geometry_dir: PathBuf,
     /// Named PostGIS connections for live sources, from `GEO_PG_CONNECTIONS`. Clients name one;
     /// they never pass a URL.
     pub pg_connections: BTreeMap<String, PgConnectionConfig>,
@@ -192,6 +195,7 @@ impl fmt::Debug for Config {
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
+            .field("boundary_geometry_dir", &self.boundary_geometry_dir)
             .field("pg_connections", &self.pg_connections)
             .finish()
     }
@@ -396,6 +400,9 @@ impl Config {
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,
+            boundary_geometry_dir: get("GEO_BOUNDARY_GEOMETRY_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("./data/boundary-geometry")),
             pg_connections,
         })
     }
@@ -429,6 +436,7 @@ impl Config {
                 max_bytes: self.boundary_max_bytes,
                 timeout,
             },
+            geometry_dir: self.boundary_geometry_dir.clone(),
         }
     }
 }
