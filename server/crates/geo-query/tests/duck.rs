@@ -268,6 +268,36 @@ async fn hex_aggregation_counts_every_point_at_resolution_8() {
 }
 
 #[tokio::test]
+async fn hex_sum_mean_max_come_back_as_float64_not_decimal() {
+    // The shape hexSql builds for a metric. A bare sum() of an integer column is HUGEINT, which
+    // reaches Arrow as Decimal128 and the browser cannot read; the cast keeps it a plain number.
+    for f in ["sum", "avg", "max"] {
+        let sql = format!(
+            "SELECT h3_h3_to_string(h3_latlng_to_cell(ST_Y(geometry), ST_X(geometry), 8)) AS h3, \
+             CAST({f}(\"registrations\") AS DOUBLE) AS value FROM ds_stages GROUP BY 1"
+        );
+        let out = run_guarded(&sql, 10_000).await.unwrap();
+        let field = out.schema.field_with_name("value").unwrap();
+        assert_eq!(
+            field.data_type(),
+            &duckdb::arrow::datatypes::DataType::Float64,
+            "{f} should be Float64"
+        );
+    }
+    // The summed cells add up to the plain total over the fixture.
+    let check = run_guarded(
+        "WITH c AS (SELECT h3_h3_to_string(h3_latlng_to_cell(ST_Y(geometry), ST_X(geometry), 8)) AS h3, \
+         CAST(sum(\"registrations\") AS DOUBLE) AS value FROM ds_stages GROUP BY 1) \
+         SELECT (SELECT sum(value) FROM c) = (SELECT CAST(sum(registrations) AS DOUBLE) FROM ds_stages) AS same",
+        10,
+    )
+    .await
+    .unwrap();
+    let rows = to_json_rows(&check.schema, &check.batches).unwrap();
+    assert_eq!(rows[0]["same"].as_bool(), Some(true));
+}
+
+#[tokio::test]
 async fn hex_sql_is_accepted_by_the_guard_and_non_select_is_not() {
     assert!(geo_query::validate(HEX_COUNT_SQL).is_ok());
     assert!(geo_query::validate("DROP TABLE ds_stages").is_err());

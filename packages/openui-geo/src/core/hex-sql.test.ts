@@ -21,9 +21,9 @@ describe("hexSql", () => {
   });
 
   it("aggregates a metric column with sum, mean and max", () => {
-    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "sum" }).sql).toContain('sum("registrations") AS value');
-    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "mean" }).sql).toContain('avg("registrations") AS value');
-    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "max" }).sql).toContain('max("registrations") AS value');
+    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "sum" }).sql).toContain('CAST(sum("registrations") AS DOUBLE) AS value');
+    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "mean" }).sql).toContain('CAST(avg("registrations") AS DOUBLE) AS value');
+    expect(hexSql({ dataset: "ds_stages_sample", metric: "registrations", aggregation: "max" }).sql).toContain('CAST(max("registrations") AS DOUBLE) AS value');
   });
 
   it("wraps a query as a subquery and strips trailing semicolons and whitespace first", () => {

@@ -147,6 +147,34 @@ describe("HexLayer", () => {
     expect(layer()?.props.data.length ?? 0).toBe(0);
   });
 
+  it("draws a summed metric from a Float64 value column", async () => {
+    const arrow = await import("apache-arrow");
+    const expected = await expectedCells(8);
+    const cells = [...expected.keys()];
+    const table = arrow.tableFromArrays({ h3: cells, value: Float64Array.from(cells.map((c) => expected.get(c)! * 1.5)) });
+    const bytes = arrow.tableToIPC(table, "stream");
+    const f = vi.fn(async () => new Response(bytes.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/vnd.apache.arrow.stream" } }));
+    await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample", metric: "registrations", aggregation: "sum" }), f as never);
+    await vi.waitFor(() => expect(layer()?.props.data.length).toBe(expected.size));
+    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.sql).toContain('CAST(sum("registrations") AS DOUBLE) AS value');
+    const drawn = layer()!.props.data as unknown as { h3: string; value: number }[];
+    expect(drawn.every((c) => c.value === expected.get(c.h3)! * 1.5)).toBe(true);
+  });
+
+  it("refuses a Decimal value column instead of drawing wrong values", async () => {
+    const arrow = await import("apache-arrow");
+    // Decimal128 stores four 32-bit words per value: 7 and 9 here, as DuckDB's HUGEINT sum would be.
+    const value = arrow.makeData({ type: new arrow.Decimal(0, 38, 128), length: 2, nullCount: 0, data: new Uint32Array([7, 0, 0, 0, 9, 0, 0, 0]) });
+    const h3 = arrow.vectorFromArray(["88754e6499fffff", "88754e64d9fffff"], new arrow.Utf8());
+    const table = new arrow.Table({ h3, value: arrow.makeVector(value) });
+    const bytes = arrow.tableToIPC(table, "stream");
+    const f = vi.fn(async () => new Response(bytes.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/vnd.apache.arrow.stream" } }));
+    const { host } = await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample", metric: "registrations", aggregation: "sum" }), f as never);
+    await vi.waitFor(() => expect(host.textContent).toContain("Decimal values are not supported"));
+    expect(layer()?.props.data.length ?? 0).toBe(0);
+  });
+
   it("rejects a resolution outside 4 to 10 without sending a request", async () => {
     const f = vi.fn(async () => aggregatedResponse(8));
     const { host } = await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample", resolution: 11 }), f as never);

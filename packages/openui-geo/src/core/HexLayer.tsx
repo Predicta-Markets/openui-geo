@@ -39,6 +39,11 @@ export function decodeHexCells(columns: Record<string, ArrayLike<unknown>>): Hex
   const h3 = columns.h3;
   const value = columns.value;
   if (!h3 || !value) throw new GeoError("invalid_response", "The aggregation did not return h3 and value columns");
+  // A Decimal column decodes to several 32-bit words per row; reading it as one number per row
+  // would draw wrong values, so refuse it.
+  if (value.length !== h3.length) {
+    throw new GeoError("invalid_response", "The aggregation value column is not one number per cell (Decimal values are not supported)");
+  }
   const cells: HexCell[] = [];
   for (let i = 0; i < h3.length; i++) {
     const v = value[i];

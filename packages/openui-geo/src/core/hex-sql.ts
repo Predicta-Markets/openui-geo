@@ -33,7 +33,8 @@ export function quoteMetric(name: string): string {
 
 /**
  * Builds the H3 aggregation for HexLayer. Rejects bad props before any request is made.
- * Shape: SELECT h3 cell AS h3, agg AS value FROM <source> GROUP BY 1, where <source> is the
+ * Shape: SELECT h3 cell AS h3, agg AS value FROM <source> GROUP BY 1, where agg is count(*) or
+ * CAST(sum|avg|max(metric) AS DOUBLE), and <source> is the
  * dataset table or the query as a subquery (trailing semicolons and whitespace stripped first).
  */
 export function hexSql(input: HexSqlInput): HexSql {
@@ -59,7 +60,9 @@ export function hexSql(input: HexSqlInput): HexSql {
       throw new GeoError("invalid_props", `aggregation ${aggregation} needs a metric column`);
     }
     const fn = aggregation === "mean" ? "avg" : aggregation;
-    agg = `${fn}(${quoteMetric(metric)})`;
+    // DuckDB's sum of an integer column is HUGEINT and a DECIMAL column stays DECIMAL; both reach
+    // Arrow as Decimal128, which the browser cannot read as one number per row. DOUBLE always can.
+    agg = `CAST(${fn}(${quoteMetric(metric)}) AS DOUBLE)`;
   }
 
   let from: string;
