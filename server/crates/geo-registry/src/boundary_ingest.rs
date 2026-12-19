@@ -67,6 +67,9 @@ pub struct Ingested {
     pub columns: Vec<(String, String)>,
     /// PMTiles with the code and name attributes, in the work directory.
     pub tiles: PathBuf,
+    /// GeoParquet with the code (as `code`) and the polygons (as `geometry`), in the work
+    /// directory. The joinable copy: DuckDB cannot read the PMTiles.
+    pub geometry: PathBuf,
 }
 
 fn now_secs() -> i64 {
@@ -556,6 +559,29 @@ async fn ingest_into(
     )
     .await?;
 
+    // The GeoParquet copy comes from the same repaired scratch table, so it matches the codes.
+    let geometry = work.join("boundary-geometry.parquet");
+    run_ogr(
+        cfg,
+        vec![
+            "-f".into(),
+            "Parquet".into(),
+            geometry.to_string_lossy().into_owned(),
+            pg.dsn.clone(),
+            "-sql".into(),
+            format!(
+                "SELECT ({c})::text AS code, {GEOM} AS geometry FROM {scratch_table}",
+                c = ident(code)
+            ),
+            "-a_srs".into(),
+            "EPSG:4326".into(),
+        ],
+        pg.password.as_deref(),
+        "writing the geometry copy",
+        RegistryError::Store,
+    )
+    .await?;
+
     Ok(Ingested {
         codes,
         feature_count: features,
@@ -564,6 +590,7 @@ async fn ingest_into(
         extent,
         columns,
         tiles,
+        geometry,
     })
 }
 

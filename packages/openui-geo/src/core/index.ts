@@ -23,9 +23,12 @@ export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
-export { GeoMap, type GeoMapProps } from "./GeoMap";
+export { GeoMap, type GeoMapProps, type MapView, DEFAULT_CENTER, DEFAULT_ZOOM } from "./GeoMap";
 export { VectorLayer, type VectorLayerProps, type VectorLayerMeta } from "./VectorLayer";
 export { RasterLayer, type RasterLayerProps, type RasterLayerMeta, type LayerMeta } from "./RasterLayer";
+export { ScenarioCompare, type ScenarioCompareProps, type CompareSide, type CompareMode } from "./ScenarioCompare";
+export { ScenarioControl, DEFAULT_SCENARIO, type ScenarioControlProps } from "./ScenarioControl";
+export { scenarioFilter, type ScenarioSelection, type ScenarioFilter } from "./scenario-source";
 export { MapLegend, type MapLegendProps } from "./MapLegend";
 export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
 export { TimeSlider, type TimeSliderProps } from "./TimeSlider";
@@ -38,6 +41,7 @@ export {
   useGeoMap,
   useGeoMapLayers,
   useLayerMeta,
+  useScenario,
   useLayerStatuses,
   usePeriod,
   useRegisterLayer,

@@ -216,7 +216,7 @@ pub async fn create(pool: &PgPool, n: NewJoin<'_>) -> Result<String, RegistryErr
         tiles_path: None,
     };
     let mut tx = pool.begin().await?;
-    boundary::validate_join(&mut tx, &geometry_ref, &schema, n.owner).await?;
+    boundary::validate_join(&mut tx, &geometry_ref, record.kind, &schema, n.owner).await?;
     crate::insert_row(&mut tx, &record).await?;
     insert_match_rows(&mut tx, &id, n.rows).await?;
     sqlx::query(&format!(

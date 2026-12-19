@@ -6,7 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useTileJson } from "./hooks";
 import { filterExpression, highlightFilter, NO_MATCH, withPeriod, type PeriodSelection, type VectorFilter } from "./filter";
-import { useGeoMap, usePeriod, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { useGeoMap, usePeriod, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -19,6 +19,7 @@ import {
   type ScaleKind,
 } from "./scale";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
+import { scenarioFilter, type ScenarioFilter } from "./scenario-source";
 
 export interface VectorLayerProps extends LayerOptions {
   /** Layer id, unique on the map. MapLegend refers to the layer by it. */
@@ -36,6 +37,11 @@ export interface VectorLayerProps extends LayerOptions {
   filter?: VectorFilter;
   /** Column shown on each area in the tooltip. */
   label?: string;
+  /**
+   * Internal, not in the OpenUI schema: a scenario or period filter from scenario-source, ANDed
+   * with `filter`. Its columns must be in the tiles, or the layer reports `invalid_props`.
+   */
+  extraFilter?: ScenarioFilter;
 }
 
 /**
@@ -67,9 +73,16 @@ export function scaleFor(p: VectorLayerProps): Scale {
   return numericScale(p.scale, { breaks: p.breaks, classes: p.classes });
 }
 
-/** The filter for the fill and outline: the model's filter, joined with the period when one is set. */
+/**
+ * The filter for the fill and outline: the model's filter and the scenario filter (both must
+ * hold), joined with the period when one is set.
+ */
 function areaFilter(p: VectorLayerProps, period: PeriodSelection | undefined): unknown[] | undefined {
-  return withPeriod(period, p.filter ? filterExpression(p.filter) : undefined);
+  const parts: unknown[] = [];
+  if (p.filter) parts.push(filterExpression(p.filter));
+  if (p.extraFilter) parts.push(p.extraFilter.expression);
+  const own = parts.length === 0 ? undefined : parts.length === 1 ? (parts[0] as unknown[]) : ["all", ...parts];
+  return withPeriod(period, own);
 }
 
 /**
@@ -85,7 +98,9 @@ export function buildVectorBundle(
   period?: PeriodSelection,
 ): VectorBundle {
   const info = tileLayerInfo(tilejson);
-  const needed = [p.colorBy, p.filter?.column, p.label, "pcode", period?.field].filter((c): c is string => !!c);
+  const needed = [p.colorBy, p.filter?.column, p.label, "pcode", period?.field, ...(p.extraFilter?.columns ?? [])].filter(
+    (c): c is string => !!c,
+  );
   const problem = missingColumn(info, needed);
   if (problem) throw new GeoError("invalid_props", problem);
 
@@ -131,12 +146,19 @@ export function buildVectorBundle(
   return { sources: { [p.id]: toSource(tilejson) }, layers, scale };
 }
 
-export function VectorLayer(props: VectorLayerProps) {
+export function VectorLayer(callerProps: VectorLayerProps) {
   const map = useGeoMap();
-  const dataset = useDataset(props.dataset);
-  const tiles = useTileJson(props.dataset);
-  const period = usePeriod(props.dataset);
+  const dataset = useDataset(callerProps.dataset);
+  const tiles = useTileJson(callerProps.dataset);
+  const period = usePeriod(callerProps.dataset);
   const projected = dataset.data?.kind === "projection";
+  // A projection layer with no scenario of its own follows the map's ScenarioControl. Other layers
+  // ignore the map's scenario, so a ScenarioControl never changes them.
+  const scenario = useScenario();
+  const props: VectorLayerProps =
+    callerProps.extraFilter === undefined && projected && scenario !== undefined
+      ? { ...callerProps, extraFilter: scenarioFilter({ scenario }) }
+      : callerProps;
 
   let bundle: VectorBundle | undefined;
   let problem: GeoError | undefined;
@@ -172,6 +194,7 @@ export function VectorLayer(props: VectorLayerProps) {
         props.classes,
         props.categories,
         props.filter,
+        props.extraFilter,
         projected,
         tiles.data.tiles,
       ])

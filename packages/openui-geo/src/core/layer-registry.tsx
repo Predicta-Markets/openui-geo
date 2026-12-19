@@ -79,6 +79,8 @@ export class LayerRegistry {
   private metaSnapshot: ReadonlyMap<string, unknown> = new Map();
   /** The selected period per dataset, kept apart from user overrides. */
   private periods = new Map<string, PeriodSelection>();
+  /** The map's scenario, set by a ScenarioControl. Undefined until one sets it. */
+  private scenarioValue: string | undefined;
 
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
@@ -243,6 +245,16 @@ export class LayerRegistry {
     this.changed();
   }
 
+  /** The scenario the map shows, or undefined when no ScenarioControl has set one. */
+  getScenario = (): string | undefined => this.scenarioValue;
+
+  /** Sets the scenario. Projection layers that follow it are redrawn; other layers are untouched. */
+  setScenario(value: string | undefined): void {
+    if (this.scenarioValue === value) return;
+    this.scenarioValue = value;
+    this.changed();
+  }
+
   /** The MapLibre layer id of the basemap's labels (its first symbol layer), or undefined. */
   labelsId(): string | undefined {
     return this.labels;
@@ -292,6 +304,12 @@ export function useGeoMapContext(): GeoMapContextValue {
   const ctx = useContext(GeoMapContext);
   if (!ctx) throw new Error("This component must be rendered inside a GeoMap");
   return ctx;
+}
+
+/** The scenario the map shows (set by a ScenarioControl), or undefined when none is set. */
+export function useScenario(): string | undefined {
+  const { registry } = useGeoMapContext();
+  return useSyncExternalStore(registry.subscribe, registry.getScenario);
 }
 
 /** The current MapLibre map (null before it is created). */

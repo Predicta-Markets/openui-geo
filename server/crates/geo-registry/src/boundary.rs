@@ -52,6 +52,11 @@ pub struct BoundarySpec {
     pub max_zoom: Option<i32>,
     /// Invalid geometries repaired with `ST_MakeValid` at registration.
     pub repaired_count: i32,
+    /// Local GeoParquet copy of the polygons (code and geometry), used by spatial joins. Set by
+    /// geo-server at registration; a request cannot supply it. `None` for boundaries registered
+    /// before the copy existed.
+    #[serde(default, skip_deserializing)]
+    pub geometry_location: Option<String>,
 }
 
 /// One registered boundary: the dataset record plus its boundary columns.
@@ -290,14 +295,29 @@ pub async fn unresolved_parent_codes(
 /// Checks a dataset's `geometry_ref` (`{"boundary": "<id>", "join_key": "<column>"}`) against the
 /// boundary catalog. Structural only: no data value is read (value matching is a follow-up).
 ///
+/// Projections follow the projection contract: their own join column is always `feature_id`, and
+/// `join_key` names the boundary's code field. A projection may instead join to a vector or points
+/// dataset (`{"dataset_id": "<id>", "join_key": "<column>"}`); `POST /v1/projections` has already
+/// matched every `feature_id` against that dataset's file, so there is nothing to check here.
+///
 /// The boundary's row is locked `FOR SHARE` for the rest of the caller's transaction, so a
 /// concurrent removal of the boundary waits for this registration, and cannot slip in between.
 pub async fn validate_join(
     conn: &mut PgConnection,
     geometry_ref: &serde_json::Value,
+    kind: Kind,
     schema: &serde_json::Value,
     owner_host: &str,
 ) -> Result<(), RegistryError> {
+    if kind == Kind::Projection
+        && geometry_ref.get("boundary").is_none()
+        && geometry_ref
+            .get("dataset_id")
+            .is_some_and(|v| v.is_string())
+        && geometry_ref.get("join_key").is_some_and(|v| v.is_string())
+    {
+        return Ok(());
+    }
     let (Some(boundary_id), Some(join_key)) = (
         geometry_ref.get("boundary").and_then(|v| v.as_str()),
         geometry_ref.get("join_key").and_then(|v| v.as_str()),
@@ -338,16 +358,21 @@ pub async fn validate_join(
             "join_key must be the boundary's code field {code_field}, got {join_key:?}"
         )));
     }
+    let column = if kind == Kind::Projection {
+        "feature_id"
+    } else {
+        join_key
+    };
     let in_schema = schema
         .get("columns")
         .and_then(|c| c.as_array())
         .is_some_and(|cols| {
             cols.iter()
-                .any(|c| c.get("name").and_then(|n| n.as_str()) == Some(join_key))
+                .any(|c| c.get("name").and_then(|n| n.as_str()) == Some(column))
         });
     if !in_schema {
         return Err(RegistryError::Invalid(format!(
-            "join_key {join_key:?} is not a column of the dataset"
+            "join_key {column:?} is not a column of the dataset"
         )));
     }
     Ok(())
@@ -389,7 +414,7 @@ pub async fn referenced_by(
 
 const BOUNDARY_COLUMNS: &str = "b.code_field, b.code_system, b.level, b.parent, b.parent_code_field, \
      b.vintage, b.name_field, b.unit_label, b.source_name, b.licence, b.min_zoom, b.max_zoom, \
-     b.repaired_count";
+     b.repaired_count, b.geometry_location";
 
 fn select_columns() -> String {
     format!("{}, {BOUNDARY_COLUMNS}", crate::columns_of("d."))
@@ -412,6 +437,7 @@ fn from_row(r: &PgRow) -> Result<Boundary, RegistryError> {
             min_zoom: r.try_get("min_zoom")?,
             max_zoom: r.try_get("max_zoom")?,
             repaired_count: r.try_get("repaired_count")?,
+            geometry_location: r.try_get("geometry_location")?,
         },
     })
 }
@@ -527,8 +553,8 @@ async fn finish(
     }
     let written = sqlx::query(
         "INSERT INTO boundaries (id, code_field, code_system, level, parent, parent_code_field, vintage, \
-         name_field, unit_label, source_name, licence, min_zoom, max_zoom, repaired_count) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+         name_field, unit_label, source_name, licence, min_zoom, max_zoom, repaired_count, geometry_location) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
     )
     .bind(id)
     .bind(&spec.code_field)
@@ -544,6 +570,7 @@ async fn finish(
     .bind(spec.min_zoom)
     .bind(spec.max_zoom)
     .bind(spec.repaired_count)
+    .bind(&spec.geometry_location)
     .execute(&mut *tx)
     .await;
     if let Err(e) = written {

@@ -178,3 +178,24 @@ describe("LayerRegistry period", () => {
     expect(r.override("a")).toBeUndefined();
   });
 });
+
+describe("LayerRegistry scenario", () => {
+  it("starts with no scenario and tells subscribers when one is set", () => {
+    const registry = new LayerRegistry();
+    const seen = vi.fn();
+    registry.subscribe(seen);
+    expect(registry.getScenario()).toBeUndefined();
+    registry.setScenario("low");
+    expect(registry.getScenario()).toBe("low");
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not notify again when the scenario is unchanged", () => {
+    const registry = new LayerRegistry();
+    registry.setScenario("high");
+    const seen = vi.fn();
+    registry.subscribe(seen);
+    registry.setScenario("high");
+    expect(seen).not.toHaveBeenCalled();
+  });
+});
