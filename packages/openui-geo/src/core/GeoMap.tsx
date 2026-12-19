@@ -120,10 +120,40 @@ function childName(child: ReactNode): string {
   return "Layer";
 }
 
+/** The camera: `[longitude, latitude]` of the centre and the zoom. */
+export interface MapView {
+  center: [number, number];
+  zoom: number;
+}
+
+export const DEFAULT_CENTER: [number, number] = [0, 20];
+export const DEFAULT_ZOOM = 2;
+
+/** Two cameras this close are the same view (degrees and zoom levels). */
+const VIEW_EPSILON = { center: 1e-6, zoom: 1e-4 };
+/** How many reported views are kept while waiting for the parent to echo them. */
+const MAX_ECHOES = 32;
+
+function sameView(a: MapView, b: MapView): boolean {
+  return (
+    Math.abs(a.center[0] - b.center[0]) < VIEW_EPSILON.center &&
+    Math.abs(a.center[1] - b.center[1]) < VIEW_EPSILON.center &&
+    Math.abs(a.zoom - b.zoom) < VIEW_EPSILON.zoom
+  );
+}
+
 export interface GeoMapProps {
   /** `[longitude, latitude]` of the view centre. */
   center?: [number, number];
   zoom?: number;
+  /**
+   * A controlled camera. When set it overrides `center` and `zoom`, and the map moves to it only
+   * when it differs from the live camera, so a drag in progress is not snapped back. A map created
+   * with a controlled view cannot be rotated or tilted: the view holds only centre and zoom.
+   */
+  view?: MapView;
+  /** Called on every move the user makes (drag, zoom). Programmatic moves do not call it. */
+  onMove?: (view: MapView) => void;
   /** A named free style (`light`, `dark`, `streets`, `minimal`) or, for hosts, a style URL. */
   basemap?: string;
   /** Card height in pixels. */
@@ -161,13 +191,24 @@ const zoomButton: CSSProperties = {
 };
 
 export function GeoMap({
-  center = [0, 20],
-  zoom = 2,
+  center: centerProp = DEFAULT_CENTER,
+  zoom: zoomProp = DEFAULT_ZOOM,
+  view,
+  onMove,
   basemap = "light",
   height = 420,
   children,
   onRetry,
 }: GeoMapProps) {
+  const center = view ? view.center : centerProp;
+  const zoom = view ? view.zoom : zoomProp;
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  // True while GeoMap itself moves the camera, so its own jumpTo is not reported as a user move.
+  const moving = useRef(false);
+  // Views GeoMap reported that the parent has not yet sent back. A parent echoes each move through
+  // state, a frame late; an echo of one of these must not move the map back to an older frame.
+  const echoes = useRef<MapView[]>([]);
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
@@ -175,7 +216,7 @@ export function GeoMap({
   const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
   const [idle, setIdle] = useState(false);
-  const initial = useRef({ center, zoom, style: resolveBasemap(basemap) });
+  const initial = useRef({ center, zoom, style: resolveBasemap(basemap), controlled: view !== undefined });
   const style = resolveBasemap(basemap);
 
   // Create the map once; remove it on cleanup so StrictMode's second mount starts clean.
@@ -187,7 +228,14 @@ export function GeoMap({
       center: initial.current.center,
       zoom: initial.current.zoom,
       attributionControl: { compact: true },
+      // A controlled camera shares only centre and zoom, so it stays north up and flat: no rotate
+      // or tilt gesture can move one synced map away from the other.
+      ...(initial.current.controlled ? { dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 0 } : {}),
     });
+    if (initial.current.controlled) {
+      m.touchZoomRotate.disableRotation();
+      m.keyboard.disableRotation();
+    }
     const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;
@@ -202,6 +250,22 @@ export function GeoMap({
     };
   }, [registry]);
 
+  // Reports the user's own moves. MapLibre fires `move` for jumpTo too, so GeoMap's moves are skipped.
+  useEffect(() => {
+    if (!map) return;
+    const onUserMove = () => {
+      if (moving.current || !onMoveRef.current) return;
+      const c = map.getCenter();
+      const next = { center: [c.lng, c.lat], zoom: map.getZoom() } as MapView;
+      echoes.current = [...echoes.current.slice(-(MAX_ECHOES - 1)), next];
+      onMoveRef.current(next);
+    };
+    map.on("move", onUserMove);
+    return () => {
+      map.off("move", onUserMove);
+    };
+  }, [map]);
+
   const firstView = useRef(true);
   useEffect(() => {
     if (!map) return;
@@ -209,7 +273,25 @@ export function GeoMap({
       firstView.current = false;
       return;
     }
-    map.jumpTo({ center, zoom });
+    if (view) {
+      // The parent echoing a view GeoMap reported: the map is already there or past it. Keep the
+      // user's latest camera and forget the echoes up to this one.
+      const echo = echoes.current.findIndex((e) => sameView(e, { center, zoom }));
+      if (echo >= 0) {
+        echoes.current = echoes.current.slice(echo + 1);
+        return;
+      }
+      // A controlled view that matches the live camera is already shown: do not move the map.
+      const c = map.getCenter();
+      if (sameView({ center: [c.lng, c.lat], zoom: map.getZoom() }, { center, zoom })) return;
+      echoes.current = [];
+    }
+    moving.current = true;
+    try {
+      map.jumpTo({ center, zoom });
+    } finally {
+      moving.current = false;
+    }
   }, [map, center[0], center[1], zoom]);
 
   // setStyle removes every custom layer and source. They are drawn again once the new style loads.

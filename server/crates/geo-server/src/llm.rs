@@ -20,7 +20,9 @@ use crate::access::readable;
 use crate::app::AppState;
 use crate::auth::Host;
 use crate::error::ApiError;
-use crate::geographies::{MatchRequest, TOOL_ROWS, create_join};
+use crate::geographies::{
+    MatchRequest, SpatialJoinRequest, TOOL_ROWS, create_join, run_spatial_join,
+};
 use crate::geomatch_source::GuardedColumnSource;
 use crate::query::{QueryOutcome, QueryRequest, run_guarded, to_api};
 use crate::reaggregate::ReaggregateRequest;
@@ -149,12 +151,12 @@ fn args<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, ApiError> {
     post,
     path = "/v1/llm/tools/{name}",
     summary = "Run a tool call",
-    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, match_geography and reaggregate answer with a result object; register_projection answers 501 until the projections card lands.",
-    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql, match_geography, reaggregate or register_projection")),
+    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography and reaggregate answer with a result object; register_projection answers 501 until the projections card lands.",
+    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate or register_projection")),
     request_body = Object,
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The tool result (kind: datasets, dataset, brief, rows, dataset, over_limit, geography_match or reaggregated)", body = Object),
+        (status = 200, description = "The tool result (kind: datasets, dataset, brief, rows, over_limit, spatial_join, geography_match or reaggregated)", body = Object),
         (status = 400, description = "Bad arguments, or a query that is rejected", body = crate::error::ErrorEnvelope),
         (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
         (status = 403, description = "A dataset belongs to another host", body = crate::error::ErrorEnvelope),
@@ -185,6 +187,13 @@ pub async fn run_tool(
         "list_datasets" => list_datasets(state, host, args(body)?).await,
         "describe_dataset" => describe_dataset(state, host, args(body)?).await,
         "run_sql" => run_sql(state, host, args(body)?).await,
+        "spatial_join" => {
+            let req: SpatialJoinRequest = args(body)?;
+            let out = run_spatial_join(state, host, &req).await?;
+            let mut v = serde_json::to_value(out).map_err(|_| ApiError::internal())?;
+            v["kind"] = json!("spatial_join");
+            Ok(v)
+        }
         "match_geography" => match_geography(state, host, args(body)?).await,
         "reaggregate" => reaggregate(state, host, args(body)?).await,
         "register_projection" => {

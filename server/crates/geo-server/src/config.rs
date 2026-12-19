@@ -139,6 +139,14 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// Largest projection file accepted, in bytes (`GEO_PROJECTION_MAX_BYTES`).
+    pub projection_max_bytes: u64,
+    /// Most rows in a projection file (`GEO_PROJECTION_MAX_ROWS`).
+    pub projection_max_rows: usize,
+    /// Longest `ttl_days` a request may ask for (`GEO_PROJECTION_TTL_MAX_DAYS`).
+    pub projection_ttl_max_days: u32,
+    /// Root for local geometry_ref files (`GEO_LOCAL_DATA_DIR`). Unset: no local reads.
+    pub local_data_dir: Option<PathBuf>,
     /// Uploads larger than this are converted as a background job (`202`).
     pub async_threshold_bytes: u64,
     /// Largest upload, and largest remote object read for registration by URL.
@@ -163,6 +171,9 @@ pub struct Config {
     pub ingest_timeout_secs: u64,
     /// The GDAL program that reads and writes boundary files (`GEO_OGR2OGR`).
     pub ogr2ogr: String,
+    /// Local directory for boundary GeoParquet copies, read by spatial joins
+    /// (`GEO_BOUNDARY_GEOMETRY_DIR`). Must be on storage that survives a restart.
+    pub boundary_geometry_dir: PathBuf,
     /// Named PostGIS connections for live sources, from `GEO_PG_CONNECTIONS`. Clients name one;
     /// they never pass a URL.
     pub pg_connections: BTreeMap<String, PgConnectionConfig>,
@@ -183,6 +194,10 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("projection_max_bytes", &self.projection_max_bytes)
+            .field("projection_max_rows", &self.projection_max_rows)
+            .field("projection_ttl_max_days", &self.projection_ttl_max_days)
+            .field("local_data_dir", &self.local_data_dir)
             .field("async_threshold_bytes", &self.async_threshold_bytes)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("gdal_timeout_secs", &self.gdal_timeout_secs)
@@ -194,6 +209,7 @@ impl fmt::Debug for Config {
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
+            .field("boundary_geometry_dir", &self.boundary_geometry_dir)
             .field("pg_connections", &self.pg_connections)
             .finish()
     }
@@ -279,6 +295,10 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let projection_ttl_max_days =
+            number("GEO_PROJECTION_TTL_MAX_DAYS", 365).min(u32::MAX as u64) as u32;
+        let projection_max_bytes = number("GEO_PROJECTION_MAX_BYTES", 64 * 1024 * 1024);
+        let projection_max_rows = number("GEO_PROJECTION_MAX_ROWS", 1_000_000) as usize;
         let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
         let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
@@ -287,6 +307,21 @@ impl Config {
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
+        if projection_ttl_days > projection_ttl_max_days {
+            problems.push(format!(
+                "GEO_PROJECTION_TTL_DAYS ({projection_ttl_days}) is above GEO_PROJECTION_TTL_MAX_DAYS ({projection_ttl_max_days})"
+            ));
+        }
+        let local_data_dir = match get("GEO_LOCAL_DATA_DIR") {
+            None => None,
+            Some(v) if std::path::Path::new(&v).is_absolute() => Some(PathBuf::from(v)),
+            Some(v) => {
+                problems.push(format!(
+                    "GEO_LOCAL_DATA_DIR must be an absolute path, got {v:?}"
+                ));
+                None
+            }
+        };
         if async_threshold_bytes > max_upload_bytes {
             problems.push(format!(
                 "GEO_ASYNC_THRESHOLD_BYTES ({async_threshold_bytes}) must not be greater than GEO_MAX_UPLOAD_BYTES ({max_upload_bytes})"
@@ -386,6 +421,10 @@ impl Config {
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            projection_max_bytes,
+            projection_max_rows,
+            projection_ttl_max_days,
+            local_data_dir,
             async_threshold_bytes,
             max_upload_bytes,
             gdal_timeout_secs,
@@ -399,6 +438,9 @@ impl Config {
             boundary_max_bytes,
             ingest_timeout_secs,
             ogr2ogr: get("GEO_OGR2OGR").unwrap_or_else(|| "ogr2ogr".into()),
+            boundary_geometry_dir: get("GEO_BOUNDARY_GEOMETRY_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("./data/boundary-geometry")),
             pg_connections,
         })
     }
@@ -432,6 +474,7 @@ impl Config {
                 max_bytes: self.boundary_max_bytes,
                 timeout,
             },
+            geometry_dir: self.boundary_geometry_dir.clone(),
         }
     }
 }
@@ -725,6 +768,46 @@ mod tests {
         assert!(parse_tokens("a=").is_err());
         assert!(parse_tokens("=x").is_err());
         assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn config_applies_projection_limits_and_defaults() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.projection_max_bytes, 64 * 1024 * 1024);
+        assert_eq!(c.projection_max_rows, 1_000_000);
+        assert_eq!(c.projection_ttl_max_days, 365);
+        assert!(c.local_data_dir.is_none());
+    }
+
+    #[test]
+    fn config_reads_projection_limits_and_local_root() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_PROJECTION_MAX_BYTES", "1024"));
+        pairs.push(("GEO_PROJECTION_MAX_ROWS", "50"));
+        pairs.push(("GEO_PROJECTION_TTL_MAX_DAYS", "30"));
+        pairs.push(("GEO_LOCAL_DATA_DIR", "/srv/geo"));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.projection_max_bytes, 1024);
+        assert_eq!(c.projection_max_rows, 50);
+        assert_eq!(c.projection_ttl_max_days, 30);
+        assert_eq!(c.local_data_dir, Some(PathBuf::from("/srv/geo")));
+    }
+
+    #[test]
+    fn config_rejects_relative_local_root_and_default_ttl_above_max() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_LOCAL_DATA_DIR", "testdata"));
+        pairs.push(("GEO_PROJECTION_TTL_DAYS", "400"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert_eq!(err.problems.len(), 2, "{err}");
+        assert!(
+            err.to_string()
+                .contains("GEO_LOCAL_DATA_DIR must be an absolute path")
+        );
+        assert!(
+            err.to_string()
+                .contains("above GEO_PROJECTION_TTL_MAX_DAYS")
+        );
     }
 
     #[test]
