@@ -169,7 +169,7 @@ async fn ward_means_match_the_reference_and_join_to_the_zones() {
     assert_eq!(created["summary"]["row_count"], 12);
 
     // Read the stored file back. `/v1/query` reads local datasets only, so the file is copied out
-    // of the managed bucket and read with DuckDB, as the query path would read it.
+    // of the managed bucket, registered as a local dataset and read through the guarded query path.
     let stored = geo_registry::get(&db.pool, &id).await.unwrap().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("stats.parquet");
@@ -177,18 +177,47 @@ async fn ward_means_match_the_reference_and_join_to_the_zones() {
         .get_to_file(&stored.location, &local, 64 * 1024 * 1024)
         .await
         .unwrap_or_else(|e| panic!("cannot read the stored statistics: {e:?}"));
-    let conn = duckdb::Connection::open_in_memory().unwrap();
-    let mut stmt = conn
-        .prepare(&format!(
-            "SELECT pcode, count, mean FROM read_parquet('{}') ORDER BY pcode",
-            local.display()
+    let mut copy = dataset(
+        "ds_e2e_stats_copy",
+        Kind::Vector,
+        Source::Duckdb,
+        local.to_string_lossy().into_owned(),
+        "levdex",
+    );
+    copy.schema = stored.schema.clone();
+    geo_registry::insert(&db.pool, &copy).await.unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/query")
+        .header("authorization", "Bearer tok-levdex")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "sql": "SELECT pcode, count, mean FROM ds_e2e_stats_copy ORDER BY pcode",
+                "format": "json"
+            })
+            .to_string(),
         ))
         .unwrap();
-    let rows: Vec<(String, i64, Option<f64>)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let (res, bytes) = send(&app, req).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let rows: Vec<(String, i64, Option<f64>)> = json(&bytes)["rows"]
+        .as_array()
         .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
+        .iter()
+        .map(|r| {
+            (
+                r["pcode"].as_str().unwrap().to_string(),
+                r["count"].as_i64().unwrap(),
+                r["mean"].as_f64(),
+            )
+        })
+        .collect();
     assert_eq!(rows.len(), REFERENCE.len());
     for ((pcode, count, mean), (code, want_count, want_mean)) in rows.iter().zip(REFERENCE) {
         assert_eq!(pcode, code);
