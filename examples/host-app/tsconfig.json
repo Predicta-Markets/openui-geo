@@ -2,8 +2,16 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@predicta-markets/openui-geo/core": ["../../packages/openui-geo/src/core/index.ts"]
+      "@predicta-markets/openui-geo/core": [
+        "../../packages/openui-geo/src/core/index.ts"
+      ],
+      "@predicta-markets/openui-geo/openui": [
+        "../../packages/openui-geo/src/openui/index.ts"
+      ]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": [
+    "src",
+    "vite.config.ts"
+  ]
 }

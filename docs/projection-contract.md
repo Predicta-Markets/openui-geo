@@ -127,6 +127,66 @@ A registered projection expires after `ttl_days` days (default `GEO_PROJECTION_T
 are removed by the expiry job unless they are pinned. `POST /v1/datasets/{id}/pin` keeps a
 projection.
 
+## How hosts compute and register projections
+
+geo-server does not run a projection method, so the computing happens in your code. The steps are:
+
+1. **Pick the geometry.** A projection joins to a geometry_ref: a boundary from the catalogue (see
+   [geographies](geographies.md)), or a points or vector dataset you have registered. Its `feature_id` values
+   must match that geometry's join key.
+2. **Compute the values** in your code, one row per feature, period and scenario, with the contract columns.
+   Keep observed history (`is_projected` `false`) and model output (`true`) in the same file, and give an
+   interval (`low` and `high`) only where you have one.
+3. **Write the file** as CSV or Parquet. [`projection-contract.example.csv`](projection-contract.example.csv) is a
+   valid file to start from, and `testdata/projection_sample.parquet` is a valid Parquet example.
+4. **Publish the file** at a public `https://` URL (or `http://`) that geo-server can reach. See
+   [storage](storage.md) for the URL rules.
+5. **Register it** with `POST /v1/projections`:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/v1/projections \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://files.example.com/projections/wards-2030.csv",
+    "geometry_ref": { "dataset_id": "bnd_ke_adm3_2022" },
+    "join_key": "pcode",
+    "units": "people",
+    "ttl_days": 30,
+    "pinned": false,
+    "provenance": {
+      "method": "synthetic growth",
+      "parameters": { "rate": 0.03 },
+      "input_dataset_versions": { "ds_census_2019": "2019-06" },
+      "run_reference": "conversation-123"
+    }
+  }'
+```
+
+The request fields:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `url` | yes | The published file. An `http://` or `https://` URL on a public host. |
+| `geometry_ref.dataset_id` | yes | The dataset the `feature_id` values join to. Must be visible to the host. |
+| `join_key` | yes | The column of that dataset. For a boundary, its code field. |
+| `units` | yes | The unit of `value`, `low` and `high`, such as `people` or `%`. Shown in the summary. |
+| `ttl_days` | no | Days until it expires. Default `GEO_PROJECTION_TTL_DAYS` (7); at most `GEO_PROJECTION_TTL_MAX_DAYS` (365). |
+| `pinned` | no | `true` keeps it past its time to live. |
+| `provenance` | yes | `method` (required), and optional `parameters`, `input_dataset_versions` and `run_reference`. Stored as given. |
+
+A successful request answers `201` with the projection's ID (`proj_...`) and its summary, which lists the
+periods, the scenarios, the row count and which columns carry units. A file that breaks the contract answers
+`400` with `error.detail.violations`, as described under [error messages](#error-messages). A geometry the host
+cannot read answers `403`, and an unknown one answers `404`.
+
+Two practical notes:
+
+- **Records are for audit.** Provenance is stored as you send it, so record the method and its parameters in
+  it. Later you can show which run produced a map.
+- **Projected values look projected.** A map layer on a projection draws it with a dashed outline and a
+  "Projected" tag, and a `FeatureTable` column marked `projected` gets the same dashed header. Keep the observed
+  and projected rows apart in the file (`is_projected`) so the difference shows.
+
 ## Fixtures
 
 `testdata/projection_sample.parquet` follows this contract. Its periods are strings (`"2019"` to
