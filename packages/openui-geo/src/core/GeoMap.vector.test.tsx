@@ -24,7 +24,7 @@ const fake = vi.hoisted(() => {
     layout = new Map<string, Record<string, unknown>>();
     zoomRange = new Map<string, [number, number]>();
     /** The spec each layer was added with, by id. */
-    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }>();
+    specs = new Map<string, { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }>();
     sources = new Map<string, unknown>();
     constructor() {
       maps.push(this);
@@ -59,7 +59,11 @@ const fake = vi.hoisted(() => {
       if (ev === "style.load") this.loadListeners.push(fn);
     }
     off() {}
-    setFilter() {}
+    setFilter(id: string, filter: unknown) {
+      this.calls.push(`setFilter ${id}`);
+      const spec = this.specs.get(id) as { filter?: unknown } | undefined;
+      if (spec) spec.filter = filter ?? undefined;
+    }
     getLayer(id: string) {
       return this.layers.includes(id) ? { id } : undefined;
     }
@@ -74,7 +78,7 @@ const fake = vi.hoisted(() => {
       this.calls.push(`removeSource ${id}`);
       this.sources.delete(id);
     }
-    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }, before?: string) {
+    addLayer(spec: { id: string; layout?: Record<string, unknown>; paint?: Record<string, unknown>; filter?: unknown }, before?: string) {
       this.calls.push(`addLayer ${spec.id}`);
       this.specs.set(spec.id, spec);
       this.layout.set(spec.id, { ...spec.layout });
@@ -181,6 +185,8 @@ interface Harness {
   datasetGate?: Promise<void>;
   /** The projection's periods, or "fail" for a query the server rejects. Undefined: rejected too. */
   projection?: PeriodRow[] | "fail";
+  /** The TileJSON the fake server returns for the vector dataset. */
+  tiles?: unknown;
 }
 
 const BASE_VECTOR: VectorLayerProps = {
@@ -211,14 +217,14 @@ function periodsArrow(rows: PeriodRow[]): Uint8Array {
   return tableToIPC(table, "stream");
 }
 
-function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>, projection?: Harness["projection"]) {
+function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>, projection?: Harness["projection"], tiles: unknown = tilejson) {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     requests.push(url);
     if (url.endsWith("/v1/datasets/proj_wards")) {
       return json({ id: "proj_wards", name: "Wards 2030", kind: "projection", geometry_ref: "ds_wards" });
     }
-    if (url.endsWith("/v1/tiles/proj_wards.json")) return json(tilejson);
+    if (url.endsWith("/v1/tiles/proj_wards.json")) return json(tiles);
     if (url.endsWith("/v1/query")) {
       const req = JSON.parse(String(init?.body)) as { sql: string };
       // Only the projection's periods query is answered; the mock server rejects anything else.
@@ -235,7 +241,7 @@ function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<voi
     }
     if (url.endsWith("/v1/tiles/ds_wards.json")) {
       if (gate) await gate;
-      return json(tilejson);
+      return json(tiles);
     }
     return json({ error: { code: "not_found", message: "no" } }, 404);
   };
@@ -275,7 +281,7 @@ function tree(h: Harness) {
   ];
   return createElement(
     GeoProvider,
-    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate, h.projection) as typeof fetch },
+    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate, h.projection, h.tiles) as typeof fetch },
     createElement(GeoMap, { basemap: h.basemap }, ...children),
   );
 }
@@ -459,9 +465,74 @@ describe("GeoMap shared layer props", () => {
     expect(map.specs.get("change-fill")?.paint).toBeDefined();
     expect(map.calls).toEqual(expect.arrayContaining(["setPaintProperty change-fill fill-opacity", "setPaintProperty change-line line-opacity", "setPaintProperty change-highlight line-opacity"]));
   });
+
+  describe("period", () => {
+    // The wards tiles plus a period column, as the projection tiles carry it.
+    const withPeriod = {
+      ...tilejson,
+      vector_layers: [{ id: "wards", fields: { ...tilejson.vector_layers[0].fields, period: "String" } }],
+    };
+    const PERIOD_FILTER = ["==", ["to-string", ["get", "period"]], "2020"];
+
+    it("applies a period in place: filters the fill, outline and highlight, and rebuilds nothing", async () => {
+      const map = await render({ tiles: withPeriod });
+      const calls = map.calls.length;
+      const fetched = requests.length;
+
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+
+      const after = map.calls.slice(calls);
+      expect(after).toEqual(expect.arrayContaining(["setFilter change-fill", "setFilter change-line", "setFilter change-highlight"]));
+      expect(rebuilds(after)).toEqual([]);
+      expect(requests.length).toBe(fetched);
+      expect(map.specs.get("change-fill")?.filter).toEqual(PERIOD_FILTER);
+      expect(map.specs.get("change-line")?.filter).toEqual(PERIOD_FILTER);
+      expect(map.specs.get("change-highlight")?.filter).toEqual(["all", PERIOD_FILTER, ["==", 1, 0]]);
+    });
+
+    it("keeps the model's own filter and requires both conditions", async () => {
+      const map = await render({ tiles: withPeriod, vector: { filter: { column: "pop", op: "gt", value: 100 } } });
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+      expect(map.specs.get("change-fill")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
+      expect(map.specs.get("change-line")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
+    });
+
+    it("returns the layers to unfiltered when the period is cleared", async () => {
+      const map = await render({ tiles: withPeriod });
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await act(async () => registry!.setPeriod("ds_wards", undefined));
+      await flush();
+      expect(map.specs.get("change-fill")?.filter).toBeUndefined();
+      expect(map.specs.get("change-line")?.filter).toBeUndefined();
+    });
+
+    it("shows the layer's error card when the tiles lack the period column", async () => {
+      await render({});
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
+      await flush();
+      const status = registry!.statuses().get("change");
+      expect(status?.status).toBe("error");
+      expect(status?.error?.message).toContain('"period"');
+    });
+
+    it("does not change the layer's version when the period changes", async () => {
+      await render({ tiles: withPeriod });
+      const version = registry!.entry("change")?.version;
+      await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2021" }));
+      await flush();
+      expect(registry!.entry("change")?.version).toBe(version);
+    });
+  });
 });
 
 describe("VectorLayer on a projection", () => {
+  // The projection's tiles carry the period column the TimeSlider filters on.
+  const withPeriodColumn = {
+    ...tilejson,
+    vector_layers: [{ id: "wards", fields: { ...tilejson.vector_layers[0].fields, period: "String" } }],
+  };
   const PROJECTION = { ...BASE_VECTOR, dataset: "proj_wards" };
   const mixed: PeriodRow[] = [
     ...[2019, 2020, 2021, 2022, 2023, 2024].map((period) => ({ period, is_projected: false })),
@@ -469,7 +540,7 @@ describe("VectorLayer on a projection", () => {
   ];
   const dashed = (map: FakeMapLike) => map.specs.get("change-line")?.paint?.["line-dasharray"] !== undefined;
   const setMapPeriod = async (period: number | undefined) => {
-    await act(async () => registry!.setPeriod(period));
+    await act(async () => registry!.setPeriod("proj_wards", period === undefined ? undefined : { field: "period", value: String(period) }));
     await flush();
   };
 
@@ -491,7 +562,7 @@ describe("VectorLayer on a projection", () => {
   });
 
   it("an observed map period removes every projected mark, and a projected one puts them back", async () => {
-    const map = await render({ vector: PROJECTION, projection: mixed });
+    const map = await render({ vector: PROJECTION, projection: mixed, tiles: withPeriodColumn });
     await setMapPeriod(2030);
     expect(seenMeta).toMatchObject({ projected: true });
     expect(dashed(map)).toBe(true);
@@ -504,4 +575,3 @@ describe("VectorLayer on a projection", () => {
     expect(document.body.textContent).not.toContain("Projected");
   });
 });
-

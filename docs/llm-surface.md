@@ -28,6 +28,7 @@ so a host can cache the prompt fragment as a prompt prefix.
 | `list_datasets` | `kind?`, `host?` | Datasets the caller owns or was granted, with one-line briefs. No rows. |
 | `describe_dataset` | `id`, `detail?` (`short` or `full`) | The short brief, or the full brief with schema, statistics and up to 10 stored sample rows. Runs no query. |
 | `run_sql` | `sql` | One read-only SELECT over datasets. See the result rules below. |
+| `spatial_join` | `points`, `target`, `aggregates?` | Assigns the points of a file dataset to the areas of a boundary and saves the per-area counts and aggregates as a table dataset. Same as `POST /v1/geographies/spatial-join`; the result adds `kind: "spatial_join"`. |
 | `register_projection` | `name`, `location` | Not available yet: 501. The argument shape is provisional and may change with the projections card. |
 
 Arguments are strict: an unknown field is a 400.

@@ -112,7 +112,7 @@ import { ChangeLayer, buildChangeBundle, changeOf, changesOf, LABEL_LIMIT, type 
 import { GeoProvider } from "./provider";
 import { LayerControl } from "./LayerControl";
 import { MapLegend } from "./MapLegend";
-import { useLayerMeta, useSetMapPeriod, useGeoMapContext, type LayerRegistry } from "./layer-registry";
+import { useLayerMeta, useGeoMapContext, type LayerRegistry } from "./layer-registry";
 import { formatSigned, type ChangeMeasure } from "./scale";
 import type { AreaValues } from "./projection-adapter";
 import type { TileJson } from "./tilejson";
@@ -221,10 +221,13 @@ function Probe() {
   return null;
 }
 
-/** Sets the map period whenever `period` changes (what a TimeSlider does). */
+/** Sets the dataset's period whenever `period` changes (what a TimeSlider does). */
 function SetPeriod({ period }: { period?: number }) {
-  const set = useSetMapPeriod();
-  useEffect(() => set(period), [set, period]);
+  const { registry } = useGeoMapContext();
+  useEffect(
+    () => registry.setPeriod("proj_wards_2030", period === undefined ? undefined : { field: "period", value: String(period) }),
+    [registry, period],
+  );
   return null;
 }
 

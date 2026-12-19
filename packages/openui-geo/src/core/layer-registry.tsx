@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as maplibregl from "maplibre-gl";
 import { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
 import type { LayerState } from "./layer-style";
 import type { LayerProjectedMeta } from "./projected";
+import type { PeriodSelection } from "./filter";
 
 /** The shared props a schema sets on a layer. Null and undefined both mean absent. */
 export interface LayerStyle {
@@ -77,7 +78,10 @@ export class LayerRegistry {
   private statusSnapshot: ReadonlyMap<string, LayerStatus> = new Map();
   private metaMap = new Map<string, unknown>();
   private metaSnapshot: ReadonlyMap<string, unknown> = new Map();
-  private periodValue: number | undefined;
+  /** The selected period per dataset, kept apart from user overrides. */
+  private periods = new Map<string, PeriodSelection>();
+  /** The map's scenario, set by a ScenarioControl. Undefined until one sets it. */
+  private scenarioValue: string | undefined;
 
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
@@ -119,15 +123,6 @@ export class LayerRegistry {
   }
 
   metas = (): ReadonlyMap<string, unknown> => this.metaSnapshot;
-
-  /** The period the map shows (set by a TimeSlider or a host), or undefined when none is set. */
-  getPeriod = (): number | undefined => this.periodValue;
-
-  setPeriod(period: number | undefined): void {
-    if (this.periodValue === period) return;
-    this.periodValue = period;
-    this.listeners.forEach((fn) => fn());
-  }
 
   /**
    * True when a visible layer on the map is projected (its meta says so) and has not failed. GeoMap
@@ -203,6 +198,28 @@ export class LayerRegistry {
     };
   }
 
+  /** The period selected for a dataset (by TimeSlider), or undefined when none is set. */
+  period(dataset: string): PeriodSelection | undefined {
+    return this.periods.get(dataset);
+  }
+
+  /**
+   * Sets or clears the period for a dataset. The stored object is the one returned from `period`,
+   * so a subscriber reading it again gets the same reference until the period changes.
+   * Layers apply it in place (see VectorLayer); this never rebuilds a layer.
+   */
+  setPeriod(dataset: string, next: PeriodSelection | undefined): void {
+    const prev = this.periods.get(dataset);
+    if (next === undefined) {
+      if (!prev) return;
+      this.periods.delete(dataset);
+    } else {
+      if (prev && prev.field === next.field && prev.value === next.value) return;
+      this.periods.set(dataset, { field: next.field, value: next.value });
+    }
+    this.listeners.forEach((fn) => fn());
+  }
+
   /** The user's own overrides for a layer, or undefined. */
   override(id: string): UserOverride | undefined {
     return this.overrides.get(id);
@@ -240,6 +257,16 @@ export class LayerRegistry {
     ids.splice(from, 1);
     ids.splice(target, 0, id);
     ids.forEach((x, k) => this.overrides.set(x, { ...this.overrides.get(x), order: k }));
+    this.changed();
+  }
+
+  /** The scenario the map shows, or undefined when no ScenarioControl has set one. */
+  getScenario = (): string | undefined => this.scenarioValue;
+
+  /** Sets the scenario. Projection layers that follow it are redrawn; other layers are untouched. */
+  setScenario(value: string | undefined): void {
+    if (this.scenarioValue === value) return;
+    this.scenarioValue = value;
     this.changed();
   }
 
@@ -294,6 +321,12 @@ export function useGeoMapContext(): GeoMapContextValue {
   return ctx;
 }
 
+/** The scenario the map shows (set by a ScenarioControl), or undefined when none is set. */
+export function useScenario(): string | undefined {
+  const { registry } = useGeoMapContext();
+  return useSyncExternalStore(registry.subscribe, registry.getScenario);
+}
+
 /** The current MapLibre map (null before it is created). */
 export function useGeoMap(): maplibregl.Map | null {
   return useGeoMapContext().map;
@@ -303,6 +336,12 @@ export function useGeoMap(): maplibregl.Map | null {
 export function useGeoMapLayers(): readonly StackItem[] {
   const { registry } = useGeoMapContext();
   return useSyncExternalStore(registry.subscribe, registry.getSnapshot);
+}
+
+/** The period selected for a dataset, or undefined. Updates when a TimeSlider sets or clears it. */
+export function usePeriod(dataset: string | null | undefined): PeriodSelection | undefined {
+  const { registry } = useGeoMapContext();
+  return useSyncExternalStore(registry.subscribe, () => (dataset ? registry.period(dataset) : undefined));
 }
 
 /** Layer statuses by layer id. */
@@ -317,18 +356,6 @@ export function useReportLayerStatus(id: string, status: LayerStatus | undefined
   useEffect(() => {
     if (status) registry.setStatus(id, status);
   }, [registry, id, status?.status, status?.component, status?.dataset, status?.error?.code, status?.error?.message]);
-}
-
-/** The period the map shows, or undefined. Changes when a TimeSlider or host sets it. */
-export function useMapPeriod(): number | undefined {
-  const { registry } = useGeoMapContext();
-  return useSyncExternalStore(registry.subscribe, registry.getPeriod);
-}
-
-/** Sets the period the map shows (undefined clears it). Layers without their own period follow it. */
-export function useSetMapPeriod(): (period: number | undefined) => void {
-  const { registry } = useGeoMapContext();
-  return useCallback((period: number | undefined) => registry.setPeriod(period), [registry]);
 }
 
 /** The legend metadata a layer registered, or undefined. Updates when the layer re-registers. */

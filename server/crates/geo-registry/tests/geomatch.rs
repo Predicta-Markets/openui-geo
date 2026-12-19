@@ -47,6 +47,7 @@ fn county_spec(level: &str, vintage: &str) -> BoundarySpec {
         min_zoom: None,
         max_zoom: None,
         repaired_count: 0,
+        geometry_location: None,
     }
 }
 

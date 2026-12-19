@@ -5,6 +5,9 @@ the error shape, health, version and OpenAPI. Data endpoints come in later cards
 
 ## Run
 
+The one-image way to run geo-server (with the raster sidecar) is the Docker image below. The rest of
+this section runs geo-server from source.
+
 From the repository root, through `ws` in Arya runs:
 
 ```sh
@@ -31,11 +34,15 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
-| `GEO_RASTER_URL` | unset | Base URL of the TiTiler sidecar used by the tile proxy, for example `http://localhost:8081`. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
+| `GEO_RASTER_URL` | unset (the image sets `http://127.0.0.1:8081`) | Base URL of the TiTiler sidecar used by the tile proxy. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; while it is unset, vector TileJSON uses the request `Host` header and raster TileJSON answers 503 naming this setting. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
-| `GEO_PROJECTION_TTL_DAYS` | `7` | |
+| `GEO_PROJECTION_TTL_DAYS` | `7` | Default time to live of a registered projection. |
+| `GEO_PROJECTION_TTL_MAX_DAYS` | `365` | Longest `ttl_days` a request may ask for. |
+| `GEO_PROJECTION_MAX_BYTES` | `67108864` | Largest projection file, and largest geometry_ref file read for its join key. |
+| `GEO_PROJECTION_MAX_ROWS` | `1000000` | Most rows in a projection file. |
+| `GEO_LOCAL_DATA_DIR` | unset | Absolute directory for local geometry_ref files. Unset means no local geometry reads. |
 | `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/`, `https://host/path/`, `http://host/path/` or an absolute local directory (`/srv/tiles/`, read only by PMTiles tile sources). Userinfo, query, fragment, dot segments, backslashes and whitespace are refused at startup. Boundary registration may read an `http://` prefix; dataset registration by URL accepts only `s3://` and `https://` URLs. An `s3://` prefix may name any bucket (for example a host's own) and needs `GEO_S3_BUCKET` and the keys, which are used to read it. |
 | `GEO_ASYNC_THRESHOLD_BYTES` | `52428800` (50 MB) | Uploads above this are converted as a background job. Must not exceed `GEO_MAX_UPLOAD_BYTES`. |
 | `GEO_MAX_UPLOAD_BYTES` | `524288000` (500 MB) | Largest upload, and largest source read for registration by URL. |
@@ -44,6 +51,85 @@ Missing or invalid values stop the process with one message that lists every pro
 
 Logs are JSON on stdout (`RUST_LOG` sets the level). They carry method, path without the query
 string, request id, host, status and latency. Never tokens, headers, bodies or query results.
+
+## Docker image
+
+`server/Dockerfile` is one image for a host: geo-server (release build, `--locked`), the TiTiler raster
+sidecar, GDAL and tini. Build it from the repository root, because the build reads `server/` and `testdata/`:
+
+```sh
+docker build -f server/Dockerfile -t geo-server .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e GEO_SERVER_TOKEN=levdex=<token> \
+  -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
+  -e GEO_PUBLIC_URL=https://geo.example.com \
+  geo-server
+```
+
+- **One port.** Only 8080 is exposed. The sidecar listens on 127.0.0.1 inside the container, and the
+  entrypoint forces that. `GEO_RASTER_HOST` and `GEO_RASTER_PORT` cannot widen it.
+- **Start order.** The entrypoint (`server/docker/entrypoint.sh`, under tini as PID 1) starts the sidecar,
+  waits for `/healthz`, runs `geo-server migrate`, then runs `geo-server serve`. It keeps both processes
+  and stops both on TERM. If either exits, the container exits non-zero.
+- **Migrations need a role that may create the PostGIS extension** (see above). The smoke test uses the
+  PostGIS superuser.
+- **Non-root.** The image runs as `geo`, uid 10001. The only writable paths are `/var/lib/geo-server`
+  (the working directory, the scratch folder and the derived-results folder). Mount a volume there if you
+  need the files to outlive the container.
+- **No secrets in the image.** The token, the database URL and any S3 keys come at run time (`-e` or
+  `--env-file`). The build context excludes `.env*` and `.git` (`server/Dockerfile.dockerignore`).
+- **Base image.** `ghcr.io/osgeo/gdal:ubuntu-full-3.13.3`, pinned by its index digest. It has Python 3.14
+  and the GDAL Parquet and COG drivers, which the build checks (a build that lacks them fails). Debian's
+  GDAL has no Parquet driver, so it is not used. The tag has linux/amd64 and linux/arm64 manifests (checked
+  with `docker buildx imagetools inspect`).
+- **DuckDB library.** geo-server links DuckDB's prebuilt `libduckdb.so` v2.0.1 (the version the `duckdb`
+  crate wraps; same checksums as `.arya/Dockerfile`), installed at `/opt/geo-server/lib` and found through
+  the binary's runpath. The base image has its own, older `libduckdb.so` for GDAL in the system library
+  path; the build fails if geo-server would load that one.
+- **DuckDB spatial extension.** Baked in at `/opt/duckdb/extensions` with the same pin as `.arya/Dockerfile`
+  (duckdb 2.0.1). `serve` refuses to start without it, so `/health` answering 200 means `serve` started.
+- **Smoke test.** `bash server/docker/smoke.sh <image>` starts PostGIS and the image on a private network,
+  registers the sample raster and a GeoParquet sample and checks `/health`, `/docs`, the TileJSON and a PNG
+tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the non-root user,
+  that 8081 is unreachable from a second container (8080 answers), that killing the sidecar stops the
+  container, and that `docker stop` exits without SIGKILL. `POSTGIS_IMAGE` picks the PostGIS image (default
+  `postgis/postgis:17-3.5`). That tag is amd64 only, so on arm64 set it to a multi-arch build of the same
+  versions; the CI arm64 leg uses `imresamu/postgis:17-3.5` (linux/amd64 and linux/arm64/v8).
+- **Supervisor test.** `bash server/docker/entrypoint_test.sh` runs the six supervisor scenarios with stub
+  binaries. It needs no Docker or database.
+- **Sample data.** The image bakes in `testdata/rainfall_sample.tif` under `/opt/geo/fixtures/`, and the
+  default `GEO_RASTER_ALLOWED_PREFIXES` is that folder. It is sample data, but hosts set their own prefixes.
+- **Not in this image yet.** Vector tiles (there is no tiles crate yet), and a route that registers a raster
+  dataset (the smoke test inserts the row directly). Both are follow-ups.
+
+## Image size, licences and scans
+
+The CI `docker` job (`.github/workflows/ci.yml`) runs on the same self-hosted runners as the other jobs
+(`CI_RUNS_ON`; x64, no sudo). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
+it runs only on pushes to main. Pull requests read the BuildKit cache and only main writes it. For each
+architecture it:
+
+- **Size budget.** Fails when the image is over `server/docker/size-budget-bytes` (4,500,000,000 bytes).
+  The number comes from a build with the Rust stage stubbed (3,905,084,360 bytes); the real geo-server
+  binary adds to that. The first CI run's measured size is the number to compare
+  against, and the budget is reset then if it is far off.
+- **Smoke test.** `bash server/docker/smoke.sh <image>`, described above.
+- **Licence gate.** `bash server/docker/licence-check.sh <image> <out>` fails on a Rust crate or a sidecar
+  Python package whose licence is not MIT, BSD, Apache-2.0 or ISC, unless the licence is in
+  `server/docker/licence-exceptions.txt` with a reason. OS packages from the base image are listed in the
+  report and not gated. Each exception applies to every package whose licence it satisfies.
+- **SBOM.** An SPDX JSON SBOM from syft (`anchore/sbom-action`).
+- **Trivy.** `--severity CRITICAL --ignore-unfixed --exit-code 1`. `server/docker/.trivyignore` holds one
+  entry per CVE, each with a reason and a review date. A CRITICAL that has a fix is cleared by bumping the
+  base digest, never by an entry. Ignored criticals are listed in the pull request.
+- **Artifacts.** The SBOM, the licence report and the Trivy report are uploaded as `image-reports-<arch>`.
+
+**Architectures.** The base's index has linux/amd64 and linux/arm64 manifests (checked with
+`docker buildx imagetools inspect`), so the arm64 leg is kept. If that manifest is ever removed, the arm64
+leg is dropped and a follow-up is added, and the base is not swapped for one that fails the driver check.
+
+**Base and size.** The full OSGeo base is large. A small base was not tried: `ubuntu-full` passes the
+driver assertion, and the plan keeps `small` for a failure only.
 
 ## Tokens
 

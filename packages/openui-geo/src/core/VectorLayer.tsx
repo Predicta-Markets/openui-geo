@@ -5,8 +5,8 @@ import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useProjectionPeriods, useTileJson } from "./hooks";
-import { filterExpression, highlightFilter, NO_MATCH, type VectorFilter } from "./filter";
-import { useGeoMap, useMapPeriod, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { filterExpression, highlightFilter, NO_MATCH, withPeriod, type PeriodSelection, type VectorFilter } from "./filter";
+import { useGeoMap, usePeriod, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
   categoricalScale,
   colorExpression,
@@ -18,8 +18,9 @@ import {
   type Scale,
   type ScaleKind,
 } from "./scale";
-import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, projectedLabel, type LayerProjectedMeta } from "./projected";
+import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, periodYear, projectedLabel, type LayerProjectedMeta } from "./projected";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
+import { scenarioFilter, type ScenarioFilter } from "./scenario-source";
 
 export interface VectorLayerProps extends LayerOptions {
   /** Layer id, unique on the map. MapLegend refers to the layer by it. */
@@ -37,6 +38,11 @@ export interface VectorLayerProps extends LayerOptions {
   filter?: VectorFilter;
   /** Column shown on each area in the tooltip. */
   label?: string;
+  /**
+   * Internal, not in the OpenUI schema: a scenario or period filter from scenario-source, ANDed
+   * with `filter`. Its columns must be in the tiles, or the layer reports `invalid_props`.
+   */
+  extraFilter?: ScenarioFilter;
 }
 
 /**
@@ -69,13 +75,33 @@ export function scaleFor(p: VectorLayerProps): Scale {
 }
 
 /**
+ * The filter for the fill and outline: the model's filter and the scenario filter (both must
+ * hold), joined with the period when one is set.
+ */
+function areaFilter(p: VectorLayerProps, period: PeriodSelection | undefined): unknown[] | undefined {
+  const parts: unknown[] = [];
+  if (p.filter) parts.push(filterExpression(p.filter));
+  if (p.extraFilter) parts.push(p.extraFilter.expression);
+  const own = parts.length === 0 ? undefined : parts.length === 1 ? (parts[0] as unknown[]) : ["all", ...parts];
+  return withPeriod(period, own);
+}
+
+/**
  * The MapLibre source and layers for one VectorLayer, given its TileJSON. Throws a GeoError
  * (`invalid_props`) when the tiles lack a column the layer needs, or the scale is invalid.
- * `tiles` is passed to MapLibre as the server gave it; this function builds no tile URL.
+ * `period` is the period selected for this layer's dataset, if any: its column must be in the
+ * tiles too. `tiles` is passed to MapLibre as the server gave it; this function builds no tile URL.
  */
-export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, projected: boolean): VectorBundle {
+export function buildVectorBundle(
+  p: VectorLayerProps,
+  tilejson: TileJson,
+  projected: boolean,
+  period?: PeriodSelection,
+): VectorBundle {
   const info = tileLayerInfo(tilejson);
-  const needed = [p.colorBy, p.filter?.column, p.label, "pcode"].filter((c): c is string => !!c);
+  const needed = [p.colorBy, p.filter?.column, p.label, "pcode", period?.field, ...(p.extraFilter?.columns ?? [])].filter(
+    (c): c is string => !!c,
+  );
   const problem = missingColumn(info, needed);
   if (problem) throw new GeoError("invalid_props", problem);
 
@@ -86,7 +112,8 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
     throw new GeoError("invalid_props", e instanceof Error ? e.message : String(e));
   }
 
-  const filter = p.filter ? { filter: filterExpression(p.filter) as maplibregl.FilterSpecification } : {};
+  const area = areaFilter(p, period);
+  const filter = area ? { filter: area as maplibregl.FilterSpecification } : {};
   const common = { source: p.id, "source-layer": info.sourceLayer };
   const layers: maplibregl.LayerSpecification[] = [
     {
@@ -111,29 +138,36 @@ export function buildVectorBundle(p: VectorLayerProps, tilejson: TileJson, proje
       id: `${p.id}-highlight`,
       type: "line",
       ...common,
-      filter: highlightFilter(undefined) as maplibregl.FilterSpecification,
+      filter: withPeriod(period, highlightFilter(undefined)) as maplibregl.FilterSpecification,
       paint: { "line-color": "#111827", "line-width": 2.5 },
     },
   ];
   return { sources: { [p.id]: toSource(tilejson) }, layers, scale };
 }
 
-export function VectorLayer(props: VectorLayerProps) {
+export function VectorLayer(callerProps: VectorLayerProps) {
   const map = useGeoMap();
-  const dataset = useDataset(props.dataset);
-  const tiles = useTileJson(props.dataset);
+  const dataset = useDataset(callerProps.dataset);
+  const tiles = useTileJson(callerProps.dataset);
+  const period = usePeriod(callerProps.dataset);
   // Projected styling follows `is_projected` for the period shown. The periods query only feeds
   // styling: the tiles still draw if it fails, and then the dataset kind decides (see projected.ts).
   const isProjection = dataset.data?.kind === "projection";
-  const periods = useProjectionPeriods(isProjection ? props.dataset : null);
-  const mapPeriod = useMapPeriod();
-  const projected = isProjectedFor(periods.data, mapPeriod, isProjection);
+  const periods = useProjectionPeriods(isProjection ? callerProps.dataset : null);
+  const projected = isProjectedFor(periods.data, periodYear(period), isProjection);
+  // A projection layer with no scenario of its own follows the map's ScenarioControl. Other layers
+  // ignore the map's scenario, so a ScenarioControl never changes them.
+  const scenario = useScenario();
+  const props: VectorLayerProps =
+    callerProps.extraFilter === undefined && isProjection && scenario !== undefined
+      ? { ...callerProps, extraFilter: scenarioFilter({ scenario }) }
+      : callerProps;
 
   let bundle: VectorBundle | undefined;
   let problem: GeoError | undefined;
   if (tiles.data && dataset.status !== "loading") {
     try {
-      bundle = buildVectorBundle(props, tiles.data, projected);
+      bundle = buildVectorBundle(props, tiles.data, projected, period);
     } catch (e) {
       problem = e instanceof GeoError ? e : new GeoError("invalid_props", String(e));
     }
@@ -163,6 +197,7 @@ export function VectorLayer(props: VectorLayerProps) {
         props.classes,
         props.categories,
         props.filter,
+        props.extraFilter,
         projected,
         tiles.data.tiles,
       ])
@@ -172,8 +207,26 @@ export function VectorLayer(props: VectorLayerProps) {
     : undefined;
 
   // The registration reads the latest bundle and props when GeoMap asks for the layer.
-  const latest = useRef({ bundle, props, projected });
-  latest.current = { bundle, props, projected };
+  const latest = useRef({ bundle, props, period, projected });
+  latest.current = { bundle, props, period, projected };
+
+  // A period change applies in place: setFilter on the fill and outline, so the source and the
+  // layers stay on the map and the tiles are not fetched again. A layer not yet drawn gets the
+  // period from buildVectorBundle when it is built.
+  const filterKey = JSON.stringify(props.filter ?? null);
+  const periodKey = period ? `${period.field}=${period.value}` : "";
+  useEffect(() => {
+    if (!map) return;
+    const area = areaFilter(latest.current.props, latest.current.period) as maplibregl.FilterSpecification | undefined;
+    for (const layer of [`${props.id}-fill`, `${props.id}-line`]) {
+      if (map.getLayer(layer)) map.setFilter(layer, area ?? null);
+    }
+    // The highlight is cleared, not moved: the next hover sets it again, filtered by the new period.
+    const highlight = `${props.id}-highlight`;
+    if (map.getLayer(highlight)) {
+      map.setFilter(highlight, withPeriod(latest.current.period, NO_MATCH) as maplibregl.FilterSpecification);
+    }
+  }, [map, props.id, periodKey, filterKey]);
   // The shared props go in `style`: GeoMap draws them from the effective state, and a change
   // updates the layer in place (see useRegisterLayer), without rebuilding its sources.
   useRegisterLayer({
@@ -193,6 +246,7 @@ export function VectorLayer(props: VectorLayerProps) {
 interface HoverState {
   bundle: VectorBundle | undefined;
   props: VectorLayerProps;
+  period: PeriodSelection | undefined;
   projected: boolean;
 }
 
@@ -212,10 +266,10 @@ function useHover(map: maplibregl.Map | null, id: string, state: () => HoverStat
     const onMove = (e: maplibregl.MapLayerMouseEvent) => {
       const feature = e.features?.[0];
       if (!feature) return;
-      const { bundle, props, projected } = state();
+      const { bundle, props, period, projected } = state();
       const pcode = feature.properties?.pcode as string | number | undefined;
       if (map.getLayer(highlight)) {
-        map.setFilter(highlight, highlightFilter(pcode) as maplibregl.FilterSpecification);
+        map.setFilter(highlight, withPeriod(period, highlightFilter(pcode)) as maplibregl.FilterSpecification);
       }
       if (!bundle) return;
       const name = feature.properties?.[props.label ?? "pcode"];

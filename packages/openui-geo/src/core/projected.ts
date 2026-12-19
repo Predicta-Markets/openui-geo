@@ -58,3 +58,9 @@ export function isProjectedFor(
   if (period === undefined) return false;
   return flags.find((f) => f.period === period)?.is_projected ?? false;
 }
+
+/** The integer period of a TimeSlider selection ("2030" gives 2030), or undefined when it is not one. */
+export function periodYear(selection: { value: string } | undefined): number | undefined {
+  if (!selection || !/^-?\d+$/.test(selection.value)) return undefined;
+  return Number(selection.value);
+}

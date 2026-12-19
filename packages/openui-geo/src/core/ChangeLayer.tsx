@@ -7,10 +7,10 @@ import { useEffect, useMemo, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import { useDataset, useProjectionAreas, useProjectionPeriods, useTileJson } from "./hooks";
-import { useGeoMap, useMapPeriod, useRegisterLayer, useReportLayerStatus, type LayerOptions, type LayerStatus } from "./layer-registry";
+import { useGeoMap, usePeriod, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import { type LegendMeta } from "./MapLegend";
 import { DEFAULT_SCENARIO, geometryRefOf, type AreaValues, type GeometryRef } from "./projection-adapter";
-import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, latestPeriod, type LayerProjectedMeta } from "./projected";
+import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta } from "./projected";
 import { NO_DATA, TEXT_DARK, TEXT_LIGHT } from "./palette";
 import { changeScale, colorFor, formatSigned, type ChangeMeasure, type NumericScale } from "./scale";
 import { textColorFor } from "./contrast";
@@ -163,9 +163,12 @@ let serial = 0;
 
 export function ChangeLayer(props: ChangeLayerProps) {
   const map = useGeoMap();
-  const mapPeriod = useMapPeriod();
   const { id, dataset, baselinePeriod, measure } = props;
-  const scenario = props.scenario ?? DEFAULT_SCENARIO;
+  // The period and scenario the map's TimeSlider and ScenarioControl set for this dataset; an
+  // explicit prop wins. A period that is not a whole year (see periodYear) is ignored.
+  const mapPeriod = periodYear(usePeriod(dataset));
+  const mapScenario = useScenario();
+  const scenario = props.scenario ?? mapScenario ?? DEFAULT_SCENARIO;
 
   const record = useDataset(dataset);
   const geo = useMemo(() => geometryOf(record.data, dataset), [record.data, dataset]);
