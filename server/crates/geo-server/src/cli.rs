@@ -13,4 +13,6 @@ pub enum Command {
     Migrate,
     /// Run the HTTP server.
     Serve,
+    /// Print the OpenAPI document that GET /openapi.json serves. Needs no config or database.
+    Openapi,
 }

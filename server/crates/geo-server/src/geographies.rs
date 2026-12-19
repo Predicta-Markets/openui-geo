@@ -732,6 +732,7 @@ pub async fn run_spatial_join(
         source: Source::Duckdb,
         name: format!("{} by {}", points.name, boundary.name),
         location: m.path.to_string_lossy().to_string(),
+        tiles_path: None,
         geometry_ref: Some(json!({"boundary": boundary.id, "join_key": spec.code_field})),
         crs_source: None,
         schema: json!({ "columns": columns }),
