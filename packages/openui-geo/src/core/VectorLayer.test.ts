@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GeoError } from "./errors";
-import { NO_MATCH } from "./filter";
+import { NO_MATCH, periodExpression } from "./filter";
 import { buildVectorBundle, tooltip, type VectorLayerProps } from "./VectorLayer";
 import type { TileJson } from "./tilejson";
 import { CATEGORICAL } from "./palette";
@@ -98,6 +98,43 @@ describe("buildVectorBundle", () => {
   });
 });
 
+describe("buildVectorBundle with a period", () => {
+  const period = { field: "period", value: "2020" };
+  const periodTiles: TileJson = {
+    ...fixture,
+    vector_layers: [{ id: "wards", fields: { ...fixture.vector_layers?.[0]?.fields, period: "String" } }],
+  };
+
+  it("filters the fill and outline by the period alone when the model sets no filter", () => {
+    const b = buildVectorBundle(base, periodTiles, false, period);
+    expect((b.layers[0] as { filter?: unknown }).filter).toEqual(periodExpression("period", "2020"));
+    expect((b.layers[1] as { filter?: unknown }).filter).toEqual(periodExpression("period", "2020"));
+  });
+
+  it("joins the period with the model's filter, and keeps both", () => {
+    const b = buildVectorBundle({ ...base, filter: { column: "pop", op: "gt", value: 100 } }, periodTiles, false, period);
+    expect((b.layers[0] as { filter?: unknown }).filter).toEqual([
+      "all",
+      periodExpression("period", "2020"),
+      [">", ["get", "pop"], 100],
+    ]);
+  });
+
+  it("filters the highlight by the period too, so a hidden area cannot show a highlight", () => {
+    const b = buildVectorBundle(base, periodTiles, false, period);
+    expect((b.layers[2] as { filter?: unknown }).filter).toEqual(["all", periodExpression("period", "2020"), NO_MATCH]);
+  });
+
+  it("leaves the layers unfiltered when no period is set", () => {
+    const b = buildVectorBundle(base, periodTiles, false);
+    expect((b.layers[0] as { filter?: unknown }).filter).toBeUndefined();
+  });
+
+  it("refuses tiles with no period column, naming it", () => {
+    expect(() => buildVectorBundle(base, fixture, false, period)).toThrow(/"period"/);
+  });
+});
+
 describe("tooltip", () => {
   it("shows the label and the value as text, never as HTML", () => {
     const scale = buildVectorBundle(base, fixture, false).scale;
@@ -114,6 +151,21 @@ describe("buildVectorBundle with a scenario filter", () => {
     vector_layers: [{ id: "wards", fields: { pcode: "string", change_pct: "number", scenario: "string", period: "number" } }],
   };
   const extra = { expression: ["all", ["==", ["get", "scenario"], "low"]], columns: ["scenario"] };
+
+  it("holds the period, the layer filter and the scenario filter together", () => {
+    const b = buildVectorBundle(
+      { ...base, filter: { column: "change_pct", op: "gt", value: 0 }, extraFilter: extra },
+      scenarioTiles,
+      true,
+      { field: "period", value: "2030" },
+    );
+    const fill = b.layers.find((l) => l.id === "change-fill") as { filter?: unknown };
+    expect(fill.filter).toEqual([
+      "all",
+      periodExpression("period", "2030"),
+      ["all", [">", ["get", "change_pct"], 0], ["all", ["==", ["get", "scenario"], "low"]]],
+    ]);
+  });
 
   it("draws the fill and outline with both the layer filter and the scenario filter", () => {
     const b = buildVectorBundle({ ...base, filter: { column: "change_pct", op: "gt", value: 0 }, extraFilter: extra }, scenarioTiles, true);

@@ -4,6 +4,7 @@ import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
 import { useGeoClient } from "./provider";
+import { PERIODS_BRIEF_DETAIL, parsePeriods, type PeriodSet } from "./periods";
 import { datasetRowsSql, queryKey } from "./sql";
 import { tileJsonQuery, type RasterTileJsonParams, type TileJson } from "./tilejson";
 
@@ -60,6 +61,17 @@ export function useTileJson(id: string | null | undefined, params?: RasterTileJs
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|tilejson|${id}|${tileJsonQuery(params)}`, () =>
     client.getTileJson(id as string, params),
+  );
+}
+
+/**
+ * The periods of a dataset, read once from its brief (the client caches the brief per dataset).
+ * Throws a GeoError into the state when the brief has no periods in a known shape.
+ */
+export function usePeriods(id: string | null | undefined): AsyncState<PeriodSet> {
+  const client = useGeoClient();
+  return useAsync(!!id, `${client.endpoint}|periods|${id}`, async () =>
+    parsePeriods(await client.getBrief(id as string, PERIODS_BRIEF_DETAIL)),
   );
 }
 

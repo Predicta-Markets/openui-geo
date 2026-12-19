@@ -1,0 +1,5 @@
+# Trivy ignores for the geo-server image. One entry per CVE, each with a reason and a review date:
+#   CVE-YYYY-NNNNN  reason: <why it is accepted>  review: YYYY-MM-DD
+# Nothing else is ignored. A CRITICAL that has a fix is cleared by bumping the base digest in server/Dockerfile,
+# never by an entry here. Every ignored or unfixed CRITICAL is listed in the pull request next to the report.
+# No entries yet: the CI `docker` job's Trivy report decides.

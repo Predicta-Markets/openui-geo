@@ -1,0 +1,29 @@
+# Build context for server/Dockerfile (the context is the repository root). BuildKit reads this file
+# because it sits next to the Dockerfile; the root has no .dockerignore, so other builds are unchanged.
+# Keep secrets, git metadata and build output out of every layer.
+
+# Secrets and local settings: never copy an env file into an image.
+**/.env
+**/.env.*
+
+# Git and repository metadata, Arya run files and the other packages.
+.git
+.github
+.arya
+.tasks
+docs
+packages
+examples
+
+# Build output and local caches.
+server/target
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+
+# Test data: only the sample raster the image bakes in.
+testdata/*
+!testdata/rainfall_sample.tif

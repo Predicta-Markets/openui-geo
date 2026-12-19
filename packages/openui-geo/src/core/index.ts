@@ -7,6 +7,7 @@ export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
 export {
   useDataset,
   useLayerData,
+  usePeriods,
   useQuery,
   useRows,
   usePointQuery,
@@ -31,6 +32,8 @@ export { ScenarioControl, DEFAULT_SCENARIO, type ScenarioControlProps } from "./
 export { scenarioFilter, type ScenarioSelection, type ScenarioFilter } from "./scenario-source";
 export { MapLegend, type MapLegendProps } from "./MapLegend";
 export { LayerControl, layerName, type LayerControlProps } from "./LayerControl";
+export { TimeSlider, type TimeSliderProps } from "./TimeSlider";
+export { parsePeriods, stepPeriods, type PeriodSet, type PeriodOption, type PeriodStep, type PeriodKind } from "./periods";
 export type { ScaleKind, Scale } from "./scale";
 export { BASEMAP_NAMES, BASEMAP_STYLES, resolveBasemap, type BasemapName } from "./basemaps";
 export { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
@@ -41,6 +44,7 @@ export {
   useLayerMeta,
   useScenario,
   useLayerStatuses,
+  usePeriod,
   useRegisterLayer,
   useReportLayerStatus,
   type LayerStatus,
