@@ -36,6 +36,12 @@ pub async fn serve(config: Config) -> Result<(), String> {
         );
     };
     geo_query::duck::check_extension(std::path::Path::new(dir))?;
+    // h3 is soft: the server starts without it, and only HexLayer's h3_* queries fail.
+    if !geo_query::duck::h3_available(std::path::Path::new(dir)) {
+        tracing::warn!(
+            "DuckDB h3 extension not loaded; HexLayer aggregation will fail (see .arya/Dockerfile)"
+        );
+    }
     let pool = db::connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot connect to the database: {e}"))?;

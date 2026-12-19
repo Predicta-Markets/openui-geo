@@ -18,7 +18,7 @@ use crate::error::QueryError;
 /// Limits and the extension directory for one engine.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Directory holding the pre-installed `spatial` extension (`GEO_DUCKDB_EXTENSION_DIR`).
+    /// Directory holding the pre-installed `spatial` and `h3` extensions (`GEO_DUCKDB_EXTENSION_DIR`).
     pub extension_dir: PathBuf,
     pub timeout_ms: u64,
     pub max_rows: u32,
@@ -51,6 +51,9 @@ fn engine(e: impl std::fmt::Display) -> QueryError {
     QueryError::Engine(format!("{e}"))
 }
 
+/// Shown instead of DuckDB's "function does not exist" when the h3 extension did not load.
+const H3_NOT_LOADED: &str = "h3 extension not loaded; see .arya/Dockerfile";
+
 fn lit(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
@@ -80,12 +83,16 @@ fn local_path(d: &Dataset) -> Result<PathBuf, QueryError> {
     })
 }
 
-fn open(opts: &Options) -> Result<Connection, QueryError> {
+/// A new in-memory engine with `spatial` loaded (required) and `h3` (soft). Returns whether h3 loaded.
+///
+/// Only the LOADs need community extensions allowed. The server never runs INSTALL. The flag is
+/// switched off again before anything else runs, so the lock in `prepare` leaves it off.
+fn open(opts: &Options) -> Result<(Connection, bool), QueryError> {
     let dir = opts.extension_dir.to_string_lossy().to_string();
     let config = Config::default()
         .enable_autoload_extension(false)
         .and_then(|c| c.with("autoinstall_known_extensions", "false"))
-        .and_then(|c| c.with("allow_community_extensions", "false"))
+        .and_then(|c| c.with("allow_community_extensions", "true"))
         .and_then(|c| c.with("extension_directory", &dir))
         .map_err(engine)?;
     let conn = Connection::open_in_memory_with_flags(config).map_err(engine)?;
@@ -94,7 +101,12 @@ fn open(opts: &Options) -> Result<Connection, QueryError> {
             "spatial extension not found in GEO_DUCKDB_EXTENSION_DIR ({dir}); see .arya/Dockerfile ({e})"
         ))
     })?;
-    Ok(conn)
+    // h3 is a community extension and a soft dependency: without it only h3_* queries fail
+    // (see `with_h3_hint`), and every other query and the start-up still work.
+    let h3 = conn.execute_batch("LOAD h3;").is_ok();
+    conn.execute_batch("SET allow_community_extensions = false;")
+        .map_err(engine)?;
+    Ok((conn, h3))
 }
 
 /// Fail early (at start-up) when the spatial extension cannot be loaded.
@@ -107,14 +119,34 @@ pub fn check_extension(extension_dir: &Path) -> Result<(), String> {
     open(&opts).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Whether the h3 extension loads from `extension_dir`. Start-up uses it to log a warning.
+pub fn h3_available(extension_dir: &Path) -> bool {
+    let opts = Options {
+        extension_dir: extension_dir.to_path_buf(),
+        timeout_ms: 1000,
+        max_rows: 1,
+    };
+    open(&opts).map(|(_, h3)| h3).unwrap_or(false)
+}
+
+/// When h3 is not loaded and the engine reports a missing h3 function, say so plainly.
+fn with_h3_hint(e: QueryError, h3_loaded: bool) -> QueryError {
+    match e {
+        QueryError::Engine(msg) if !h3_loaded && msg.to_ascii_lowercase().contains("h3_") => {
+            QueryError::Engine(H3_NOT_LOADED.to_string())
+        }
+        other => other,
+    }
+}
+
 /// Views over the dataset files, then the lock. `also_allow` lists extra paths a trusted
 /// caller (materialize) may write to.
 fn prepare(
     opts: &Options,
     datasets: &[Dataset],
     also_allow: &[PathBuf],
-) -> Result<Connection, QueryError> {
-    let conn = open(opts)?;
+) -> Result<(Connection, bool), QueryError> {
+    let (conn, h3) = open(opts)?;
     let mut allowed: Vec<String> = Vec::new();
     for d in datasets {
         let p = local_path(d)?;
@@ -140,7 +172,7 @@ fn prepare(
         "SET allowed_paths = [{list}]; SET enable_external_access = false; SET lock_configuration = true;"
     ))
     .map_err(engine)?;
-    Ok(conn)
+    Ok((conn, h3))
 }
 
 fn describe(conn: &Connection, sql: &str) -> Result<Vec<(String, String)>, QueryError> {
@@ -255,8 +287,8 @@ pub async fn run(
     let opts = opts.clone();
     let t = opts.timeout_ms;
     with_deadline(t, move || {
-        let conn = prepare(&opts, &datasets, &[])?;
-        execute(conn, &opts, &sql)
+        let (conn, h3) = prepare(&opts, &datasets, &[])?;
+        execute(conn, &opts, &sql).map_err(|e| with_h3_hint(e, h3))
     })
     .await
 }
@@ -293,7 +325,7 @@ pub async fn materialize(
             ));
         }
         // A separate connection from any query: it may write to this one path only.
-        let conn = prepare(&opts, &datasets, std::slice::from_ref(&path))?;
+        let (conn, h3) = prepare(&opts, &datasets, std::slice::from_ref(&path))?;
         let timed_out = Arc::new(AtomicBool::new(false));
         let handle = conn.interrupt_handle();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -306,7 +338,8 @@ pub async fn materialize(
             }
         });
         let result = (|| {
-            let columns = geometry_columns(&conn, &sql)?
+            let columns = geometry_columns(&conn, &sql)
+                .map_err(|e| with_h3_hint(e, h3))?
                 .into_iter()
                 .map(|(n, g)| {
                     (
@@ -328,7 +361,7 @@ pub async fn materialize(
                     [],
                     |r| r.get(0),
                 )
-                .map_err(engine)?;
+                .map_err(|e| with_h3_hint(engine(e), h3))?;
             Ok(Materialized {
                 path: path.clone(),
                 rows,
@@ -352,6 +385,6 @@ pub async fn materialize(
 /// Execute `sql` exactly as given on a locked connection, with no guard and no wrapper.
 /// For tests that prove the engine's own lock holds when the guard is bypassed.
 pub fn probe(opts: &Options, datasets: &[Dataset], sql: &str) -> Result<(), QueryError> {
-    let conn = prepare(opts, datasets, &[])?;
+    let (conn, _) = prepare(opts, datasets, &[])?;
     conn.execute_batch(sql).map_err(engine)
 }

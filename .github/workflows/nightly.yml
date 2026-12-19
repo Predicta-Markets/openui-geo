@@ -85,14 +85,14 @@ jobs:
         run: |
           ogrinfo --formats | grep -q 'Parquet -vector-'
           ogrinfo --formats | grep -q 'PMTiles -vector-'
-      # geo-query only ever LOADs DuckDB's spatial extension (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
+      # geo-query only ever LOADs DuckDB's spatial and h3 extensions (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
       # the Arya image bakes it in (.arya/Dockerfile). Same DuckDB version as the duckdb crate (v2.0.1).
       - name: DuckDB spatial extension and the S3 bucket
         run: |
           dir="$RUNNER_TEMP/duckdb-extensions"
           python3 -m venv "$RUNNER_TEMP/ci-venv"
           "$RUNNER_TEMP/ci-venv/bin/pip" install -q duckdb==2.0.1 boto3
-          "$RUNNER_TEMP/ci-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
+          "$RUNNER_TEMP/ci-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial'); c.execute('INSTALL h3 FROM community')" "$dir"
           echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/ci-venv/bin/python" - <<'PY'
           import os, time
