@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
 import {
+  ContractVersionNotice,
   FeatureTable,
   GeoAnswer,
   GeoMap,
@@ -58,6 +59,17 @@ const pointsFetch: typeof fetch = async (input, init) => {
 };
 
 const neverFetch: typeof fetch = () => new Promise<Response>(() => {});
+
+/**
+ * The version-mismatch scene: /v1/version answers a contract this package does not expect. Its own
+ * fetch, so the shared mockFetch (and every other scene) stays matching and shows no notice.
+ */
+const versionMismatchFetch: typeof fetch = async (input, init) => {
+  if (String(input).endsWith("/v1/version")) {
+    return json(200, { version: "9.0.0", git_sha: "qa", contract_version: "9.0" });
+  }
+  return mockFetch(input, init);
+};
 
 /** A TileJSON file from testdata/, as a response. */
 const tileJsonFile = async (file: string) =>
@@ -117,6 +129,19 @@ function App() {
   const view = params.get("view");
   if (view === "tiles") return <TileView />;
   const loading = state === "loading";
+
+  if (view === "version-mismatch") {
+    return (
+      <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={versionMismatchFetch}>
+          <ContractVersionNotice />
+          <GeoMap basemap="minimal" height={420}>
+            <TestLayer id="a" component="VectorLayer" dataset="ok" />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
 
   if (view === "table") {
     return (

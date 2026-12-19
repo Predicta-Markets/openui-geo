@@ -3,7 +3,9 @@ export * from "./api-types";
 export { GeoError, readableError, QUERY_ERROR_MESSAGES } from "./errors";
 export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
-export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
+export { GeoProvider, useGeoClient, useContractMismatch, type GeoProviderProps, type ContractMismatch } from "./provider";
+export { ContractVersionNotice } from "./ContractVersionNotice";
+export { CONTRACT_VERSION, checkContractVersion, type ContractVersionCheck } from "./version";
 export {
   useDataset,
   useLayerData,
