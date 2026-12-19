@@ -71,6 +71,9 @@ const fixture = (name: string) => {
 const jsonError = (code: string, message: string) =>
   new Response(JSON.stringify({ error: { code, message } }), { status: 400, headers: { "content-type": "application/json" } });
 
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 /** Mount a map with one PointLayer. Returns the host and a root to unmount. */
 async function mount(node: ReturnType<typeof createElement>, fetchImpl: typeof fetch) {
   const host = document.createElement("div");
@@ -92,7 +95,7 @@ describe("PointLayer", () => {
     await mount(createElement(PointLayer, { id: "p", dataset: "ds_stages_sample", radiusBy: "registrations" }), f as never);
     await vi.waitFor(() => expect(layer()?.props.data.length).toBe(500));
     expect(layer()!.props.data.attributes.getPosition!.value).toBeInstanceOf(Float32Array);
-    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    const body = JSON.parse((dataCalls(f)[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body).toEqual({ sql: "SELECT * FROM ds_stages_sample", datasets: ["ds_stages_sample"], format: "arrow" });
   });
 
@@ -101,7 +104,7 @@ describe("PointLayer", () => {
     const f = vi.fn(async () => fixture("stages_sample_where_registrations_gt_100.arrow"));
     await mount(createElement(PointLayer, { id: "p", query: sql }), f as never);
     await vi.waitFor(() => expect(layer()?.props.data.length).toBe(365));
-    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    const body = JSON.parse((dataCalls(f)[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body).toEqual({ sql, format: "arrow" });
   });
 
@@ -157,7 +160,7 @@ describe("PointLayer", () => {
     expect(Math.min(...after)).toBeGreaterThanOrEqual(40);
     expect(after).not.toEqual(before);
     expect(layer()!.props.pickable).toBe(true);
-    expect(f).toHaveBeenCalledTimes(1);
+    expect(dataCalls(f)).toHaveLength(1);
   });
 
   it("reports loading, then a server error inline", async () => {
@@ -170,7 +173,7 @@ describe("PointLayer", () => {
     const f = vi.fn(async () => fixture("stages_sample.arrow"));
     const { host } = await mount(createElement(PointLayer, { id: "p", dataset: "wards" }), f as never);
     await vi.waitFor(() => expect(host.textContent).toContain("is not a dataset ID"));
-    expect(f).not.toHaveBeenCalled();
+    expect(dataCalls(f)).toHaveLength(0);
   });
 
   it("draws under the basemap labels with beforeLabels, and on top without it", async () => {
