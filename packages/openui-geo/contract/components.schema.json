@@ -186,6 +186,93 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "autoplay": {
+                      "description": "Start playing on load, stepping to the last period. Default false. Autoplay is off when reduced motion is requested.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "dataset": {
+                      "description": "The dataset ID to step through: a projection (proj_) or any dataset with a period column. Never coordinates.",
+                      "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                      "type": "string"
+                    },
+                    "initial": {
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                              "type": "string"
+                            },
+                            {
+                              "maximum": 9999,
+                              "minimum": 1000,
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The period to start on, as a year (2024) or an ISO date. Default: the last period."
+                    },
+                    "periodField": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The column the layers' tiles carry the period in. Default period."
+                    },
+                    "step": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "year",
+                            "month"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How far one step goes: year or month. For periods that are years, each step is one period, so month means the same as year. Default year."
+                    }
+                  },
+                  "required": [
+                    "dataset"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "defaultValue": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The scenario the map starts on: low, baseline, high or a named scenario. Default baseline."
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "beforeLabels": {
                       "description": "Draw under the basemap's place labels. Default false.",
                       "type": [
@@ -1099,6 +1186,406 @@
           "dataset",
           "colormap",
           "range"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Compares two views of the same or different datasets on one map: swipe with a draggable divider, or two maps side by side with a shared view. Each side is a dataset ID with a scenario (low, baseline, high or a named one) or a period (a year or date). Switching is local: it never calls the model and never registers a dataset. Top level: not inside a GeoMap.",
+      "name": "ScenarioCompare",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "basemap": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark",
+                  "streets",
+                  "minimal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Named basemap style"
+          },
+          "breaks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Class boundaries, ascending, both outer ends included. Use breaks or classes, not both"
+          },
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "maxLength": 60,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Categories in colour order, for a categorical scale"
+          },
+          "center": {
+            "anyOf": [
+              {
+                "items": false,
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 180,
+                    "minimum": -180,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 90,
+                    "minimum": -90,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shared view centre as [longitude, latitude]"
+          },
+          "classes": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "maximum": 5,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "min": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "count",
+                  "min",
+                  "max"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Equal-width classes: count, min and max (diverging: count 2 or 4, min = -max)"
+          },
+          "colorBy": {
+            "description": "Column to colour by, the same on both sides",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column shown on each area in the tooltip"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "left": {
+                    "anyOf": [
+                      {
+                        "maxLength": 60,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "right": {
+                    "anyOf": [
+                      {
+                        "maxLength": 60,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Captions for the two sides. Default: the scenario name, else the period, else the dataset name"
+          },
+          "left": {
+            "additionalProperties": false,
+            "description": "The left side: a dataset and the scenario or period it shows",
+            "properties": {
+              "dataset": {
+                "description": "Dataset ID. A side may use the same dataset as the other side, or a different one.",
+                "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                "type": "string"
+              },
+              "period": {
+                "anyOf": [
+                  {
+                    "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Period to show: a four-digit year or an ISO date"
+              },
+              "scenario": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Scenario to show: low, baseline, high or a named scenario"
+              }
+            },
+            "required": [
+              "dataset"
+            ],
+            "type": "object"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "swipe",
+                  "split"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "swipe: one map with a draggable divider. split: two maps side by side. Default swipe; users can switch"
+          },
+          "right": {
+            "additionalProperties": false,
+            "description": "The right side: a dataset and the scenario or period it shows",
+            "properties": {
+              "dataset": {
+                "description": "Dataset ID. A side may use the same dataset as the other side, or a different one.",
+                "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                "type": "string"
+              },
+              "period": {
+                "anyOf": [
+                  {
+                    "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Period to show: a four-digit year or an ISO date"
+              },
+              "scenario": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Scenario to show: low, baseline, high or a named scenario"
+              }
+            },
+            "required": [
+              "dataset"
+            ],
+            "type": "object"
+          },
+          "scale": {
+            "description": "Colour scale, shared by both sides so they compare on one scale",
+            "enum": [
+              "sequential",
+              "diverging",
+              "categorical"
+            ],
+            "type": "string"
+          },
+          "zoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shared initial zoom, 0 to 22"
+          }
+        },
+        "required": [
+          "left",
+          "right",
+          "colorBy",
+          "scale"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "A Low / Baseline / High switch placed inside a GeoMap. Projection layers on the map redraw for the scenario the user picks. Works locally in the browser and never calls the model. Place it inside a GeoMap, not on its own.",
+      "name": "ScenarioControl",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "defaultValue": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scenario the map starts on: low, baseline, high or a named scenario. Default baseline."
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "description": "A slider on the map that steps through a dataset's periods (years, or ISO dates) and sets the period on every layer bound to that dataset. Observed periods are solid and projected ones dashed. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
+      "name": "TimeSlider",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "autoplay": {
+            "description": "Start playing on load, stepping to the last period. Default false. Autoplay is off when reduced motion is requested.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dataset": {
+            "description": "The dataset ID to step through: a projection (proj_) or any dataset with a period column. Never coordinates.",
+            "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "initial": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "pattern": "^(\\d{4}|\\d{4}-\\d{2}-\\d{2})$",
+                    "type": "string"
+                  },
+                  {
+                    "maximum": 9999,
+                    "minimum": 1000,
+                    "type": "integer"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period to start on, as a year (2024) or an ISO date. Default: the last period."
+          },
+          "periodField": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The column the layers' tiles carry the period in. Default period."
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "year",
+                  "month"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far one step goes: year or month. For periods that are years, each step is one period, so month means the same as year. Default year."
+          }
+        },
+        "required": [
+          "dataset"
         ],
         "type": "object"
       }

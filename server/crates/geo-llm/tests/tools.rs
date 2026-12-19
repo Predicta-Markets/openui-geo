@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use geo_llm::tools::{Format, render, render_one, specs};
+use geo_llm::tools::{Format, SPATIAL_JOIN, render, render_one, spatial_join_parameters, specs};
 use serde_json::{Value, json};
 
 /// The subset of JSON Schema the fixture uses: const, enum, type, required, properties,
@@ -102,7 +102,7 @@ fn openai_tools_validate_against_the_function_calling_fixture() {
     let schema = fixture();
     let tools = render(Format::OpenAi);
     let list = tools.as_array().unwrap();
-    assert_eq!(list.len(), 6);
+    assert_eq!(list.len(), 7);
     for (i, tool) in list.iter().enumerate() {
         let mut errors = Vec::new();
         validate(&schema, tool, &format!("tools[{i}]"), &mut errors);
@@ -141,7 +141,8 @@ fn tools_are_sorted_and_stable() {
             "match_geography",
             "raster_stats",
             "register_projection",
-            "run_sql"
+            "run_sql",
+            "spatial_join"
         ]
     );
     assert_eq!(render(Format::Mcp), render(Format::Mcp));
@@ -184,4 +185,20 @@ fn the_checker_rejects_a_bad_tool() {
         errors.iter().any(|e| e.contains("does not match")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn spatial_join_takes_ids_only() {
+    let p = spatial_join_parameters();
+    let mut keys: Vec<&String> = p["properties"].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["aggregates", "points", "target"]);
+    assert_eq!(p["required"], json!(["points", "target"]));
+    assert_eq!(p["properties"]["points"]["type"], "string");
+    assert_eq!(p["properties"]["target"]["type"], "string");
+    let spec = specs()
+        .into_iter()
+        .find(|s| s.name == SPATIAL_JOIN)
+        .unwrap();
+    assert_eq!(spec.parameters, p);
 }

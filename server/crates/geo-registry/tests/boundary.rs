@@ -31,6 +31,7 @@ fn spec(code_field: &str, vintage: &str, level: &str) -> BoundarySpec {
         min_zoom: None,
         max_zoom: None,
         repaired_count: 0,
+        geometry_location: None,
     }
 }
 

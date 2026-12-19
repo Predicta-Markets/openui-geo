@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { filterExpression, highlightFilter, NO_MATCH } from "./filter";
+import { filterExpression, highlightFilter, NO_MATCH, periodExpression, withPeriod } from "./filter";
+
+/** Evaluates the few expression forms the period filter uses, the way MapLibre does for a feature. */
+function matches(expr: unknown, props: Record<string, unknown>): boolean {
+  const ev = (e: unknown): unknown => {
+    if (!Array.isArray(e)) return e;
+    const [op, ...args] = e as [string, ...unknown[]];
+    if (op === "get") return props[args[0] as string];
+    if (op === "to-string") {
+      const v = ev(args[0]);
+      return v === undefined || v === null ? "" : String(v);
+    }
+    if (op === "==") return ev(args[0]) === ev(args[1]);
+    if (op === ">") return (ev(args[0]) as number) > (ev(args[1]) as number);
+    if (op === "all") return args.every((a) => ev(a) === true);
+    throw new Error(`unsupported op ${op}`);
+  };
+  return ev(expr) === true;
+}
 
 describe("filterExpression", () => {
   it.each([
@@ -57,5 +75,46 @@ describe("highlightFilter", () => {
   it("matches the hovered pcode, or nothing", () => {
     expect(highlightFilter("KE001")).toEqual(["==", ["get", "pcode"], "KE001"]);
     expect(highlightFilter(undefined)).toBe(NO_MATCH);
+  });
+});
+
+describe("periodExpression", () => {
+  it("matches the canonical year whether the tile stores a number or a string", () => {
+    const expr = periodExpression("period", "2019");
+    expect(matches(expr, { period: 2019 })).toBe(true);
+    expect(matches(expr, { period: "2019" })).toBe(true);
+    expect(matches(expr, { period: 2020 })).toBe(false);
+  });
+
+  it("matches an ISO date stored as a string as it is", () => {
+    const expr = periodExpression("period", "2019-01-01");
+    expect(matches(expr, { period: "2019-01-01" })).toBe(true);
+    expect(matches(expr, { period: "2019-02-01" })).toBe(false);
+  });
+
+  it("uses the field the period names, not a fixed column", () => {
+    expect(periodExpression("year", "2019")).toEqual(["==", ["to-string", ["get", "year"]], "2019"]);
+  });
+});
+
+describe("withPeriod", () => {
+  const period = { field: "period", value: "2019" };
+  const condition = [">", ["get", "pop"], 100];
+
+  it("returns the filter unchanged when no period is set", () => {
+    expect(withPeriod(undefined, condition)).toBe(condition);
+    expect(withPeriod(undefined, undefined)).toBeUndefined();
+  });
+
+  it("returns the period alone when the model sets no filter", () => {
+    expect(withPeriod(period, undefined)).toEqual(periodExpression("period", "2019"));
+  });
+
+  it("keeps the model's filter and requires both", () => {
+    const expr = withPeriod(period, condition)!;
+    expect(expr[0]).toBe("all");
+    expect(matches(expr, { period: 2019, pop: 150 })).toBe(true);
+    expect(matches(expr, { period: 2019, pop: 50 })).toBe(false);
+    expect(matches(expr, { period: 2020, pop: 150 })).toBe(false);
   });
 });

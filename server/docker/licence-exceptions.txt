@@ -1,0 +1,11 @@
+# Licences the image accepts beyond MIT, BSD, Apache-2.0 and ISC. Each line: LICENCE-ID and a reason.
+# An exception applies to every package whose licence expression it satisfies, so review new ones here.
+# All of these come in transitively through dependencies already on main (Cargo.lock and the sidecar
+# venv are unchanged by OUG-35), so the gate records them rather than blocking the image.
+Unicode-3.0 ICU and Unicode data tables, a permissive licence. Rust: icu_*, url/idna's unicode-* crates, yoke, zerovec. Transitive via url.
+Zlib zlib-style permissive licence. Rust: foldhash, zlib-rs. Python: numpy's bundled code. Transitive.
+CC0-1.0 public-domain dedication. Rust: tiny-keccak. Python: numpy's bundled code. Transitive.
+0BSD permissive licence with no conditions. Python: numpy (via titiler and rasterio). Transitive.
+CDLA-Permissive-2.0 data licence for the Mozilla root certificate list in webpki-roots (certificates are data, not code). Transitive via reqwest with rustls.
+MPL-2.0 weak, file-level copyleft. Python: certifi, the CA bundle, used unmodified, transitive via httpx. NEEDS OWNER DECISION: outside the list in CLAUDE.md.
+PSF-2.0 Python Software Foundation licence, permissive. Python: typing_extensions (transitive via pydantic and fastapi). NEEDS OWNER DECISION: outside the list in CLAUDE.md.

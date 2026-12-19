@@ -37,3 +37,25 @@ export const NO_MATCH: unknown[] = ["==", 1, 0];
 export function highlightFilter(pcode: string | number | undefined): unknown[] {
   return pcode === undefined ? NO_MATCH : ["==", ["get", "pcode"], pcode];
 }
+
+/** A selected period: the column the tiles carry the period in, and its canonical value. */
+export interface PeriodSelection {
+  field: string;
+  value: string;
+}
+
+/**
+ * The features whose period column equals the selected period. `to-string` makes a year stored
+ * as an integer or a string match the canonical "2019", and an ISO date stored as a string match
+ * as it is. MVT has no date type, so the tile value is always a number or a string.
+ */
+export function periodExpression(field: string, value: string): unknown[] {
+  return ["==", ["to-string", ["get", field]], value];
+}
+
+/** Joins a period condition with another filter. With no period, the filter is unchanged. */
+export function withPeriod(period: PeriodSelection | undefined, filter: unknown[] | undefined): unknown[] | undefined {
+  if (!period) return filter;
+  const p = periodExpression(period.field, period.value);
+  return filter ? ["all", p, filter] : p;
+}

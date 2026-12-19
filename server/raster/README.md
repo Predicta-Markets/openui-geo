@@ -98,9 +98,8 @@ That runs ruff, `mypy src` (strict, no overrides needed) and pytest on `testdata
 
 ## Deployment notes
 
-- The image card (OUG-35) owns the Dockerfile. Its `CMD` must call `python -m geo_raster`. A `CMD`
-  that binds `0.0.0.0` would expose the sidecar.
-- The `raster` service in `docker-compose.yml` runs this as a separate container with port 8081
-  published to the host and `GEO_RASTER_URL=http://raster:8081` on geo-server. That contradicts the
-  127.0.0.1, same-image design. It is not changed by OUG-18; it has to be folded into the geo-server
-  image or dropped in OUG-35. Listed under Follow-ups in the PR.
+- The sidecar ships inside the geo-server image (`server/Dockerfile`). The entrypoint
+  (`server/docker/entrypoint.sh`) starts it with `GEO_RASTER_HOST=127.0.0.1` and `GEO_RASTER_PORT=8081`,
+  forced, so an env file cannot widen it, and geo-server reaches it at `http://127.0.0.1:8081`.
+- Nothing publishes 8081. The compose file has no `raster` service; only geo-server's 8080 is published.
+- Do not run the sidecar with `0.0.0.0` in any image or service: it would expose it.

@@ -24,6 +24,8 @@ use crate::geographies;
 use crate::jobs;
 use crate::llm;
 use crate::openapi::ApiDoc;
+use crate::projection_source::ProjectionSource;
+use crate::projections;
 use crate::raster;
 use crate::telemetry;
 use crate::tiles;
@@ -36,6 +38,8 @@ pub struct AppState {
     pub pg: HashMap<String, PgPool>,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Fetches projection files by URL.
+    pub projections: Arc<dyn ProjectionSource>,
     /// Opened tile sources.
     pub tiles: Arc<geo_tiles::SourceCache>,
 }
@@ -155,6 +159,7 @@ fn route_table(
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/projections", post(projections::register)),
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
         ("/v1/tiles/{id}", get(tiles::tilejson)),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
@@ -168,6 +173,10 @@ fn route_table(
             get(boundaries::list)
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
+        (
+            "/v1/geographies/spatial-join",
+            post(geographies::spatial_join),
         ),
         ("/v1/geographies/match", post(geographies::create)),
         (

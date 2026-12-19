@@ -110,7 +110,7 @@ pub(crate) fn rfc3339_in_days(days: u32) -> String {
     )
 }
 
-fn internal(e: geo_registry::RegistryError) -> ApiError {
+pub(crate) fn internal(e: geo_registry::RegistryError) -> ApiError {
     tracing::error!(error = %e, "registry error");
     ApiError::internal()
 }

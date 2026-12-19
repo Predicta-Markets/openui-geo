@@ -197,9 +197,65 @@ projections. Not available yet: the call answers 501.",
                 "additionalProperties": false
             }),
         },
+        ToolSpec {
+            name: SPATIAL_JOIN,
+            description: "Assign each point of a dataset to one area of a boundary and count or \
+aggregate the points per area. The result is a table dataset keyed by the boundary's code, which a \
+map can use directly. Points must be a file dataset in EPSG:4326. A point on a shared edge counts \
+once, in the lower-coded area. Points outside every area are reported in the summary, not dropped.",
+            parameters: spatial_join_parameters(),
+        },
     ];
     v.sort_by(|a, b| a.name.cmp(b.name));
     v
+}
+
+/// The spatial join tool's name.
+pub const SPATIAL_JOIN: &str = "spatial_join";
+
+/// The aggregate functions `spatial_join` accepts. Kept in step with `geo_query::join::AggFn` by
+/// a test in geo-server.
+pub const AGGREGATE_FUNCTIONS: [&str; 4] = ["count", "sum", "mean", "max"];
+
+/// The JSON Schema of the `spatial_join` arguments. It mirrors the body of
+/// `POST /v1/geographies/spatial-join`; a test in geo-server checks that the two match. The model
+/// names datasets and boundaries by ID only, never geometry or rows.
+pub fn spatial_join_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "points": {
+                "type": "string",
+                "description": "The ID of a points dataset, for example ds_stages_2026"
+            },
+            "target": {
+                "type": "string",
+                "description": "The ID of a boundary, for example bnd_ke_adm3_2022"
+            },
+            "aggregates": {
+                "type": "array",
+                "description": "What to aggregate per area. Leave empty for a point count only.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "column": {
+                            "type": "string",
+                            "description": "A column of the points dataset"
+                        },
+                        "fn": {
+                            "type": "string",
+                            "enum": AGGREGATE_FUNCTIONS,
+                            "description": "count counts non-null values; sum, mean and max need a numeric column"
+                        }
+                    },
+                    "required": ["column", "fn"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["points", "target"],
+        "additionalProperties": false
+    })
 }
 
 /// One tool in the given format.

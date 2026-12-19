@@ -210,6 +210,7 @@ async fn env() -> Env {
             min_zoom: None,
             max_zoom: None,
             repaired_count: 0,
+            geometry_location: None,
         },
     };
     let codes = vec![CodeRow {
