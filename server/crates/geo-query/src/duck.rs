@@ -52,7 +52,7 @@ fn engine(e: impl std::fmt::Display) -> QueryError {
 }
 
 /// Shown instead of DuckDB's "function does not exist" when the h3 extension did not load.
-const H3_NOT_LOADED: &str = "h3 extension not loaded; see .arya/Dockerfile";
+const H3_NOT_LOADED: &str = "h3 extension not loaded from GEO_DUCKDB_EXTENSION_DIR; install it there as server/Dockerfile does";
 
 fn lit(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))

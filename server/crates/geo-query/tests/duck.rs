@@ -365,7 +365,7 @@ async fn missing_h3_is_a_soft_failure_with_a_clear_message() {
         .unwrap_err();
     assert_eq!(
         e,
-        QueryError::Engine("h3 extension not loaded; see .arya/Dockerfile".into())
+        QueryError::Engine("h3 extension not loaded from GEO_DUCKDB_EXTENSION_DIR; install it there as server/Dockerfile does".into())
     );
     let _ = std::fs::remove_dir_all(dir);
 }

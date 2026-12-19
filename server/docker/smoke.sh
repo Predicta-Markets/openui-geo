@@ -170,6 +170,11 @@ fetch query "http://$app:8080/v1/query" "$token" \
   '{"sql":"SELECT count(*) AS n, min(ST_Area(geometry)) >= 0 AS areas FROM ds_smoke_wards","format":"json"}'
 [ "$STATUS" = 200 ] || die "/v1/query returned $STATUS: $(cat "$work/query.body")"
 
+step "guarded query path: the h3 extension HexLayer aggregates with"
+fetch hexquery "http://$app:8080/v1/query" "$token" \
+  '{"sql":"SELECT h3_h3_to_string(h3_latlng_to_cell(ST_Y(ST_Centroid(geometry)), ST_X(ST_Centroid(geometry)), 8)) AS h3, count(*) AS n FROM ds_smoke_wards GROUP BY 1","format":"json"}'
+[ "$STATUS" = 200 ] || die "h3 query returned $STATUS: $(cat "$work/hexquery.body")"
+
 step "runs as a non-root user"
 uid="$(docker exec "$app" id -u)"
 [ "$uid" != 0 ] || die "the container runs as root"
