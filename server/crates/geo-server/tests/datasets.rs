@@ -23,6 +23,7 @@ fn new(id: &str, owner: &str) -> NewDataset {
         source: Source::Duckdb,
         name: "Nairobi wards".into(),
         location: "s3://openui-geo/wards.geoparquet".into(),
+        tiles_path: None,
         geometry_ref: None,
         crs_source: Some("EPSG:4326".into()),
         schema: json!({"columns": [{"name": "pcode", "type": "string"}, {"name": "pop", "type": "bigint", "unit": "people"}]}),

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/geo-server", "crates/geo-registry", "crates/geo-tiles", "crates/geo-query", "crates/geo-llm"]
+members = ["crates/geo-server", "crates/geo-registry", "crates/geo-tiles", "crates/geo-query", "crates/geo-llm", "crates/geo-projection"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,13 +11,13 @@ publish = false
 [workspace.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "tokio", "tracing", "matched-path", "query"] }
 clap = { version = "4", features = ["derive"] }
-reqwest = { version = "0.12", default-features = false }
 rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 form_urlencoded = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util", "process", "time"] }
@@ -27,6 +27,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "5", features = ["axum_extras"] }
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Smaller, faster debug builds: file and line in backtraces for our crates, no debug info for dependencies.
 [profile.dev]

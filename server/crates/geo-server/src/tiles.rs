@@ -8,10 +8,11 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use geo_registry::{Dataset, Kind, Source};
-use geo_tiles::postgis::{self, PostgisTable};
+use geo_tiles::postgis::{self, PostgisFunction, PostgisTable};
 use geo_tiles::{SourceSettings, TileError, TileSource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 
 use crate::access::readable;
 use crate::app::AppState;
@@ -21,6 +22,7 @@ use crate::raster;
 use crate::sign;
 
 const TILE_CACHE_CONTROL: &str = "private, max-age=3600";
+const TILEJSON_CACHE_CONTROL: &str = "private, max-age=60";
 
 fn settings(state: &AppState) -> SourceSettings {
     let c = &state.config;
@@ -34,48 +36,95 @@ fn settings(state: &AppState) -> SourceSettings {
     }
 }
 
-/// Where a dataset's tiles come from.
+/// Where a dataset's tiles come from. PostGIS providers carry the pool they read through: the
+/// app's pool for geo_data datasets, the connection's pool for live sources (OUG-23).
 enum Provider {
     Pmtiles(TileSource),
-    Postgis(PostgisTable, postgis::TableInfo),
+    Postgis(PostgisTable, postgis::TableInfo, PgPool),
+    Function(PostgisFunction, PgPool),
 }
 
 impl Provider {
     fn tilejson(&self, d: &Dataset, tiles: &[String]) -> Value {
-        match self {
-            Provider::Pmtiles(src) => src.tilejson(&d.name, tiles),
-            Provider::Postgis(t, info) => {
-                let mut tj = json!({
-                    "tilejson": "3.0.0",
-                    "name": d.name,
-                    "scheme": "xyz",
-                    "format": "pbf",
-                    "tiles": tiles,
-                    "minzoom": 0,
-                    "maxzoom": 14,
-                    "vector_layers": postgis::vector_layers(t, info),
-                });
-                if let Some(e) = d.extent.as_ref().filter(|e| e.len() == 4) {
-                    tj["bounds"] = json!(e);
-                }
-                tj
-            }
+        let layers = match self {
+            Provider::Pmtiles(src) => return src.tilejson(&d.name, tiles),
+            Provider::Postgis(t, info, _) => postgis::vector_layers(t, info),
+            // A tile function has no table catalog to describe its fields.
+            Provider::Function(..) => json!([]),
+        };
+        let mut tj = json!({
+            "tilejson": "3.0.0",
+            "name": d.name,
+            "scheme": "xyz",
+            "format": "pbf",
+            "tiles": tiles,
+            "minzoom": 0,
+            "maxzoom": 14,
+            "vector_layers": layers,
+        });
+        if let Some(e) = d.extent.as_ref().filter(|e| e.len() == 4) {
+            tj["bounds"] = json!(e);
         }
+        tj
     }
 
     /// Gzip MVT bytes, empty when there is no tile.
-    async fn tile(&self, state: &AppState, z: u8, x: u32, y: u32) -> Result<Vec<u8>, TileError> {
-        match self {
-            Provider::Pmtiles(src) => Ok(src.tile(z, x, y).await?.data),
-            Provider::Postgis(t, info) => {
-                let raw = postgis::tile(&state.pool, t, info, z, x, y).await?;
-                Ok(if raw.is_empty() {
-                    raw
-                } else {
-                    geo_tiles::gzip(&raw)
-                })
-            }
-        }
+    async fn tile(&self, z: u8, x: u32, y: u32) -> Result<Vec<u8>, TileError> {
+        let raw = match self {
+            Provider::Pmtiles(src) => return Ok(src.tile(z, x, y).await?.data),
+            Provider::Postgis(t, info, pool) => postgis::tile(pool, t, info, z, x, y).await?,
+            Provider::Function(f, pool) => postgis::function_tile(pool, f, z, x, y).await?,
+        };
+        Ok(if raw.is_empty() {
+            raw
+        } else {
+            geo_tiles::gzip(&raw)
+        })
+    }
+}
+
+/// The pool a PostGIS dataset is read through: the app's pool for geo_data datasets, the
+/// connection's pool for a live source. A connection removed from the config since registration
+/// answers 503.
+fn pool_for(state: &AppState, d: &Dataset) -> Result<PgPool, ApiError> {
+    match d.connection.as_deref() {
+        None => Ok(state.pool.clone()),
+        Some(name) => state.pg.get(name).cloned().ok_or_else(|| {
+            tracing::error!(id = %d.id, connection = %name, "live source connection is not configured");
+            ApiError::unavailable()
+        }),
+    }
+}
+
+/// Cache age in seconds for a live source (OUG-23): the dataset's `max_age`, else its connection's
+/// default, else 60. `None` for every other dataset, which keeps its existing headers.
+fn live_max_age(state: &AppState, d: &Dataset) -> Option<u32> {
+    let conn = d.connection.as_deref()?;
+    Some(
+        d.max_age
+            .map(|m| m as u32)
+            .or_else(|| {
+                state
+                    .config
+                    .pg_connections
+                    .get(conn)
+                    .and_then(|c| c.max_age)
+            })
+            .unwrap_or(60),
+    )
+}
+
+fn tile_cache(state: &AppState, d: &Dataset) -> String {
+    match live_max_age(state, d) {
+        Some(s) => format!("private, max-age={s}"),
+        None => TILE_CACHE_CONTROL.to_string(),
+    }
+}
+
+fn tilejson_cache(state: &AppState, d: &Dataset) -> String {
+    match live_max_age(state, d) {
+        Some(s) => format!("private, max-age={s}"),
+        None => TILEJSON_CACHE_CONTROL.to_string(),
     }
 }
 
@@ -97,9 +146,14 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
             .map(Provider::Pmtiles)
             .map_err(fail),
         Source::Postgis => {
+            let pool = pool_for(state, d)?;
+            if d.is_postgis_function() {
+                let f = PostgisFunction::parse(&d.location).map_err(fail)?;
+                return Ok(Provider::Function(f, pool));
+            }
             let t = PostgisTable::parse(&d.location, d.geometry_ref.as_ref()).map_err(fail)?;
-            let info = postgis::describe(&state.pool, &t).await.map_err(fail)?;
-            Ok(Provider::Postgis(t, info))
+            let info = postgis::describe(&pool, &t).await.map_err(fail)?;
+            Ok(Provider::Postgis(t, info, pool))
         }
         _ => Err(ApiError::no_tiles()),
     }
@@ -185,13 +239,15 @@ pub async fn tilejson(
     {
         tj["bounds"] = json!(e);
     }
-    Ok(json_response(tj, "private, max-age=60"))
+    Ok(json_response(tj, &tilejson_cache(&state, &d)))
 }
 
-fn json_response(v: Value, cache: &'static str) -> Response {
+fn json_response(v: Value, cache: &str) -> Response {
     let mut res = axum::Json(v).into_response();
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_str(cache).expect("cache header is ASCII"),
+    );
     res
 }
 
@@ -260,8 +316,9 @@ pub async fn tile(
         x.parse().map_err(|_| bad())?,
         y.parse().map_err(|_| bad())?,
     );
+    let cache = tile_cache(&state, &d);
     let src = source_for(&state, &d).await?;
-    let data = src.tile(&state, z, x, y).await.map_err(|e| {
+    let data = src.tile(z, x, y).await.map_err(|e| {
         tracing::error!(id = %id, error = %e, "cannot read tile");
         ApiError::internal()
     })?;
@@ -288,7 +345,7 @@ pub async fn tile(
     );
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(TILE_CACHE_CONTROL),
+        HeaderValue::from_str(&cache).expect("cache header is ASCII"),
     );
     h.insert(header::VARY, HeaderValue::from_static("Authorization"));
     Ok(res)

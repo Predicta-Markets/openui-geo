@@ -1,0 +1,22 @@
+{
+  "_derivation": "Derived once with PostGIS, not with the DuckDB join under test: each stage gets the lowest-coded ward whose polygon covers it (ST_Covers(ward, stage), ties broken by the lower pcode). Stages without a ward would count as outside. Re-derive only if the fixtures change.",
+  "points": "stages_sample.geoparquet",
+  "target": "nairobi_wards_sample.geoparquet",
+  "points_total": 500,
+  "matched": 500,
+  "outside": 0,
+  "per_ward": {
+    "KE047001": 34,
+    "KE047002": 50,
+    "KE047003": 31,
+    "KE047004": 37,
+    "KE047005": 41,
+    "KE047006": 43,
+    "KE047007": 37,
+    "KE047008": 60,
+    "KE047009": 53,
+    "KE047010": 42,
+    "KE047011": 38,
+    "KE047012": 34
+  }
+}

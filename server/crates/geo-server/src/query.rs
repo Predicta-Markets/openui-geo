@@ -84,7 +84,7 @@ pub(crate) fn to_api(e: QueryError, max_rows: u32, timeout_ms: u64) -> ApiError 
 }
 
 /// RFC 3339 UTC timestamp `days` from now.
-fn rfc3339_in_days(days: u32) -> String {
+pub(crate) fn rfc3339_in_days(days: u32) -> String {
     let secs = SystemTime::now()
         .checked_add(Duration::from_secs(days as u64 * 86_400))
         .unwrap_or_else(SystemTime::now)
@@ -110,7 +110,7 @@ fn rfc3339_in_days(days: u32) -> String {
     )
 }
 
-fn internal(e: geo_registry::RegistryError) -> ApiError {
+pub(crate) fn internal(e: geo_registry::RegistryError) -> ApiError {
     tracing::error!(error = %e, "registry error");
     ApiError::internal()
 }
@@ -246,6 +246,12 @@ pub async fn run_guarded(
                 "Dataset {id} cannot be queried with SQL."
             ))));
         }
+        // A tile function (OUG-23) is served as tiles only; it is never queried.
+        if d.is_postgis_function() {
+            return Err(api(QueryError::rejected(
+                "A function dataset is served as tiles, not queried.",
+            )));
+        }
         records.push(d);
     }
     let postgis = records
@@ -257,6 +263,18 @@ pub async fn run_guarded(
             "A query cannot mix file datasets and PostGIS datasets.",
         )));
     }
+    // A query runs on one connection: legacy geo_data datasets (no connection) or one named
+    // live-source connection.
+    let connections: BTreeSet<Option<&str>> = records
+        .iter()
+        .filter(|d| d.source == Source::Postgis)
+        .map(|d| d.connection.as_deref())
+        .collect();
+    if connections.len() > 1 {
+        return Err(api(QueryError::rejected(
+            "A query cannot mix PostGIS connections.",
+        )));
+    }
     let materialize = req.materialize;
     if postgis > 0 && materialize == Some(true) {
         return Err(api(QueryError::rejected(
@@ -265,21 +283,33 @@ pub async fn run_guarded(
     }
 
     if postgis > 0 {
+        // Legacy geo_data datasets run on the app's pool as geo_query_ro; a live source runs on its
+        // connection's pool as that connection's login role.
+        let connection = connections.iter().next().copied().flatten();
+        let (pool, role) = match connection {
+            None => (&state.pool, geo_query::pg::Role::GeoQueryRo),
+            Some(name) => (
+                state.pg.get(name).ok_or_else(ApiError::unavailable)?,
+                geo_query::pg::Role::Login,
+            ),
+        };
         let mut mapping = HashMap::new();
         for d in &records {
             if validated.datasets.contains(&d.id) {
-                mapping.insert(
-                    d.id.clone(),
-                    geo_query::pg::parse_location(&d.location).map_err(api)?,
-                );
+                let loc = match role {
+                    geo_query::pg::Role::GeoQueryRo => geo_query::pg::parse_location(&d.location),
+                    geo_query::pg::Role::Login => geo_query::pg::parse_table(&d.location),
+                };
+                mapping.insert(d.id.clone(), loc.map_err(api)?);
             }
         }
         let out = geo_query::pg::run(
-            &state.pool,
+            pool,
             timeout_ms,
             max_rows,
             validated.clone(),
             &mapping,
+            role,
         )
         .await
         .map_err(api)?;
@@ -360,6 +390,7 @@ async fn materialize_result(
         name: "Query result".into(),
         location: m.path.to_string_lossy().to_string(),
         geometry_ref: None,
+        tiles_path: None,
         crs_source: None,
         schema: json!({ "columns": m.columns.iter().map(|(n, t)| json!({"name": n, "type": t.to_ascii_lowercase()})).collect::<Vec<_>>() }),
         provenance: json!({ "derived_from": ids, "query": validated.sql() }),

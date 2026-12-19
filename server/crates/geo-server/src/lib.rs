@@ -10,9 +10,14 @@ pub mod error;
 pub mod expiry;
 pub mod geographies;
 pub mod geomatch_source;
+pub mod ingest;
+pub mod jobs;
 pub mod llm;
 pub mod mcp;
 pub mod openapi;
+pub mod postgis_sources;
+pub mod projection_source;
+pub mod projections;
 pub mod query;
 pub mod raster;
 pub mod sign;
@@ -44,6 +49,12 @@ pub async fn serve(config: Config) -> Result<(), String> {
         }
         None => Arc::new(geo_registry::LoggingFileStore),
     };
+    // Jobs run in this process, so any job still `running` was lost with the last one.
+    match geo_registry::jobs::fail_interrupted(&pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(count = n, "failed jobs interrupted by a restart"),
+        Err(e) => return Err(format!("cannot clear interrupted jobs: {e}")),
+    }
     // A crash during an earlier registration can leave scratch tables; drop the stale ones first.
     match geo_registry::boundary_ingest::sweep_scratch(&pool).await {
         Ok(dropped) if !dropped.is_empty() => {
@@ -64,10 +75,17 @@ pub async fn serve(config: Config) -> Result<(), String> {
             stopped,
         )
     });
+    let projections = Arc::new(
+        projection_source::HttpSource::new()
+            .map_err(|e| format!("cannot start the HTTP client: {e}"))?,
+    );
+    let pg = postgis_sources::pools(&config)?;
     let app = build_router(AppState {
         config: Arc::new(config),
         pool,
+        pg,
         store,
+        projections,
         tiles: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)

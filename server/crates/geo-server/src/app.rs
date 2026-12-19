@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -17,12 +18,14 @@ use utoipa::{OpenApi, ToSchema};
 use crate::auth::{self, Authenticator};
 use crate::boundaries;
 use crate::config::Config;
-use crate::config::DEFAULT_BOUNDARY_MAX_BYTES;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::geographies;
+use crate::jobs;
 use crate::llm;
 use crate::openapi::ApiDoc;
+use crate::projection_source::ProjectionSource;
+use crate::projections;
 use crate::telemetry;
 use crate::tiles;
 
@@ -30,8 +33,12 @@ use crate::tiles;
 pub struct AppState {
     pub config: Arc<Config>,
     pub pool: PgPool,
+    /// Live PostGIS sources: one pool per configured connection (OUG-23).
+    pub pg: HashMap<String, PgPool>,
     /// Removes stored files of managed datasets on delete and expiry.
     pub store: Arc<dyn geo_registry::FileStore>,
+    /// Fetches projection files by URL.
+    pub projections: Arc<dyn ProjectionSource>,
     /// Opened tile sources.
     pub tiles: Arc<geo_tiles::SourceCache>,
 }
@@ -129,18 +136,29 @@ async fn not_found() -> ApiError {
 }
 
 /// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-/// `boundary_max_bytes` is the body limit of the boundary upload route.
-fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<AppState>)> {
+/// `max_upload_bytes` and `boundary_max_bytes` are the body limits of the two upload routes.
+fn route_table(
+    max_upload_bytes: usize,
+    boundary_max_bytes: usize,
+) -> Vec<(&'static str, MethodRouter<AppState>)> {
     vec![
         ("/health", get(health)),
         ("/v1/version", get(version)),
-        ("/v1/datasets", get(datasets::list)),
+        // Only this route takes uploads: axum's default 2 MB limit stays everywhere else.
+        (
+            "/v1/datasets",
+            get(datasets::list)
+                .post(datasets::create)
+                .layer(DefaultBodyLimit::max(max_upload_bytes)),
+        ),
+        ("/v1/jobs/{id}", get(jobs::get_one)),
         (
             "/v1/datasets/{id}",
             get(datasets::get_one).delete(datasets::delete_one),
         ),
         ("/v1/datasets/{id}/pin", post(datasets::pin)),
         ("/v1/datasets/{id}/brief", get(datasets::brief)),
+        ("/v1/projections", post(projections::register)),
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
         ("/v1/tiles/{id}", get(tiles::tilejson)),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
@@ -154,6 +172,10 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
+        (
+            "/v1/geographies/spatial-join",
+            post(geographies::spatial_join),
+        ),
         ("/v1/geographies/match", post(geographies::create)),
         (
             "/v1/geographies/match/{join_id}",
@@ -166,7 +188,7 @@ fn route_table(boundary_max_bytes: usize) -> Vec<(&'static str, MethodRouter<App
 }
 
 pub fn route_paths() -> Vec<&'static str> {
-    route_table(DEFAULT_BOUNDARY_MAX_BYTES as usize)
+    route_table(usize::MAX, usize::MAX)
         .into_iter()
         .map(|(p, _)| p)
         .collect()
@@ -235,7 +257,10 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table(state.config.boundary_max_bytes as usize) {
+    for (path, handler) in route_table(
+        state.config.max_upload_bytes as usize,
+        state.config.boundary_max_bytes as usize,
+    ) {
         router = router.route(path, handler);
     }
     // `/mcp` is not in the route table: that table is state-free and the OpenAPI test reads it

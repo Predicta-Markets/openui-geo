@@ -120,6 +120,7 @@ jobs:
         run: |
           ogrinfo --formats | grep -q 'Parquet -vector-'
           ogrinfo --formats | grep -q 'PMTiles -vector-'
+          gdal_translate --formats | grep -q 'COG -raster-'
       # geo-query only ever LOADs DuckDB's spatial extension (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
       # the Arya image bakes it in (.arya/Dockerfile). Same DuckDB version as the duckdb crate (v2.0.1).
       - name: DuckDB spatial extension and the S3 bucket

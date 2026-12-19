@@ -14,9 +14,10 @@ export interface LayerState {
 export const DEFAULT_STATE: LayerState = { visible: true, opacity: 1 };
 
 /** The paint property that carries opacity for a MapLibre layer type, or undefined when none does. */
-export function opacityProperty(type: string): "fill-opacity" | "line-opacity" | undefined {
+export function opacityProperty(type: string): "fill-opacity" | "line-opacity" | "raster-opacity" | undefined {
   if (type === "fill") return "fill-opacity";
   if (type === "line") return "line-opacity";
+  if (type === "raster") return "raster-opacity";
   return undefined;
 }
 
@@ -63,7 +64,7 @@ export function zoomInRange(zoom: number, state: LayerState): boolean {
 /** The per-layer facts GeoMap needs to change a drawn layer's state without rebuilding it. */
 export interface DrawnLayer {
   id: string;
-  prop: "fill-opacity" | "line-opacity" | undefined;
+  prop: "fill-opacity" | "line-opacity" | "raster-opacity" | undefined;
   base: number;
 }
 

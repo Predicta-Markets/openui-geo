@@ -39,6 +39,7 @@ fn new_dataset(id: &str, kind: Kind, owner: &str) -> NewDataset {
         row_count: None,
         extent: None,
         stats: None,
+        tiles_path: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn spec(level: &str) -> BoundarySpec {
         min_zoom: None,
         max_zoom: None,
         repaired_count: 0,
+        geometry_location: None,
     }
 }
 
@@ -488,7 +490,9 @@ fn app_state(db: &TestDb, config: geo_server::config::Config) -> AppState {
     AppState {
         config: Arc::new(config),
         pool: db.pool.clone(),
+        pg: Default::default(),
         store: Arc::new(LoggingFileStore),
+        projections: Arc::new(FixtureSource::default()),
         tiles: Default::default(),
     }
 }
