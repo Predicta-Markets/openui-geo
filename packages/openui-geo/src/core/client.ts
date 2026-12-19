@@ -8,13 +8,15 @@ import type {
   MatchView,
   QueryOptions,
   QueryResult,
+  Row,
+  RowsOptions,
 } from "./api-types";
 import { decodeArrow, decodePoints, type PointData } from "./arrow";
 import { RequestCache } from "./cache";
 import { GeoError } from "./errors";
 import { ARROW_MIME, queryBody } from "./query-contract";
-import { queryKey } from "./sql";
-import type { TileJson } from "./tilejson";
+import { DATASET_ID, queryKey } from "./sql";
+import { tileJsonQuery, type RasterTileJsonParams, type TileJson } from "./tilejson";
 
 export interface GeoClientOptions {
   endpoint: string;
@@ -29,8 +31,14 @@ export interface GeoClient {
   getDataset(id: string): Promise<DatasetRecord>;
   getBrief(id: string, detail?: BriefDetail): Promise<DatasetBrief>;
   query(sql: string, datasets: string[], opts?: QueryOptions): Promise<QueryResult>;
-  /** The TileJSON for a vector dataset. Its `tiles` are passed to MapLibre unchanged. */
-  getTileJson(id: string): Promise<TileJson>;
+  /** Read rows as JSON objects (`format: "json"`). The only place that knows the OUG-9 rows shape. */
+  rows(sql: string, datasets: string[], opts?: RowsOptions): Promise<Row[]>;
+  /**
+   * The TileJSON for a vector or raster dataset. Its `tiles` are passed to MapLibre unchanged.
+   * Raster params (colormap, rescale, expression) go in the URL and in the cache key, so two
+   * layers on one COG with different params never share tiles.
+   */
+  getTileJson(id: string, params?: RasterTileJsonParams): Promise<TileJson>;
   /** A point query: decodes WKB points and numeric columns straight from Arrow buffers. */
   queryPoints(sql: string, datasets: string[] | undefined, opts?: PointQueryOptions): Promise<PointData>;
   tileJsonUrl(id: string): string;
@@ -104,10 +112,38 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
         }
         return { json: await json<unknown>(res) };
       }),
-    getTileJson: (id) =>
-      cache.get("tilejson", id, async () =>
-        json<TileJson>(await request(`/v1/tiles/${encodeURIComponent(id)}.json`)),
-      ),
+    rows: (sql, datasets, o = {}) => {
+      for (const d of datasets) {
+        if (!DATASET_ID.test(d)) {
+          return Promise.reject(new GeoError("query_rejected", `"${d}" is not a dataset ID`));
+        }
+      }
+      return cache.get("rows", `${queryKey(sql, datasets)}\nformat=json\n${o.limit ?? ""}`, async () => {
+        const res = await request(
+          "/v1/query",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sql,
+              datasets,
+              format: "json",
+              ...(o.limit ? { limit: o.limit } : {}),
+            }),
+            signal: o.signal,
+          },
+          "application/json",
+        );
+        return rowsFromBody(await json<unknown>(res));
+      });
+    },
+    getTileJson: (id, params) => {
+      const query = tileJsonQuery(params);
+      // No params: the key and the URL are the bare dataset path, as before.
+      const key = query ? `${id}\n${query}` : id;
+      const path = `/v1/tiles/${encodeURIComponent(id)}.json${query ? `?${query}` : ""}`;
+      return cache.get("tilejson", key, async () => json<TileJson>(await request(path)));
+    },
     queryPoints: (sql, datasets, o = {}) => {
       const numericColumns = [...new Set(o.numericColumns ?? [])].sort();
       // The key covers what was decoded, so a different column set never reuses the buffers.
@@ -140,6 +176,15 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
     },
     clearCache: () => cache.clear(),
   };
+}
+
+/** Accepts a bare array of row objects or `{ rows: [...] }`. Anything else is an invalid response. */
+function rowsFromBody(body: unknown): Row[] {
+  const rows = Array.isArray(body) ? body : (body as { rows?: unknown } | null)?.rows;
+  const ok =
+    Array.isArray(rows) && rows.every((r) => r !== null && typeof r === "object" && !Array.isArray(r));
+  if (!ok) throw new GeoError("invalid_response", "geo-server returned rows in an unexpected shape");
+  return rows as Row[];
 }
 
 export interface PointQueryOptions extends QueryOptions {

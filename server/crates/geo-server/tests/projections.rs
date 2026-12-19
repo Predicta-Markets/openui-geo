@@ -51,6 +51,7 @@ fn dataset(id: &str, kind: Kind, owner: &str, location: String) -> NewDataset {
         name: id.into(),
         location,
         geometry_ref: None,
+        tiles_path: None,
         crs_source: Some("EPSG:4326".into()),
         schema: json!({"columns": [{"name": "pcode", "type": "string"}]}),
         provenance: json!({}),

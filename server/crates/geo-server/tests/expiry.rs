@@ -24,6 +24,7 @@ fn new(id: &str, expires: Option<&str>, pinned: bool, managed: bool) -> NewDatas
         source: Source::Duckdb,
         name: id.into(),
         location: format!("s3://openui-geo/{id}"),
+        tiles_path: None,
         geometry_ref: None,
         crs_source: None,
         schema: json!({"columns": []}),

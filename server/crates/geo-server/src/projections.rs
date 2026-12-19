@@ -224,6 +224,7 @@ pub async fn register(
         name: format!("Projection: {}", input.provenance.method.trim()),
         location: url,
         geometry_ref: Some(geometry_ref),
+        tiles_path: None,
         crs_source: geometry.crs_source.clone(),
         schema: json!({ "columns": summary.columns }),
         provenance: serde_json::to_value(&input.provenance).map_err(internal)?,

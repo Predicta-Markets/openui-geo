@@ -46,6 +46,18 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
         ),
         ("GEO_DUCKDB_EXTENSION_DIR".into(), extension_dir()),
     ];
+    // The S3 settings of this run (rustfs), so registration tests can store objects.
+    for key in [
+        "GEO_S3_ENDPOINT_URL",
+        "GEO_S3_BUCKET",
+        "GEO_S3_REGION",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+    ] {
+        if let Ok(v) = std::env::var(key) {
+            pairs.push((key.into(), v));
+        }
+    }
     for (k, v) in extra {
         pairs.retain(|(pk, _)| pk != k);
         pairs.push((k.to_string(), v.to_string()));
@@ -93,6 +105,48 @@ pub fn router_with_sources(
         projections,
         tiles: Default::default(),
     })
+}
+
+/// The S3 store of this run, as the server builds it from its config.
+pub fn s3_store(config: &Config) -> geo_registry::S3FileStore {
+    let settings = config
+        .managed_storage()
+        .expect("GEO_S3_BUCKET and keys are set");
+    geo_registry::S3FileStore::new(settings).expect("S3 client")
+}
+
+/// Create `bucket` on the run's S3 store if it does not exist yet. Operators create buckets;
+/// `object_store` cannot, so tests use the AWS SDK for this one call.
+pub async fn ensure_bucket(config: &Config, bucket: &str) {
+    use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+    let s = config
+        .managed_storage()
+        .expect("GEO_S3_BUCKET and keys are set");
+    let mut conf = aws_sdk_s3::Config::builder()
+        .behavior_version(BehaviorVersion::latest())
+        .region(Region::new(s.region.clone()))
+        .credentials_provider(Credentials::new(
+            &s.access_key_id,
+            &s.secret_access_key,
+            None,
+            None,
+            "geo-server-tests",
+        ))
+        .force_path_style(true);
+    if let Some(url) = &s.endpoint_url {
+        conf = conf.endpoint_url(url);
+    }
+    let client = aws_sdk_s3::Client::from_conf(conf.build());
+    if client.head_bucket().bucket(bucket).send().await.is_ok() {
+        return;
+    }
+    if let Err(e) = client.create_bucket().bucket(bucket).send().await {
+        // Another test may have created it in the meantime.
+        assert!(
+            client.head_bucket().bucket(bucket).send().await.is_ok(),
+            "create bucket {bucket} failed: {e}"
+        );
+    }
 }
 
 pub fn router() -> Router {

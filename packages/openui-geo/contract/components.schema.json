@@ -1,6 +1,86 @@
 {
   "components": [
     {
+      "description": "A table of numbers behind a map: a dataset or a SQL query, with formatted columns, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer: hovering one highlights the other. A click on a map feature sends the action geo.select: event.type is \"geo.select\" and event.params is {dataset, feature_id, period?, scenario?}, with period and scenario absent until those controls exist.",
+      "name": "FeatureTable",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "columns": {
+            "description": "Columns to show, in order. Only listed columns are read from the rows.",
+            "items": {
+              "properties": {
+                "format": {
+                  "description": "text (default), number (1,234), percent (a fraction: 0.41 shows as 41%), signed percent (a fraction, +41% or −5%, in a strong colour), or range (low – high, read from this column and highField)",
+                  "enum": [
+                    "text",
+                    "number",
+                    "percent",
+                    "signed percent",
+                    "range"
+                  ],
+                  "type": "string"
+                },
+                "highField": {
+                  "description": "For format range: the column with the high end. It must be another listed column, and it is not shown on its own.",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Header text. Defaults to the column name.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Column in the rows. Shown in this order.",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "projected": {
+                  "description": "True for a projected value: the header gets a dashed outline and a Projected tag.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "dataset": {
+            "description": "Dataset ID (ds_ and lowercase letters, digits or underscores). Read as rows; also the dataset the rows link to. Give dataset or query, or both.",
+            "pattern": "^ds_[a-z0-9_]+$",
+            "type": "string"
+          },
+          "idField": {
+            "description": "Feature id column. Rows link to map features through it. Query tables default to feature_id, then id; dataset tables need it set. Without it the rows show but do not link.",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Rows to show, 1 to 100. Default 10.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Read-only SELECT over the datasets, as written. The query does its own ORDER BY and LIMIT. Give dataset or query, or both. Never a list of coordinates.",
+            "type": "string"
+          },
+          "sortBy": {
+            "description": "Column to sort by, largest first. It must be one of the listed columns.",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "columns"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "description": "A map card that holds layers and controls (never tables or charts). Takes at most 8 layers; controls are not counted.",
       "name": "GeoMap",
       "props": {
@@ -44,7 +124,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "layer": {
-                      "description": "The VectorLayer's id. The legend reads that layer's colours.",
+                      "description": "The VectorLayer's or RasterLayer's id. The legend reads that layer's colours or range.",
                       "pattern": "^[a-z][a-z0-9_-]{0,63}$",
                       "type": "string"
                     },
@@ -328,6 +408,136 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "bandExpression": {
+                      "anyOf": [
+                        {
+                          "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "colormap": {
+                      "description": "Colormap: blues, viridis, rdbu or openui",
+                      "enum": [
+                        "blues",
+                        "viridis",
+                        "rdbu",
+                        "openui"
+                      ],
+                      "type": "string"
+                    },
+                    "dataset": {
+                      "description": "Raster dataset ID (ds_ prefix)",
+                      "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "Layer id, unique on the map. MapLegend uses it to refer to this layer.",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                      "type": "string"
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "range": {
+                      "description": "Range [min, max] in data units, min below max. Values outside it take the end colours.",
+                      "items": false,
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "type": "array"
+                    },
+                    "units": {
+                      "anyOf": [
+                        {
+                          "maxLength": 12,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Short unit shown on the legend, such as mm or %"
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "dataset",
+                    "colormap",
+                    "range"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "beforeLabels": {
                       "description": "Draw under the basemap's place labels. Default false.",
                       "type": [
@@ -562,14 +772,14 @@
       }
     },
     {
-      "description": "A key for one VectorLayer's colours, placed bottom-right on the map. Names the layer by its id.",
+      "description": "A key for one VectorLayer's colours or one RasterLayer's gradient, placed bottom-right on the map. Names the layer by its id.",
       "name": "MapLegend",
       "props": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "layer": {
-            "description": "The VectorLayer's id. The legend reads that layer's colours.",
+            "description": "The VectorLayer's or RasterLayer's id. The legend reads that layer's colours or range.",
             "pattern": "^[a-z][a-z0-9_-]{0,63}$",
             "type": "string"
           },
@@ -754,6 +964,141 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Draws a raster dataset (imagery, rainfall, elevation) with a named colormap and a fixed range, with a continuous legend via MapLegend. The dataset is a dataset ID, never coordinates or a URL.",
+      "name": "RasterLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "bandExpression": {
+            "anyOf": [
+              {
+                "description": "Band expression such as (b2-b1)/(b2+b1): band references b1, b2, numbers, + - * / and parentheses",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "colormap": {
+            "description": "Colormap: blues, viridis, rdbu or openui",
+            "enum": [
+              "blues",
+              "viridis",
+              "rdbu",
+              "openui"
+            ],
+            "type": "string"
+          },
+          "dataset": {
+            "description": "Raster dataset ID (ds_ prefix)",
+            "pattern": "^(ds|proj|bnd)_[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "Layer id, unique on the map. MapLegend uses it to refer to this layer.",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "range": {
+            "description": "Range [min, max] in data units, min below max. Values outside it take the end colours.",
+            "items": false,
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short unit shown on the legend, such as mm or %"
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "dataset",
+          "colormap",
+          "range"
         ],
         "type": "object"
       }

@@ -45,6 +45,7 @@ async fn fixture_renders_through_geo_server() {
             source: Source::Titiler,
             name: "Rainfall sample".into(),
             location,
+            tiles_path: None,
             geometry_ref: None,
             crs_source: Some("EPSG:4326".into()),
             schema: json!({}),

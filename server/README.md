@@ -27,7 +27,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SERVER_BIND` | required | For example `0.0.0.0:8080`. |
 | `GEO_SERVER_TOKEN` | required | Comma-separated tokens, see below. |
 | `GEO_DATABASE_URL` | required | Postgres with PostGIS. |
-| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage for boundary tiles, in `GEO_S3_BUCKET` under `boundaries/`. Set the bucket and both keys; without them, registrations that store tiles answer 503. The endpoint is operator configuration and is never taken from a request. |
+| `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage in `GEO_S3_BUCKET`: dataset files under `datasets/`, boundary tiles under `boundaries/`. Setting the bucket requires both keys; without the bucket, registrations that store files answer 503. The endpoint is operator configuration and is never taken from a request. |
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
@@ -40,7 +40,10 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_PROJECTION_MAX_BYTES` | `67108864` | Largest projection file, and largest geometry_ref file read for its join key. |
 | `GEO_PROJECTION_MAX_ROWS` | `1000000` | Most rows in a projection file. |
 | `GEO_LOCAL_DATA_DIR` | unset | Absolute directory for local geometry_ref files. Unset means no local geometry reads. |
-| `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated URL prefixes. |
+| `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/`, `https://host/path/`, `http://host/path/` or an absolute local directory (`/srv/tiles/`, read only by PMTiles tile sources). Userinfo, query, fragment, dot segments, backslashes and whitespace are refused at startup. Boundary registration may read an `http://` prefix; dataset registration by URL accepts only `s3://` and `https://` URLs. An `s3://` prefix may name any bucket (for example a host's own) and needs `GEO_S3_BUCKET` and the keys, which are used to read it. |
+| `GEO_ASYNC_THRESHOLD_BYTES` | `52428800` (50 MB) | Uploads above this are converted as a background job. Must not exceed `GEO_MAX_UPLOAD_BYTES`. |
+| `GEO_MAX_UPLOAD_BYTES` | `524288000` (500 MB) | Largest upload, and largest source read for registration by URL. |
+| `GEO_GDAL_TIMEOUT_SECS` | `300` | Each GDAL process is stopped at this limit. |
 | `GEO_CORS_ORIGINS` | empty | Comma-separated exact origins such as `https://app.example.com`. Empty means no cross-origin access. `*` is rejected. |
 
 Logs are JSON on stdout (`RUST_LOG` sets the level). They carry method, path without the query
@@ -69,6 +72,32 @@ Every route returns this shape:
 Codes: `unauthorized`, `forbidden`, `not_found`, `method_not_allowed`, `bad_request`, `unavailable`, `upstream_error`, `internal`.
 
 `upstream_error` (502) means the tile service answered with an error or a redirect. Its body is never passed on. `unavailable` (503) on a tile route means the service is not reachable.
+
+## Registering datasets
+
+`POST /v1/datasets` registers a dataset. Two forms:
+
+- **Upload** (`multipart/form-data`): a `file` part, plus optional `kind`, `metadata` (a JSON object),
+  `ttl_days` and `pinned`. Shapefile zip, GeoJSON, GeoPackage and CSV (a `lat`/`lon` pair or a `wkt`
+  column) are converted with GDAL to GeoParquet in EPSG:4326, with PMTiles for drawing. A plain GeoTIFF
+  becomes a COG. GeoParquet, PMTiles and COG files are validated and stored as they are. Stored files
+  live under `datasets/<id>/` in `GEO_S3_BUCKET`.
+- **URL** (`application/json`): `{"url", "kind", "metadata"?, "ttl_days"?, "pinned"?}`. Only
+  `s3://` and `https://` URLs under `GEO_ALLOWED_SOURCE_PREFIXES` are accepted, and only GeoParquet,
+  PMTiles and COG files. The file is read once to validate it and is not copied. Redirects are refused.
+  `s3://` objects are read from the bucket in the URL with the server's S3 keys, so those keys need
+  read access to every allowlisted bucket.
+
+Responses: `201 {id, kind, brief}`. An upload larger than `GEO_ASYNC_THRESHOLD_BYTES` (50 MB by
+default) returns `202 {job_id, status}`; poll `GET /v1/jobs/{job_id}` (only the host that started it
+can read it). A failed job or conversion carries GDAL's message in `error.detail`.
+
+`projection` and `boundary` are refused with `422 unsupported_kind`. Other errors: `422` with
+`kind_mismatch`, `format_mismatch`, `source_not_allowed`, `redirect_refused`, `source_unreadable` or
+`conversion_failed`; `413 payload_too_large` above `GEO_MAX_UPLOAD_BYTES` (500 MB by default).
+
+Jobs run in this process; a job still running at a restart is marked
+failed (`interrupted`), and the host can upload the file again.
 
 ## API description
 
