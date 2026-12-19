@@ -25,10 +25,13 @@ RUN docker --version && docker buildx version && docker compose version
 
 # System packages: libatomic1 for Node 26; build tools, pkg-config, OpenSSL, clang and protobuf for Rust crates
 # (DuckDB bundles C++); psql for PostGIS. GDAL (ogr2ogr / gdal_translate) comes with the base image.
+# The last three are the shared libraries Playwright's chromium headless shell needs and the base image lacks
+# (example host app browser tests, OUG-14); Ubuntu 26.04 names them with the t64 suffix.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libatomic1 git curl ca-certificates build-essential pkg-config libssl-dev clang protobuf-compiler \
       postgresql-client jq \
+      libatk-bridge2.0-0t64 libatspi2.0-0t64 libxkbcommon0 \
  && rm -rf /var/lib/apt/lists/*
 
 # Fail the build, not a run, when a driver the ingest code needs is missing or read-only.
@@ -110,12 +113,15 @@ RUN printf '#!/bin/sh\n[ "$#" -gt 0 ] || set -- bash\nexec "$@"\n' > /usr/local/
  && ws true
 
 # DuckDB's spatial extension for geo-query, downloaded at build time because the server only ever runs
-# LOAD (never INSTALL) and runs have no extension mirror. The version must match the `duckdb` crate pinned
+# LOAD (never INSTALL) and runs have no extension mirror. h3 (community) is for HexLayer's H3 aggregation
+# (OUG-21); a missing h3 build warns instead of failing the image, so other runs keep working. The version must match the `duckdb` crate pinned
 # in server/crates/geo-query/Cargo.toml (1.20001.0 bundles DuckDB v2.0.1); geo-query reads GEO_DUCKDB_EXTENSION_DIR.
 RUN uv venv --python python3 /tmp/duckdb-venv \
  && uv pip install --python /tmp/duckdb-venv/bin/python --no-cache duckdb==2.0.1 \
  && mkdir -p /opt/duckdb/extensions \
  && /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL spatial')" \
+ && { /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL h3 FROM community'); c.execute('LOAD h3'); print(c.execute('SELECT h3_latlng_to_cell(0.0, 0.0, 5)').fetchone())" \
+      || echo "WARNING: DuckDB's h3 community extension did not install; HexLayer (OUG-21) needs it" >&2; } \
  && chmod -R a+rX /opt/duckdb \
  && rm -rf /tmp/duckdb-venv
 ENV GEO_DUCKDB_EXTENSION_DIR=/opt/duckdb/extensions
