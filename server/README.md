@@ -35,7 +35,11 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; while it is unset, vector TileJSON uses the request `Host` header and raster TileJSON answers 503 naming this setting. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
-| `GEO_PROJECTION_TTL_DAYS` | `7` | |
+| `GEO_PROJECTION_TTL_DAYS` | `7` | Default time to live of a registered projection. |
+| `GEO_PROJECTION_TTL_MAX_DAYS` | `365` | Longest `ttl_days` a request may ask for. |
+| `GEO_PROJECTION_MAX_BYTES` | `67108864` | Largest projection file, and largest geometry_ref file read for its join key. |
+| `GEO_PROJECTION_MAX_ROWS` | `1000000` | Most rows in a projection file. |
+| `GEO_LOCAL_DATA_DIR` | unset | Absolute directory for local geometry_ref files. Unset means no local geometry reads. |
 | `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/`, `https://host/path/`, `http://host/path/` or an absolute local directory (`/srv/tiles/`, read only by PMTiles tile sources). Userinfo, query, fragment, dot segments, backslashes and whitespace are refused at startup. Boundary registration may read an `http://` prefix; dataset registration by URL accepts only `s3://` and `https://` URLs. An `s3://` prefix may name any bucket (for example a host's own) and needs `GEO_S3_BUCKET` and the keys, which are used to read it. |
 | `GEO_ASYNC_THRESHOLD_BYTES` | `52428800` (50 MB) | Uploads above this are converted as a background job. Must not exceed `GEO_MAX_UPLOAD_BYTES`. |
 | `GEO_MAX_UPLOAD_BYTES` | `524288000` (500 MB) | Largest upload, and largest source read for registration by URL. |

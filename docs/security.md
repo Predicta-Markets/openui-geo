@@ -98,11 +98,11 @@ Every server-side fetch of a host-registered `http(s)` URL goes through one addr
   loopback, link-local, multicast, unspecified, carrier-grade NAT, or an IPv4 address carried inside
   an IPv6 one (IPv4-mapped, IPv4-compatible, or NAT64 `64:ff9b::/96`), the fetch is refused. IP
   literals are checked without a lookup.
-- **Connect to what was checked.** Dataset and boundary fetches resolve with `geo_net::resolve_checked`
+- **Connect to what was checked.** Dataset, boundary and projection fetches resolve with `geo_net::resolve_checked`
   and pin the checked addresses for their one connection (reqwest's `resolve_to_addrs`). Tile fetches
   resolve through a checking DNS resolver, so each connection goes to addresses that passed that check.
-- **Redirects are not followed.** A redirect is an error for dataset and boundary registration and
-  for tile sources. Raster reads: see the sidecar note below.
+- **Redirects are not followed.** A redirect is an error for dataset, boundary and projection
+  registration and for tile sources. Raster reads: see the sidecar note below.
 - **One opt-in: `GEO_ALLOW_PRIVATE_SOURCES`.** A comma-separated list of `host` or `host:port`
   entries, empty by default. Only a host on this list may resolve to a private address. Every fetcher
   reads the list, so an operator opts in once. Entries are validated at start-up: a scheme, a path,
@@ -116,6 +116,7 @@ Where each rule is applied and tested:
 | --- | --- | --- |
 | Dataset registration by URL (`POST /v1/datasets`) | Before any byte is read | `tests/ingest.rs` (`private_and_metadata_urls_on_the_prefix_list_are_refused_with_422`) |
 | Boundary registration by URL | Before any byte is read | `tests/boundaries.rs` (`private_and_metadata_urls_are_refused_for_boundary_registration`) |
+| Projection registration (`POST /v1/projections`) | Before any byte is read: the URL rules in `projection_source.rs::check_url`, then the address check in the fetch | `projection_source.rs` unit tests (`the_http_source_refuses_private_addresses` and the `rejects_*` cases) |
 | PMTiles tile source (`/v1/tiles/{id}…`) | Every time the source is opened, and on every connection it makes | `crates/geo-tiles` unit tests; `tests/tile_fetch.rs` |
 | Raster source (`/v1/tiles/{id}/…`, TileJSON) | Every request, before the sidecar is called | `tests/raster.rs` (`private_raster_sources_are_refused_before_the_sidecar_is_called`) |
 
@@ -123,7 +124,7 @@ The address rules are unit-tested in `crates/geo-net` (`private_loopback_link_lo
 
 ### What is not protected
 
-- **DNS rebinding between a check and a later connection.** Dataset and boundary fetches pin the
+- **DNS rebinding between a check and a later connection.** Dataset, boundary and projection fetches pin the
   checked addresses for their one connection, so a second DNS answer is not used. Tile fetches check
   on every connection, but a name's answer can still change between two connections.
 - **The sidecar's own requests (GDAL).** The raster sidecar gives GDAL the URL. The server checks the

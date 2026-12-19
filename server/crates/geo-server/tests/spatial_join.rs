@@ -386,6 +386,7 @@ async fn the_output_is_a_table_keyed_by_the_boundary_code_with_geometry_ref() {
     geo_registry::boundary::validate_join(
         &mut conn,
         &json!({"boundary": e.ward_boundary, "join_key": "pcode"}),
+        d.kind,
         &d.schema,
         "levdex",
     )

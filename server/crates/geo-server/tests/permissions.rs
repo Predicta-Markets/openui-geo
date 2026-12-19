@@ -29,6 +29,8 @@ const SECRET: &[u8] = b"test-signing-secret";
 const WARDS: &str = "bnd_ke_adm3_2022";
 const COUNTIES: &str = "bnd_ke_adm2_2022";
 /// Where the counties fixture is staged for URL registration (`s3://openui-geo/tests-matrix/`).
+/// The projection file the fixture source serves (no network).
+const PROJ_URL: &str = "https://projections.example.org/projection_sample.parquet";
 const COUNTIES_URL: &str =
     "s3://openui-geo/test-fixtures/permissions-matrix/nairobi_counties_sample.geoparquet";
 
@@ -114,6 +116,17 @@ async fn seed(pool: &sqlx::PgPool) {
         ),
         dataset("ds_del", "levdex", Kind::Vector, Source::Duckdb, stages),
         dataset("ds_messy", "levdex", Kind::Vector, Source::Duckdb, messy),
+        // The geometry a projection names: wards keyed by `pcode`.
+        NewDataset {
+            schema: json!({"columns": [{"name": "pcode", "type": "string"}]}),
+            ..dataset(
+                "ds_wards",
+                "levdex",
+                Kind::Vector,
+                Source::Duckdb,
+                testdata("nairobi_wards_sample.geoparquet"),
+            )
+        },
     ] {
         geo_registry::insert(pool, &d).await.unwrap();
     }
@@ -351,6 +364,25 @@ fn matrix() -> Vec<Row> {
             Payload::None,
             Expect::Own,
         ),
+        // B names A's geometry and is refused; A registers the projection.
+        row(
+            "POST",
+            "/v1/projections",
+            "/v1/projections",
+            Payload::Json(json!({
+                "url": PROJ_URL,
+                "geometry_ref": {"dataset_id": "ds_wards"},
+                "join_key": "pcode",
+                "units": "people",
+                "provenance": {
+                    "method": "synthetic growth",
+                    "parameters": {"growth": 0.04},
+                    "input_dataset_versions": {"ds_wards": "v1"},
+                    "run_reference": "run-123"
+                }
+            })),
+            Expect::Own,
+        ),
         row(
             "GET",
             "/v1/tiles/{id}",
@@ -565,6 +597,8 @@ async fn host_isolation_holds_on_every_route() {
         ),
         ("GEO_PUBLIC_URL", "http://geo.test"),
         ("GEO_ALLOWED_SOURCE_PREFIXES", prefixes.as_str()),
+        // Projections read their geometry from local files under this root.
+        ("GEO_LOCAL_DATA_DIR", dir.to_str().unwrap()),
         // Boundary registration writes the geometry copy the spatial-join rows read.
         (
             "GEO_BOUNDARY_GEOMETRY_DIR",
@@ -583,7 +617,19 @@ async fn host_isolation_holds_on_every_route() {
             .await
             .unwrap();
     }
-    let app = router_with_pool(config, db.pool.clone(), store);
+    let projections = FixtureSource {
+        files: [(
+            PROJ_URL.to_string(),
+            std::fs::read(testdata("projection_sample.parquet")).unwrap(),
+        )]
+        .into(),
+    };
+    let app = router_with_sources(
+        config,
+        db.pool.clone(),
+        store,
+        std::sync::Arc::new(projections),
+    );
     let mut vars: BTreeMap<&'static str, String> = BTreeMap::new();
     for r in matrix() {
         let path = fill(r.path, &vars);

@@ -295,14 +295,29 @@ pub async fn unresolved_parent_codes(
 /// Checks a dataset's `geometry_ref` (`{"boundary": "<id>", "join_key": "<column>"}`) against the
 /// boundary catalog. Structural only: no data value is read (value matching is a follow-up).
 ///
+/// Projections follow the projection contract: their own join column is always `feature_id`, and
+/// `join_key` names the boundary's code field. A projection may instead join to a vector or points
+/// dataset (`{"dataset_id": "<id>", "join_key": "<column>"}`); `POST /v1/projections` has already
+/// matched every `feature_id` against that dataset's file, so there is nothing to check here.
+///
 /// The boundary's row is locked `FOR SHARE` for the rest of the caller's transaction, so a
 /// concurrent removal of the boundary waits for this registration, and cannot slip in between.
 pub async fn validate_join(
     conn: &mut PgConnection,
     geometry_ref: &serde_json::Value,
+    kind: Kind,
     schema: &serde_json::Value,
     owner_host: &str,
 ) -> Result<(), RegistryError> {
+    if kind == Kind::Projection
+        && geometry_ref.get("boundary").is_none()
+        && geometry_ref
+            .get("dataset_id")
+            .is_some_and(|v| v.is_string())
+        && geometry_ref.get("join_key").is_some_and(|v| v.is_string())
+    {
+        return Ok(());
+    }
     let (Some(boundary_id), Some(join_key)) = (
         geometry_ref.get("boundary").and_then(|v| v.as_str()),
         geometry_ref.get("join_key").and_then(|v| v.as_str()),
@@ -343,16 +358,21 @@ pub async fn validate_join(
             "join_key must be the boundary's code field {code_field}, got {join_key:?}"
         )));
     }
+    let column = if kind == Kind::Projection {
+        "feature_id"
+    } else {
+        join_key
+    };
     let in_schema = schema
         .get("columns")
         .and_then(|c| c.as_array())
         .is_some_and(|cols| {
             cols.iter()
-                .any(|c| c.get("name").and_then(|n| n.as_str()) == Some(join_key))
+                .any(|c| c.get("name").and_then(|n| n.as_str()) == Some(column))
         });
     if !in_schema {
         return Err(RegistryError::Invalid(format!(
-            "join_key {join_key:?} is not a column of the dataset"
+            "join_key {column:?} is not a column of the dataset"
         )));
     }
     Ok(())
