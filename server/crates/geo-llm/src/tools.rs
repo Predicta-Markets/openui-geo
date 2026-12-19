@@ -132,6 +132,45 @@ changed.",
             }),
         },
         ToolSpec {
+            name: "reaggregate",
+            description: "Move a dataset's values from one geography to another through a \
+crosswalk. Counts are summed; rates take an area-weighted mean. The result is estimated: say so \
+when you show it. Returns the new dataset ID.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "dataset": {
+                        "type": "string",
+                        "description": "The dataset ID, for example ds_wards_2022. It must be a file dataset keyed to `from`."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "The boundary ID the dataset is keyed to now."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "The boundary ID to move the values to."
+                    },
+                    "crosswalk": {
+                        "type": "string",
+                        "description": "A crosswalk ID (cw_...). Omit it to use the area crosswalk for the pair."
+                    },
+                    "method": {
+                        "type": "string",
+                        "enum": ["sum", "mean"],
+                        "description": "sum for counts; mean for rates (area crosswalks only)."
+                    },
+                    "columns": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Numeric columns to move. Omit it to move every numeric column except the key."
+                    }
+                },
+                "required": ["dataset", "from", "to", "method"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "register_projection",
             description: "Register a projection that the host computed. geo-server never computes \
 projections. Not available yet: the call answers 501.",

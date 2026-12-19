@@ -143,12 +143,23 @@ pub async fn reaggregate(
     axum::Extension(Host(host)): axum::Extension<Host>,
     Json(req): Json<ReaggregateRequest>,
 ) -> Result<(StatusCode, Json<ReaggregateResponse>), ApiError> {
+    let out = run(&state, &host, req).await?;
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// Reaggregate for `host`. The HTTP route and the `reaggregate` LLM tool both call this, so they
+/// give the same results and the same errors.
+pub(crate) async fn run(
+    state: &AppState,
+    host: &str,
+    req: ReaggregateRequest,
+) -> Result<ReaggregateResponse, ApiError> {
     let method = match req.method.as_str() {
         "sum" => Method::Sum,
         "mean" => Method::Mean,
         _ => return Err(ApiError::bad_request("method must be sum or mean")),
     };
-    let d = readable(&state, &req.dataset, &host).await?;
+    let d = readable(state, &req.dataset, host).await?;
     if d.source != Source::Duckdb || d.location.contains("://") {
         return Err(unprocessable(
             "Only file datasets can be reaggregated for now.",
@@ -180,8 +191,13 @@ pub async fn reaggregate(
         .ok_or_else(|| unprocessable("The dataset's geometry_ref has no join_key."))?
         .to_string();
 
-    visible_boundary(&state, &req.from, &host).await?;
-    visible_boundary(&state, &req.to, &host).await?;
+    visible_boundary(state, &req.from, host).await?;
+    // The result is keyed to `to`, so its key column is `to`'s code field: that is the column
+    // layers and joins look for (`geometry_ref.join_key`), whatever the source key was called.
+    let out_key = visible_boundary(state, &req.to, host)
+        .await?
+        .spec
+        .code_field;
 
     let schema_cols: Vec<(String, String)> = d
         .schema
@@ -226,6 +242,10 @@ pub async fn reaggregate(
                     Some(_) => {}
                 }
             }
+            let mut seen = std::collections::BTreeSet::new();
+            if let Some(c) = requested.iter().find(|c| !seen.insert(c.as_str())) {
+                return Err(unprocessable(format!("Column {c} is named twice.")));
+            }
             requested.clone()
         }
         None => schema_cols
@@ -242,6 +262,19 @@ pub async fn reaggregate(
     if columns.contains(&key) {
         return Err(unprocessable("The key column cannot be reaggregated."));
     }
+    if columns.contains(&out_key) {
+        return Err(unprocessable(format!(
+            "Column {out_key} has the name of the target boundary's code field, which the result is keyed by. Leave it out of columns."
+        )));
+    }
+    if let Some(c) = columns
+        .iter()
+        .find(|c| c.as_str() == duck::REAGGREGATE_RESERVED)
+    {
+        return Err(unprocessable(format!(
+            "Column {c} has a name reserved for the reaggregation. Leave it out of columns."
+        )));
+    }
 
     let cw = match &req.crosswalk {
         Some(id) => {
@@ -249,7 +282,7 @@ pub async fn reaggregate(
             let cw = crosswalk::get(&state.pool, id)
                 .await
                 .map_err(api_error)?
-                .filter(|c| crosswalk::can_read(c, &host))
+                .filter(|c| crosswalk::can_read(c, host))
                 .ok_or_else(|| ApiError::not_found_with("no such crosswalk"))?;
             if cw.from_boundary != req.from || cw.to_boundary != req.to {
                 return Err(unprocessable(
@@ -258,7 +291,7 @@ pub async fn reaggregate(
             }
             cw
         }
-        None => area_for_pair(&state, &host, &req.from, &req.to).await?,
+        None => area_for_pair(state, host, &req.from, &req.to).await?,
     };
     if method == Method::Mean && cw.weights != "area" {
         return Err(unprocessable(
@@ -303,6 +336,7 @@ pub async fn reaggregate(
         rows,
         ReaggregateSpec {
             key: key.clone(),
+            out_key: out_key.clone(),
             columns: columns.clone(),
             method,
         },
@@ -314,7 +348,7 @@ pub async fn reaggregate(
 
     let label = crosswalk::label(&cw.weights).to_string();
     let uncovered: BTreeMap<String, f64> = out.uncovered.iter().cloned().collect();
-    let mut out_columns = vec![json!({"name": key, "type": "varchar"})];
+    let mut out_columns = vec![json!({"name": out_key, "type": "varchar"})];
     out_columns.extend(columns.iter().map(|c| json!({"name": c, "type": "double"})));
     let expires_at = rfc3339_in_days(cfg.query_derived_ttl_days);
     let new = NewDataset {
@@ -323,7 +357,7 @@ pub async fn reaggregate(
         source: Source::Duckdb,
         name: format!("{} reaggregated to {}", d.name, req.to),
         location: out.path.to_string_lossy().to_string(),
-        geometry_ref: Some(json!({"boundary": req.to, "join_key": key})),
+        geometry_ref: Some(json!({"boundary": req.to, "join_key": out_key})),
         tiles_path: None,
         crs_source: None,
         schema: json!({
@@ -343,7 +377,7 @@ pub async fn reaggregate(
             "unmatched": out.unmatched,
             "uncovered": uncovered,
         }),
-        owner_host: host,
+        owner_host: host.to_string(),
         expires_at: Some(expires_at.clone()),
         pinned: false,
         managed: true,
@@ -351,22 +385,20 @@ pub async fn reaggregate(
         extent: None,
         stats: None,
     };
+    // `insert` checks the geometry_ref against the `to` boundary (join_key is its code field).
     if let Err(e) = geo_registry::insert(&state.pool, &new).await {
         let _ = std::fs::remove_file(&out.path);
         return Err(internal(e));
     }
-    Ok((
-        StatusCode::CREATED,
-        Json(ReaggregateResponse {
-            dataset_id: id,
-            row_count: out.rows,
-            expires_at,
-            estimated: true,
-            label,
-            method: method.as_str().to_string(),
-            crosswalk: cw.id,
-            unmatched: out.unmatched,
-            uncovered,
-        }),
-    ))
+    Ok(ReaggregateResponse {
+        dataset_id: id,
+        row_count: out.rows,
+        expires_at,
+        estimated: true,
+        label,
+        method: method.as_str().to_string(),
+        crosswalk: cw.id,
+        unmatched: out.unmatched,
+        uncovered,
+    })
 }

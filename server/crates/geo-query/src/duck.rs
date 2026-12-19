@@ -382,11 +382,17 @@ pub struct CrosswalkRow {
     pub overlap: Option<f64>,
 }
 
+/// The internal alias of the key in a reaggregation; no value column may have this name.
+pub const REAGGREGATE_RESERVED: &str = "_k";
+
 /// The key and value columns to reaggregate. The server checks every name against the dataset's
 /// schema before it gets here; this module only quotes them.
 #[derive(Debug, Clone)]
 pub struct ReaggregateSpec {
+    /// The dataset's key column (codes of the `from` boundary).
     pub key: String,
+    /// The result's key column (the `to` boundary's code field).
+    pub out_key: String,
     pub columns: Vec<String>,
     pub method: Method,
 }
@@ -422,6 +428,11 @@ pub async fn reaggregate(
         }
         if spec.columns.is_empty() {
             return Err(QueryError::rejected("Choose at least one numeric column."));
+        }
+        if spec.columns.iter().any(|c| c == REAGGREGATE_RESERVED) {
+            return Err(QueryError::rejected(format!(
+                "A column may not be named {REAGGREGATE_RESERVED}."
+            )));
         }
         if spec.method == Method::Mean && crosswalk.iter().any(|r| r.overlap.is_none()) {
             return Err(QueryError::rejected(
@@ -540,7 +551,7 @@ fn reaggregate_on(
     let out_sql = format!(
         "SELECT x.to_code AS {key}, {body} FROM xw x JOIN src s ON s._k = x.from_code \
          GROUP BY x.to_code ORDER BY x.to_code",
-        key = ident(&spec.key),
+        key = ident(&spec.out_key),
     );
     let rows: i64 = conn
         .query_row(

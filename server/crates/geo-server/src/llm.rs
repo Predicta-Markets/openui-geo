@@ -23,6 +23,7 @@ use crate::error::ApiError;
 use crate::geographies::{MatchRequest, TOOL_ROWS, create_join};
 use crate::geomatch_source::GuardedColumnSource;
 use crate::query::{QueryOutcome, QueryRequest, run_guarded, to_api};
+use crate::reaggregate::ReaggregateRequest;
 
 /// Most rows a `run_sql` result returns inline. The engine is asked for one more row to tell
 /// whether the result is over this limit.
@@ -148,12 +149,12 @@ fn args<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, ApiError> {
     post,
     path = "/v1/llm/tools/{name}",
     summary = "Run a tool call",
-    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset and run_sql answer with a result object; register_projection answers 501 until the projections card lands.",
-    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql or register_projection")),
+    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, match_geography and reaggregate answer with a result object; register_projection answers 501 until the projections card lands.",
+    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql, match_geography, reaggregate or register_projection")),
     request_body = Object,
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The tool result (kind: datasets, dataset, brief, rows, dataset or over_limit)", body = Object),
+        (status = 200, description = "The tool result (kind: datasets, dataset, brief, rows, dataset, over_limit, geography_match or reaggregated)", body = Object),
         (status = 400, description = "Bad arguments, or a query that is rejected", body = crate::error::ErrorEnvelope),
         (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
         (status = 403, description = "A dataset belongs to another host", body = crate::error::ErrorEnvelope),
@@ -185,6 +186,7 @@ pub async fn run_tool(
         "describe_dataset" => describe_dataset(state, host, args(body)?).await,
         "run_sql" => run_sql(state, host, args(body)?).await,
         "match_geography" => match_geography(state, host, args(body)?).await,
+        "reaggregate" => reaggregate(state, host, args(body)?).await,
         "register_projection" => {
             let _: RegisterArgs = args(body)?;
             Err(ApiError::new(
@@ -341,4 +343,26 @@ async fn match_geography(
             view.level
         ),
     }))
+}
+
+/// Reaggregate a dataset to another boundary. The model gets the new dataset's ID and how it was
+/// estimated, never its rows.
+async fn reaggregate(
+    state: &AppState,
+    host: &str,
+    req: ReaggregateRequest,
+) -> Result<Value, ApiError> {
+    let out = crate::reaggregate::run(state, host, req).await?;
+    let summary = format!(
+        "{} rows saved as dataset {}, {}. Show the values as estimates.",
+        out.row_count,
+        out.dataset_id,
+        out.label.to_lowercase()
+    );
+    let mut v = serde_json::to_value(&out).map_err(|_| ApiError::internal())?;
+    if let Some(m) = v.as_object_mut() {
+        m.insert("kind".into(), json!("reaggregated"));
+        m.insert("summary".into(), json!(summary));
+    }
+    Ok(v)
 }

@@ -1,5 +1,6 @@
-//! The `reaggregate` agent tool definition (OUG-31) must match the endpoint's request body, in the
-//! three shapes hosts use: OpenAI function calling, Anthropic tool use, and MCP.
+//! The `reaggregate` agent tool definition (OUG-31), as `GET /v1/llm/tools` serves it, must match
+//! the endpoint's request body, in the three shapes hosts use: OpenAI function calling, Anthropic
+//! tool use, and MCP.
 
 mod common;
 
@@ -8,8 +9,6 @@ use std::collections::BTreeSet;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
-
-const FIXTURE: &str = include_str!("fixtures/tools/reaggregate.json");
 
 fn keys(v: &Value) -> BTreeSet<String> {
     v.as_object().unwrap().keys().cloned().collect()
@@ -33,14 +32,32 @@ async fn the_reaggregate_tool_matches_the_endpoint_request_body() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
 
-    let tool: Value = serde_json::from_str(FIXTURE).unwrap();
-    assert_eq!(tool["name"], "reaggregate");
-    let shapes = [
-        ("openai", &tool["openai"]["function"]["parameters"]),
-        ("anthropic", &tool["anthropic"]["input_schema"]),
-        ("mcp", &tool["mcp"]["inputSchema"]),
-    ];
-    for (shape, schema) in shapes {
+    let mut served = Vec::new();
+    for (format, name_at, schema_at) in [
+        ("openai", "/function/name", "/function/parameters"),
+        ("anthropic", "/name", "/input_schema"),
+        ("mcp", "/name", "/inputSchema"),
+    ] {
+        let (res, body) = send(
+            &router(),
+            get_with_token(&format!("/v1/llm/tools?format={format}"), "tok-levdex"),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let list = json(&body);
+        let tool = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t.pointer(name_at) == Some(&Value::from("reaggregate")))
+            .unwrap_or_else(|| panic!("{format} lists reaggregate"))
+            .clone();
+        if format == "openai" {
+            assert_eq!(tool["type"], "function");
+        }
+        served.push((format, tool.pointer(schema_at).unwrap().clone()));
+    }
+    for (shape, schema) in &served {
         assert_eq!(
             keys(&schema["properties"]),
             endpoint_props,
@@ -63,5 +80,4 @@ async fn the_reaggregate_tool_matches_the_endpoint_request_body() {
             "{shape} method"
         );
     }
-    assert_eq!(tool["openai"]["type"], "function");
 }

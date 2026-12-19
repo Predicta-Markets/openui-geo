@@ -72,11 +72,21 @@ impl Env {
     }
 
     async fn boundary(&self, name: &str, squares: &[(&str, f64, f64)]) -> String {
+        self.boundary_with(name, "pcode", squares).await
+    }
+
+    /// A boundary of unit squares whose codes are in `code_field`.
+    async fn boundary_with(
+        &self,
+        name: &str,
+        code_field: &str,
+        squares: &[(&str, f64, f64)],
+    ) -> String {
         let id = format!("bnd_{name}_{}_2020", self.tag);
         let feats: Vec<Value> = squares
             .iter()
             .map(|(code, x0, x1)| {
-                json!({"type": "Feature", "properties": {"pcode": code},
+                json!({"type": "Feature", "properties": {code_field: code},
                     "geometry": {"type": "Polygon", "coordinates": [[
                         [x0, 0.0], [x1, 0.0], [x1, 1.0], [x0, 1.0], [x0, 0.0]]]}})
             })
@@ -86,7 +96,7 @@ impl Env {
             ("id", id.as_str()),
             ("level", "adm3"),
             ("vintage", "2020"),
-            ("code_field", "pcode"),
+            ("code_field", code_field),
             ("code_system", "pcode"),
             ("source", "Test"),
             ("licence", "CC-BY-4.0"),
@@ -167,9 +177,13 @@ impl Env {
     }
 
     async fn reaggregate(&self, body: Value) -> (StatusCode, Value) {
+        self.post_json("/v1/geographies/reaggregate", body).await
+    }
+
+    async fn post_json(&self, path: &str, body: Value) -> (StatusCode, Value) {
         let req = Request::builder()
             .method("POST")
-            .uri("/v1/geographies/reaggregate")
+            .uri(path)
             .header("authorization", "Bearer tok-levdex")
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
@@ -187,7 +201,11 @@ impl Env {
 
     /// The rows of a result dataset, read back through the guarded query endpoint.
     async fn rows(&self, dataset_id: &str, columns: &str) -> Vec<Value> {
-        let sql = format!("SELECT {columns} FROM {dataset_id} ORDER BY pcode");
+        self.rows_by(dataset_id, columns, "pcode").await
+    }
+
+    async fn rows_by(&self, dataset_id: &str, columns: &str, order: &str) -> Vec<Value> {
+        let sql = format!("SELECT {columns} FROM {dataset_id} ORDER BY {order}");
         let req = Request::builder()
             .method("POST")
             .uri("/v1/query")
@@ -359,6 +377,9 @@ async fn refusals_say_what_to_change() {
         )
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    // A column named twice.
+    let (s, b) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["people", "people"]})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // A hostile column name is not in the schema, so it never reaches SQL.
     let (s, b) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "method": "sum", "columns": ["people\"; DROP TABLE x; --"]})).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
@@ -383,5 +404,73 @@ async fn refusals_say_what_to_change() {
         .reaggregate(json!({"dataset": pg, "from": from, "to": to, "method": "sum"}))
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    env.db.drop_db().await;
+}
+
+#[tokio::test]
+async fn the_result_is_keyed_by_the_target_boundarys_code_field() {
+    let env = Env::new().await;
+    // The source boundary's codes are in pcode, the target's in zcta: the result must use zcta.
+    let from = env
+        .boundary("kold", &[("O1", 0.0, 3.0), ("O2", 3.0, 4.0)])
+        .await;
+    let to = env
+        .boundary_with("knew", "zcta", &[("N1", 0.0, 2.0), ("N2", 2.0, 4.0)])
+        .await;
+    let ds = env.file_dataset(&from).await;
+    let cw = env.crosswalk_file(&from, &to, EXACT).await;
+    let (status, body) = env.reaggregate(json!({"dataset": ds, "from": from, "to": to, "crosswalk": cw, "method": "sum", "columns": ["people"]})).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let out = body["dataset_id"].as_str().unwrap();
+    let d = geo_registry::get(&env.db.pool, out).await.unwrap().unwrap();
+    assert_eq!(
+        d.geometry_ref,
+        Some(json!({"boundary": to, "join_key": "zcta"}))
+    );
+    let names: Vec<&str> = d.schema["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["zcta", "people"]);
+    let rows = env.rows_by(out, "zcta, people", "zcta").await;
+    assert_eq!(rows[0]["zcta"], "N1", "{rows:?}");
+    assert!(close(num(&rows[0], "people"), 20.0), "{rows:?}");
+    assert_eq!(rows[1]["zcta"], "N2", "{rows:?}");
+    env.db.drop_db().await;
+}
+
+#[tokio::test]
+async fn the_reaggregate_tool_gives_the_endpoints_result() {
+    let env = Env::new().await;
+    let (from, to) = env.pair_a().await;
+    let ds = env.file_dataset(&from).await;
+    let cw = env.crosswalk_file(&from, &to, EXACT).await;
+    let (status, body) = env
+        .post_json(
+            "/v1/llm/tools/reaggregate",
+            json!({"dataset": ds, "from": from, "to": to, "crosswalk": cw, "method": "sum", "columns": ["people"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["kind"], "reaggregated");
+    assert_eq!(body["estimated"], true);
+    assert_eq!(body["label"], "Estimated (custom weights)");
+    assert_eq!(body["row_count"], 2);
+    assert!(body.get("rows").is_none(), "no rows go to the model");
+    let rows = env
+        .rows(body["dataset_id"].as_str().unwrap(), "pcode, people")
+        .await;
+    let total: f64 = rows.iter().map(|r| num(r, "people")).sum();
+    assert!(close(total, 40.0), "{total}");
+    // Refusals carry the endpoint's status.
+    let (status, b) = env
+        .post_json(
+            "/v1/llm/tools/reaggregate",
+            json!({"dataset": ds, "from": to, "to": from, "method": "sum"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     env.db.drop_db().await;
 }
