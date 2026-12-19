@@ -410,6 +410,51 @@ async fn sidecar_errors_become_our_errors_without_its_text() {
 }
 
 #[tokio::test]
+async fn only_an_unreadable_zone_file_asks_for_the_boundary_again() {
+    let env = env().await;
+    let detail = |d: &str| json!({ "detail": d }).to_string().into_bytes();
+    let boundary_body = json!({"zones": env.boundary, "stats": ["mean"]});
+
+    env.fake
+        .answer(400, detail("Zones file cannot be read."), None);
+    let (status, body) = env.stats("ds_rain", boundary_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("register it again"),
+        "{body}"
+    );
+
+    // Any other refusal, such as a raster in another CRS, keeps the general message.
+    env.fake
+        .answer(400, detail("Raster must be in EPSG:4326."), None);
+    let (status, body) = env.stats("ds_rain", boundary_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        !body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("register"),
+        "{body}"
+    );
+
+    // A sidecar that cannot reach stored zones is a service fault, not the caller's.
+    for d in [
+        "S3 zones are not configured on this sidecar.",
+        "Source is not under an allowed prefix.",
+    ] {
+        env.fake.answer(400, detail(d), None);
+        let (status, body) = env.stats("ds_rain", boundary_body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{d}: {body}");
+        assert_eq!(body["error"]["code"], "upstream_error", "{body}");
+        assert!(!body.to_string().contains("S3 zones"), "{body}");
+    }
+    env.finish().await;
+}
+
+#[tokio::test]
 async fn oversized_zones_are_413_before_the_sidecar_is_called() {
     let env = env().await;
     let (status, body) = env
@@ -456,6 +501,11 @@ async fn bad_requests_and_refused_sources_never_reach_the_sidecar() {
         (
             "ds_rain",
             json!({"zones": "ds_zones", "stats": ["mean"], "zone_field": "mean"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "ds_rain",
+            json!({"zones": "ds_zones", "stats": ["mean"], "zone_field": "geometry"}),
             StatusCode::BAD_REQUEST,
         ),
         (

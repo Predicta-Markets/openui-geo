@@ -155,7 +155,8 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
             let info = postgis::describe(&pool, &t).await.map_err(fail)?;
             Ok(Provider::Postgis(t, info, pool))
         }
-        // A statistics table (`raster::stats`) keeps its drawing tiles beside its GeoParquet.
+        // A table that keeps drawing tiles beside its GeoParquet. Today only statistics results
+        // (`raster::stats`) set `tiles_path` on a table; any other table with tiles is served too.
         Source::Duckdb if d.kind == Kind::Table => match d.tiles_path.as_deref() {
             Some(tiles) => state
                 .tiles

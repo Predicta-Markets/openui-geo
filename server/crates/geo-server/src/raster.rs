@@ -455,10 +455,10 @@ pub fn check_stats(
         return Err(bad("band must be a band number from 1."));
     }
     if let Some(field) = &zone_field
-        && (field.trim().is_empty() || stats.contains(field))
+        && (field.trim().is_empty() || stats.contains(field) || field == "geometry")
     {
         return Err(bad(
-            "zone_field must name a column that is not a statistic.",
+            "zone_field must name a column that is not a statistic or the geometry.",
         ));
     }
     Ok(StatsRequest {
@@ -627,7 +627,14 @@ async fn sidecar_stats(
             status = status.as_u16(),
             "statistics service returned an error"
         );
-        return Err(stats_status_error(status, boundary));
+        // Only the sidecar's `detail` is read, and only to pick one of our messages.
+        let detail = res
+            .bytes()
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get("detail").and_then(Value::as_str).map(str::to_string));
+        return Err(stats_status_error(status, boundary, detail.as_deref()));
     }
     let bytes = res
         .bytes()
@@ -653,12 +660,32 @@ fn stats_transport_error(err: reqwest::Error) -> ApiError {
     }
 }
 
+/// Sidecar `detail` texts that mean the zones file is missing or unreadable.
+const SIDECAR_ZONES_UNREADABLE: &str = "Zones file cannot be read.";
+/// Sidecar `detail` texts that mean it is not set up to read stored zones.
+const SIDECAR_ZONES_NOT_CONFIGURED: &[&str] = &[
+    "S3 zones are not configured on this sidecar.",
+    "Source is not under an allowed prefix.",
+    "Source must be a local path or an allowed s3:// URL.",
+];
+
 /// The sidecar's answers for a statistics run. Its message is replaced by ours, so no sidecar
-/// path or URL reaches the client.
-fn stats_status_error(status: StatusCode, boundary: bool) -> ApiError {
+/// path or URL reaches the client: its `detail` is only compared with known fixed texts.
+fn stats_status_error(status: StatusCode, boundary: bool, detail: Option<&str>) -> ApiError {
     match status.as_u16() {
         413 => ApiError::payload_too_large("The zones or the raster are too large for statistics."),
-        400 if boundary => bad(
+        400 if detail.is_some_and(|d| SIDECAR_ZONES_NOT_CONFIGURED.contains(&d)) => {
+            tracing::warn!(
+                detail,
+                "statistics service cannot read the source: check its allowed prefixes and S3 settings"
+            );
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "upstream_error",
+                "The statistics service is not set up to read these sources. Its allowed prefixes or storage settings need checking.",
+            )
+        }
+        400 if boundary && detail == Some(SIDECAR_ZONES_UNREADABLE) => bad(
             "The boundary's zone file cannot be read. A boundary registered before zone statistics existed has none: register it again.",
         ),
         400 => bad(

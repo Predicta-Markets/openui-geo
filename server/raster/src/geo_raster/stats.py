@@ -56,6 +56,10 @@ ENV_MAX_ZONES = "GEO_RASTER_STATS_MAX_ZONES"
 ENV_MAX_PIXELS = "GEO_RASTER_STATS_MAX_PIXELS"
 ENV_TIMEOUT = "GEO_RASTER_STATS_TIMEOUT_SECS"
 ENV_S3_ENDPOINT = "GEO_RASTER_S3_ENDPOINT"
+# The repository's shared S3 settings (`.env.example`, `docker-compose.yml`, the workspace). The
+# sidecar's own variable wins when both are set.
+ENV_SHARED_S3_ENDPOINT = "GEO_S3_ENDPOINT_URL"
+ENV_SHARED_S3_REGION = "GEO_S3_REGION"
 
 
 @dataclass(frozen=True)
@@ -97,9 +101,18 @@ def limits_from_env(env: Mapping[str, str]) -> StatsLimits:
 
 
 def s3_access_from_env(env: Mapping[str, str]) -> S3Access:
+    endpoint = (
+        env.get(ENV_S3_ENDPOINT, "").strip() or env.get(ENV_SHARED_S3_ENDPOINT, "").strip() or None
+    )
+    region = (
+        env.get(ENV_SHARED_S3_REGION, "").strip()
+        or env.get("AWS_REGION", "").strip()
+        or env.get("AWS_DEFAULT_REGION", "").strip()
+        or "us-east-1"
+    )
     return S3Access(
-        endpoint=env.get(ENV_S3_ENDPOINT, "").strip() or None,
-        region=env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or "us-east-1",
+        endpoint=endpoint,
+        region=region,
         access_key=env.get("AWS_ACCESS_KEY_ID") or None,
         secret_key=env.get("AWS_SECRET_ACCESS_KEY") or None,
     )

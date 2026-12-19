@@ -305,3 +305,27 @@ def test_limits_and_s3_settings_come_from_the_environment() -> None:
     s3 = s3_access_from_env(env)
     assert s3.configured() and s3.endpoint == "http://rustfs:9000"
     assert not s3_access_from_env({}).configured()
+
+
+def test_the_shared_s3_settings_alone_configure_s3_zones() -> None:
+    env = {
+        "GEO_S3_ENDPOINT_URL": "http://rustfs:9000",
+        "GEO_S3_REGION": "eu-central-1",
+        "AWS_ACCESS_KEY_ID": "key",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+    }
+    s3 = s3_access_from_env(env)
+    assert s3.configured()
+    assert s3.endpoint == "http://rustfs:9000"
+    assert s3.region == "eu-central-1"
+
+
+def test_the_sidecar_s3_endpoint_wins_over_the_shared_one() -> None:
+    env = {
+        "GEO_RASTER_S3_ENDPOINT": "http://sidecar-s3:9000",
+        "GEO_S3_ENDPOINT_URL": "http://rustfs:9000",
+        "AWS_ACCESS_KEY_ID": "key",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+    }
+    assert s3_access_from_env(env).endpoint == "http://sidecar-s3:9000"
+    assert s3_access_from_env({"GEO_S3_ENDPOINT_URL": "http://rustfs:9000"}).region == "us-east-1"
