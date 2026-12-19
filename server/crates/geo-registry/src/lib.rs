@@ -304,7 +304,7 @@ pub async fn insert_live(
 pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {
     let mut tx = pool.begin().await?;
     if let Some(geometry_ref) = &d.geometry_ref {
-        boundary::validate_join(&mut tx, geometry_ref, &d.schema, &d.owner_host).await?;
+        boundary::validate_join(&mut tx, geometry_ref, d.kind, &d.schema, &d.owner_host).await?;
     }
     let out = insert_row(&mut tx, d).await?;
     tx.commit().await?;
