@@ -207,8 +207,9 @@ pub fn input_driver(file: &Path) -> Result<&'static str, RegistryError> {
     }
 }
 
-/// Settings for every GDAL run: no VRT drivers, and no reads over the network.
-const GDAL_ENV: &[(&str, &str)] = &[
+/// Settings for every GDAL run: no VRT drivers, and no reads over the network. geo-server's
+/// dataset ingest applies the same settings.
+pub const GDAL_ENV: &[(&str, &str)] = &[
     ("GDAL_SKIP", "VRT OGR_VRT"),
     // No extension matches, so `/vsicurl/` and friends refuse every URL.
     ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".openui-geo-no-network"),

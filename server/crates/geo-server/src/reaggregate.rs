@@ -324,6 +324,7 @@ pub async fn reaggregate(
         name: format!("{} reaggregated to {}", d.name, req.to),
         location: out.path.to_string_lossy().to_string(),
         geometry_ref: Some(json!({"boundary": req.to, "join_key": key})),
+        tiles_path: None,
         crs_source: None,
         schema: json!({
             "columns": out_columns,

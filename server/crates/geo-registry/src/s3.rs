@@ -2,21 +2,33 @@
 //!
 //! One client per bucket, built from the same settings as the managed bucket. The endpoint is
 //! operator configuration (`GEO_S3_ENDPOINT_URL`); it is never resolved from a request.
+//!
+//! Dataset files are written under [`MANAGED_PREFIX`] and boundary tiles under `boundaries/`.
+//! `remove` refuses any location outside the configured bucket, so a bad record can never delete a
+//! file the server does not own. Reads (`get_to_file`) take the bucket from the URL: hosts register
+//! files in their own buckets, and the caller's allowlist (`GEO_ALLOWED_SOURCE_PREFIXES`) decides
+//! which ones may be read.
 
 use std::path::Path;
 use std::sync::Arc;
 
+use futures::StreamExt;
 use object_store::aws::AmazonS3Builder;
+use object_store::buffered::BufWriter;
 use object_store::path::Path as ObjectPath;
 use object_store::{ObjectStore, PutPayload};
+use tokio::io::AsyncWriteExt;
 
-use crate::{Dataset, FileStore, RegistryError};
+use crate::{Dataset, FileStore, GetError, RegistryError};
+
+/// Key prefix of every dataset file this store writes.
+pub const MANAGED_PREFIX: &str = "datasets/";
 
 /// Connection settings for S3 storage. All four keys must be set for managed storage.
 #[derive(Clone)]
 pub struct S3Settings {
     pub endpoint_url: Option<String>,
-    /// The managed bucket: boundary tiles are written under `boundaries/`.
+    /// The managed bucket: dataset files go under `datasets/`, boundary tiles under `boundaries/`.
     pub bucket: String,
     pub region: String,
     pub access_key_id: String,
@@ -54,7 +66,14 @@ pub fn client(settings: &S3Settings, bucket: &str) -> Result<Arc<dyn ObjectStore
         .map_err(|e| RegistryError::Unavailable(format!("S3 client: {e}")))
 }
 
-/// Managed storage in the configured bucket. `remove` deletes the object a dataset names.
+/// Splits `s3://bucket/key` into the bucket and the key.
+pub fn split_s3_url(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("s3://")?;
+    let (bucket, key) = rest.split_once('/')?;
+    (!bucket.is_empty() && !key.is_empty()).then_some((bucket, key))
+}
+
+/// Managed storage in the configured bucket.
 pub struct S3FileStore {
     settings: S3Settings,
     client: Arc<dyn ObjectStore>,
@@ -69,32 +88,98 @@ impl S3FileStore {
     pub fn settings(&self) -> &S3Settings {
         &self.settings
     }
-}
 
-/// Splits `s3://bucket/key` into the bucket and the key.
-pub fn split_s3_url(url: &str) -> Option<(&str, &str)> {
-    let rest = url.strip_prefix("s3://")?;
-    let (bucket, key) = rest.split_once('/')?;
-    (!bucket.is_empty() && !key.is_empty()).then_some((bucket, key))
+    pub fn bucket(&self) -> &str {
+        &self.settings.bucket
+    }
+
+    /// The `s3://` location of a key in this store's bucket.
+    pub fn location_of(&self, key: &str) -> String {
+        format!("s3://{}/{key}", self.settings.bucket)
+    }
+
+    /// The client for `bucket`: the managed one, or a new one with the same settings.
+    fn client_for(&self, bucket: &str) -> Result<Arc<dyn ObjectStore>, RegistryError> {
+        if bucket == self.settings.bucket {
+            Ok(self.client.clone())
+        } else {
+            client(&self.settings, bucket)
+        }
+    }
+
+    /// Keys under `prefix` in the bucket, for tests and operations.
+    pub async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, String> {
+        let prefix = ObjectPath::from(prefix);
+        let mut stream = self.client.list(Some(&prefix));
+        let mut keys = Vec::new();
+        while let Some(meta) = stream.next().await {
+            let meta = meta.map_err(|e| format!("list failed: {e}"))?;
+            keys.push(meta.location.to_string());
+        }
+        Ok(keys)
+    }
+
+    /// Writes an object under any key (tests only; registrations write under managed prefixes).
+    pub async fn put_test_object(&self, key: &str, path: &Path) -> Result<(), String> {
+        self.put(key, path)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Deletes a location in the managed bucket; any other bucket is refused.
+    async fn delete_managed(&self, location: &str) -> Result<(), String> {
+        let (bucket, _) =
+            split_s3_url(location).ok_or_else(|| format!("not an s3 location: {location}"))?;
+        if bucket != self.settings.bucket {
+            return Err(format!("{location} is outside the managed bucket"));
+        }
+        self.remove_location(location)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[async_trait::async_trait]
 impl FileStore for S3FileStore {
     async fn remove(&self, dataset: &Dataset) -> Result<(), String> {
-        self.remove_location(&dataset.location)
-            .await
-            .map_err(|e| e.to_string())
+        self.delete_managed(&dataset.location).await?;
+        if let Some(tiles) = &dataset.tiles_path {
+            self.delete_managed(tiles).await?;
+        }
+        Ok(())
     }
 
+    /// Streams the file in parts, so a large upload is never held in memory.
     async fn put(&self, key: &str, path: &Path) -> Result<String, RegistryError> {
-        let bytes = tokio::fs::read(path)
+        let mut file = tokio::fs::File::open(path)
             .await
             .map_err(|e| RegistryError::Store(format!("reading {}: {e}", path.display())))?;
-        self.client
-            .put(&ObjectPath::from(key), PutPayload::from(bytes))
+        let len = file
+            .metadata()
             .await
-            .map_err(|e| RegistryError::Store(format!("uploading {key}: {e}")))?;
-        Ok(format!("s3://{}/{key}", self.settings.bucket))
+            .map_err(|e| RegistryError::Store(format!("reading {}: {e}", path.display())))?
+            .len();
+        let object = ObjectPath::from(key);
+        if len == 0 {
+            // A multipart upload needs at least one part; write empty objects directly.
+            self.client
+                .put(&object, PutPayload::default())
+                .await
+                .map_err(|e| RegistryError::Store(format!("uploading {key}: {e}")))?;
+        } else {
+            let mut writer = BufWriter::new(self.client.clone(), object);
+            let copied = tokio::io::copy(&mut file, &mut writer).await;
+            if let Err(e) = copied {
+                let _ = writer.abort().await;
+                return Err(RegistryError::Store(format!("uploading {key}: {e}")));
+            }
+            writer
+                .shutdown()
+                .await
+                .map_err(|e| RegistryError::Store(format!("uploading {key}: {e}")))?;
+        }
+        Ok(self.location_of(key))
     }
 
     async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
@@ -131,14 +216,62 @@ impl FileStore for S3FileStore {
     async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
         let (bucket, key) = split_s3_url(location)
             .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;
-        let client = if bucket == self.settings.bucket {
-            self.client.clone()
-        } else {
-            client(&self.settings, bucket)?
-        };
+        let client = self.client_for(bucket)?;
         match client.delete(&ObjectPath::from(key)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(RegistryError::Store(format!("deleting {location}: {e}"))),
         }
+    }
+
+    async fn put_file(&self, key: &str, path: &Path) -> Result<String, String> {
+        if !key.starts_with(MANAGED_PREFIX) {
+            return Err(format!("managed keys start with {MANAGED_PREFIX}"));
+        }
+        self.put(key, path).await.map_err(|e| e.to_string())
+    }
+
+    async fn remove_locations(&self, locations: &[String]) -> Result<(), String> {
+        for location in locations {
+            self.delete_managed(location).await?;
+        }
+        Ok(())
+    }
+
+    async fn get_to_file(
+        &self,
+        location: &str,
+        path: &Path,
+        max_bytes: u64,
+    ) -> Result<u64, GetError> {
+        // Any bucket: the caller has already checked `location` against its allowlist.
+        let (bucket, key) = split_s3_url(location)
+            .ok_or_else(|| GetError::Failed(format!("not an s3 location: {location}")))?;
+        let client = self
+            .client_for(bucket)
+            .map_err(|e| GetError::Failed(e.to_string()))?;
+        let mut stream = client
+            .get(&ObjectPath::from(key))
+            .await
+            .map_err(|e| GetError::Failed(format!("cannot read {location}: {e}")))?
+            .into_stream();
+        let mut file = tokio::fs::File::create(path)
+            .await
+            .map_err(|e| GetError::Failed(format!("cannot write temp file: {e}")))?;
+        let mut total: u64 = 0;
+        while let Some(chunk) = stream.next().await {
+            let chunk =
+                chunk.map_err(|e| GetError::Failed(format!("read of {location} failed: {e}")))?;
+            total += chunk.len() as u64;
+            if total > max_bytes {
+                return Err(GetError::TooLarge);
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| GetError::Failed(format!("cannot write temp file: {e}")))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| GetError::Failed(format!("cannot write temp file: {e}")))?;
+        Ok(total)
     }
 }

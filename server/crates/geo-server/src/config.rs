@@ -2,9 +2,12 @@
 //!
 //! `Config::from_lookup` takes a lookup function so tests never touch the process env.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+
+use serde::Deserialize;
 
 /// One configured host token. Tokens are secrets: `Debug` never prints them.
 #[derive(Clone, PartialEq, Eq)]
@@ -20,6 +23,70 @@ impl fmt::Debug for TokenEntry {
             .field("token", &"<redacted>")
             .finish()
     }
+}
+
+/// One named PostGIS connection (`GEO_PG_CONNECTIONS`, OUG-23). The URL logs in as a read-only role,
+/// so it is a secret: `Debug` never prints the password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PgConnectionConfig {
+    pub url: String,
+    /// Default tile cache age in seconds for datasets on this connection.
+    pub max_age: Option<u32>,
+}
+
+impl fmt::Debug for PgConnectionConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PgConnectionConfig")
+            .field("url", &redact_url(&self.url))
+            .field("max_age", &self.max_age)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPgConnection {
+    url: String,
+    max_age: Option<u32>,
+}
+
+/// Parse `{"name": {"url": "postgres://...", "max_age": 30}}`. Error messages never echo a URL.
+pub fn parse_pg_connections(raw: &str) -> Result<BTreeMap<String, PgConnectionConfig>, String> {
+    let parsed: BTreeMap<String, RawPgConnection> = serde_json::from_str(raw).map_err(|e| {
+        format!("must be a JSON object like {{\"name\": {{\"url\": \"postgres://...\"}}}}: {e}")
+    })?;
+    let mut out = BTreeMap::new();
+    for (name, c) in parsed {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(format!(
+                "connection name {name:?} must use lower case letters, digits and _"
+            ));
+        }
+        if !(c.url.starts_with("postgres://") || c.url.starts_with("postgresql://"))
+            || c.url.contains(char::is_whitespace)
+        {
+            return Err(format!(
+                "connection {name:?} needs a postgres:// URL with no spaces"
+            ));
+        }
+        if c.max_age.is_some_and(|m| !(1..=86_400).contains(&m)) {
+            return Err(format!(
+                "connection {name:?} has a max_age outside 1 to 86400 seconds"
+            ));
+        }
+        out.insert(
+            name,
+            PgConnectionConfig {
+                url: c.url,
+                max_age: c.max_age,
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// Default largest boundary file, 256 MiB. Overridden by `GEO_BOUNDARY_MAX_BYTES`.
@@ -72,6 +139,12 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// Seconds between expiry runs; 0 turns the job off.
     pub expiry_interval_secs: u64,
+    /// Uploads larger than this are converted as a background job (`202`).
+    pub async_threshold_bytes: u64,
+    /// Largest upload, and largest remote object read for registration by URL.
+    pub max_upload_bytes: u64,
+    /// Each GDAL process is killed after this many seconds.
+    pub gdal_timeout_secs: u64,
     /// HMAC key for signed tile URLs. A secret: `Debug` never prints it.
     pub tile_signing_secret: String,
     /// How long a signed tile URL stays valid.
@@ -90,6 +163,9 @@ pub struct Config {
     pub ingest_timeout_secs: u64,
     /// The GDAL program that reads and writes boundary files (`GEO_OGR2OGR`).
     pub ogr2ogr: String,
+    /// Named PostGIS connections for live sources, from `GEO_PG_CONNECTIONS`. Clients name one;
+    /// they never pass a URL.
+    pub pg_connections: BTreeMap<String, PgConnectionConfig>,
 }
 
 impl fmt::Debug for Config {
@@ -107,6 +183,9 @@ impl fmt::Debug for Config {
             .field("allowed_source_prefixes", &self.allowed_source_prefixes)
             .field("cors_origins", &self.cors_origins)
             .field("expiry_interval_secs", &self.expiry_interval_secs)
+            .field("async_threshold_bytes", &self.async_threshold_bytes)
+            .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("gdal_timeout_secs", &self.gdal_timeout_secs)
             .field("tile_signing_secret", &"<redacted>")
             .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
             .field("duckdb_extension_dir", &self.duckdb_extension_dir)
@@ -115,6 +194,7 @@ impl fmt::Debug for Config {
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
+            .field("pg_connections", &self.pg_connections)
             .finish()
     }
 }
@@ -199,11 +279,19 @@ impl Config {
         let query_max_rows = number("GEO_QUERY_MAX_ROWS", 5000).min(u32::MAX as u64) as u32;
         let query_timeout_ms = number("GEO_QUERY_TIMEOUT_MS", 10_000);
         let projection_ttl_days = number("GEO_PROJECTION_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let async_threshold_bytes = number("GEO_ASYNC_THRESHOLD_BYTES", 52_428_800);
+        let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
+        let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
         let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
         let query_derived_ttl_days =
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
+        if async_threshold_bytes > max_upload_bytes {
+            problems.push(format!(
+                "GEO_ASYNC_THRESHOLD_BYTES ({async_threshold_bytes}) must not be greater than GEO_MAX_UPLOAD_BYTES ({max_upload_bytes})"
+            ));
+        }
         let scratch_dir = get("GEO_SCRATCH_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("geo-server"));
@@ -228,7 +316,34 @@ impl Config {
                 })
                 .unwrap_or_default()
         };
-        let allowed_source_prefixes = list("GEO_ALLOWED_SOURCE_PREFIXES");
+        let allowed_source_prefixes: Vec<String> = list("GEO_ALLOWED_SOURCE_PREFIXES")
+            .into_iter()
+            .filter_map(|p| match validate_prefix(&p) {
+                Ok(normalised) => Some(normalised),
+                Err(e) => {
+                    problems.push(format!("GEO_ALLOWED_SOURCE_PREFIXES: {e}"));
+                    None
+                }
+            })
+            .collect();
+        let s3_bucket = get("GEO_S3_BUCKET");
+        let s3_keys = (get("AWS_ACCESS_KEY_ID"), get("AWS_SECRET_ACCESS_KEY"));
+        if s3_bucket.is_some() && (s3_keys.0.is_none() || s3_keys.1.is_none()) {
+            problems.push(
+                "GEO_S3_BUCKET is set, so AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required"
+                    .into(),
+            );
+        }
+        if s3_bucket.is_none()
+            && let Some(p) = allowed_source_prefixes
+                .iter()
+                .find(|p| p.starts_with("s3://"))
+        {
+            problems.push(format!(
+                "GEO_ALLOWED_SOURCE_PREFIXES: {p} is an s3:// prefix, so GEO_S3_BUCKET and the \
+                 AWS keys are required to read it"
+            ));
+        }
         let cors_origins = list("GEO_CORS_ORIGINS");
         for o in &cors_origins {
             if let Err(e) = validate_origin(o) {
@@ -241,6 +356,14 @@ impl Config {
             problems.push(format!("GEO_PUBLIC_URL: {e}"));
         }
 
+        let pg_connections = match get("GEO_PG_CONNECTIONS") {
+            None => BTreeMap::new(),
+            Some(v) => parse_pg_connections(&v).unwrap_or_else(|e| {
+                problems.push(format!("GEO_PG_CONNECTIONS {e}"));
+                BTreeMap::new()
+            }),
+        };
+
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
@@ -250,10 +373,10 @@ impl Config {
             database_url: database_url.expect("checked above"),
             s3: S3Config {
                 endpoint_url: get("GEO_S3_ENDPOINT_URL"),
-                bucket: get("GEO_S3_BUCKET"),
+                bucket: s3_bucket,
                 region: get("GEO_S3_REGION"),
-                access_key_id: get("AWS_ACCESS_KEY_ID"),
-                secret_access_key: get("AWS_SECRET_ACCESS_KEY"),
+                access_key_id: s3_keys.0,
+                secret_access_key: s3_keys.1,
             },
             raster_url: get("GEO_RASTER_URL"),
             public_url: public_url.map(|u| u.trim_end_matches('/').to_string()),
@@ -263,6 +386,9 @@ impl Config {
             allowed_source_prefixes,
             cors_origins,
             expiry_interval_secs,
+            async_threshold_bytes,
+            max_upload_bytes,
+            gdal_timeout_secs,
             tile_signing_secret: tile_signing_secret.expect("checked above"),
             tile_sig_ttl_secs,
             duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
@@ -273,6 +399,7 @@ impl Config {
             boundary_max_bytes,
             ingest_timeout_secs,
             ogr2ogr: get("GEO_OGR2OGR").unwrap_or_else(|| "ogr2ogr".into()),
+            pg_connections,
         })
     }
 
@@ -306,6 +433,75 @@ impl Config {
                 timeout,
             },
         }
+    }
+}
+
+/// Check one `GEO_ALLOWED_SOURCE_PREFIXES` entry and return it normalised to end in `/`.
+/// An absolute local directory (for PMTiles tile sources) is accepted without dot segments.
+/// `s3://`, `https://` and `http://` are accepted (boundary registration may read an `http://`
+/// prefix; dataset registration by URL refuses `http://` URLs whatever the allowlist says). The
+/// host (or bucket) must be exact and may not carry userinfo; the prefix may not carry a query,
+/// a fragment, dot segments or characters a URL parser rewrites. The result is the prefix as the
+/// WHATWG URL parser serialises it, the same form the URL guard matches against.
+pub fn validate_prefix(raw: &str) -> Result<String, String> {
+    if raw
+        .chars()
+        .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+    {
+        return Err(format!(
+            "{raw:?} may not contain backslashes, spaces or control characters"
+        ));
+    }
+    // An absolute local directory, for PMTiles tile sources on the server's disk. Registration
+    // by URL and boundary registration parse a URL scheme first, so they never match it.
+    if raw.starts_with('/') {
+        if raw.split('/').any(|seg| seg == "." || seg == "..") {
+            return Err(format!("{raw:?} may not contain dot segments"));
+        }
+        return Ok(raw.trim_end_matches('/').to_string() + "/");
+    }
+    let (scheme, rest) = if let Some(r) = raw.strip_prefix("s3://") {
+        ("s3", r)
+    } else if let Some(r) = raw.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = raw.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        return Err(format!(
+            "{raw:?} must be an absolute path or start with s3://, https:// or http://"
+        ));
+    };
+    if raw.contains('?') || raw.contains('#') {
+        return Err(format!("{raw:?} may not contain a query or a fragment"));
+    }
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if authority.is_empty() {
+        return Err(format!("{raw:?} has no host or bucket"));
+    }
+    if authority.contains('@') {
+        return Err(format!("{raw:?} may not contain userinfo"));
+    }
+    if path.split('/').any(|seg| {
+        let lower = seg.to_ascii_lowercase();
+        seg == "." || seg == ".." || ["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
+    }) {
+        return Err(format!("{raw:?} may not contain dot segments"));
+    }
+    // Hosts compare case-insensitively; the URL guard matches the parsed, lower-cased form.
+    let authority = if scheme == "s3" {
+        authority.to_string()
+    } else {
+        authority.to_ascii_lowercase()
+    };
+    let expected = format!("{scheme}://{authority}/{path}")
+        .trim_end_matches('/')
+        .to_string()
+        + "/";
+    match reqwest::Url::parse(&expected) {
+        Ok(u) if u.as_str() == expected => Ok(expected),
+        _ => Err(format!(
+            "{raw:?} is not a canonical URL prefix (no default port, encoded host or rewritten characters)"
+        )),
     }
 }
 
@@ -486,13 +682,22 @@ mod tests {
             "GEO_CORS_ORIGINS",
             "https://a.example, http://localhost:5173",
         ));
-        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://b/,http://x/"));
+        pairs.push((
+            "GEO_ALLOWED_SOURCE_PREFIXES",
+            "s3://b/,https://x/,/srv/tiles",
+        ));
+        pairs.push(("GEO_S3_BUCKET", "openui-geo"));
+        pairs.push(("AWS_ACCESS_KEY_ID", "k"));
+        pairs.push(("AWS_SECRET_ACCESS_KEY", "s"));
         let c = Config::from_lookup(lookup(&pairs)).unwrap();
         assert_eq!(
             c.cors_origins,
             ["https://a.example", "http://localhost:5173"]
         );
-        assert_eq!(c.allowed_source_prefixes.len(), 2);
+        assert_eq!(
+            c.allowed_source_prefixes,
+            ["s3://b/", "https://x/", "/srv/tiles/"]
+        );
     }
 
     #[test]
@@ -520,6 +725,32 @@ mod tests {
         assert!(parse_tokens("a=").is_err());
         assert!(parse_tokens("=x").is_err());
         assert!(parse_tokens("a=x,,b=y").is_err());
+    }
+
+    #[test]
+    fn prefixes_must_be_s3_https_or_http_without_userinfo() {
+        for bad in [
+            "https://x/a\\..\\b/",
+            "https://x/a\tb/",
+            "https://x:443/data/",
+            "ftp://x/",
+            "https://u:p@host/data/",
+            "https://host/data/?x=1",
+            "https://host/data/#frag",
+            "https://host/../etc/",
+            "https:///nohost/",
+            "relative/dir/",
+            "/srv/tiles/../etc/",
+            "/srv/./tiles/",
+        ] {
+            let mut pairs = BASE.to_vec();
+            pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", bad));
+            let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+            assert!(
+                err.to_string().contains("GEO_ALLOWED_SOURCE_PREFIXES"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
@@ -553,6 +784,133 @@ mod tests {
             pairs.push(("GEO_PUBLIC_URL", bad));
             assert!(Config::from_lookup(lookup(&pairs)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn prefixes_are_normalised_to_a_segment_boundary() {
+        assert_eq!(validate_prefix("https://x").unwrap(), "https://x/");
+        assert_eq!(
+            validate_prefix("https://x/data").unwrap(),
+            "https://x/data/"
+        );
+        assert_eq!(
+            validate_prefix("https://x/data/").unwrap(),
+            "https://x/data/"
+        );
+        assert_eq!(
+            validate_prefix("s3://openui-geo/tests/").unwrap(),
+            "s3://openui-geo/tests/"
+        );
+    }
+
+    #[test]
+    fn http_prefixes_are_accepted_for_boundary_sources() {
+        assert_eq!(
+            validate_prefix("http://rustfs:9000").unwrap(),
+            "http://rustfs:9000/"
+        );
+    }
+
+    #[test]
+    fn https_prefix_hosts_are_lower_cased() {
+        assert_eq!(
+            validate_prefix("https://Data.Example.com/X/").unwrap(),
+            "https://data.example.com/X/"
+        );
+    }
+
+    #[test]
+    fn s3_prefix_needs_a_configured_s3_store() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ALLOWED_SOURCE_PREFIXES", "s3://levdex-outputs/maps/"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_S3_BUCKET"), "{err}");
+        // An https-only allowlist needs no S3.
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_ALLOWED_SOURCE_PREFIXES",
+            "https://data.example.com/maps/",
+        ));
+        assert!(Config::from_lookup(lookup(&pairs)).is_ok());
+    }
+
+    #[test]
+    fn upload_threshold_may_not_exceed_upload_limit() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_ASYNC_THRESHOLD_BYTES", "600"));
+        pairs.push(("GEO_MAX_UPLOAD_BYTES", "500"));
+        let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+        assert!(err.to_string().contains("GEO_ASYNC_THRESHOLD_BYTES"));
+    }
+
+    #[test]
+    fn upload_and_gdal_limits_have_defaults() {
+        let c = Config::from_lookup(lookup(BASE)).unwrap();
+        assert_eq!(c.async_threshold_bytes, 52_428_800);
+        assert_eq!(c.max_upload_bytes, 524_288_000);
+        assert_eq!(c.gdal_timeout_secs, 300);
+    }
+
+    #[test]
+    fn s3_bucket_needs_credentials() {
+        let mut pairs = BASE.to_vec();
+        pairs.push(("GEO_S3_BUCKET", "openui-geo"));
+        assert!(Config::from_lookup(lookup(&pairs)).is_err());
+    }
+
+    #[test]
+    fn pg_connections_parse_and_default() {
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_PG_CONNECTIONS",
+            r#"{"levdex_ro": {"url": "postgres://geo_ro:pw-one@postgis:5432/app", "max_age": 30}, "other": {"url": "postgresql://ro:pw-two@db/x"}}"#,
+        ));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        assert_eq!(c.pg_connections.len(), 2);
+        assert_eq!(c.pg_connections["levdex_ro"].max_age, Some(30));
+        assert_eq!(c.pg_connections["other"].max_age, None);
+        assert!(
+            Config::from_lookup(lookup(BASE))
+                .unwrap()
+                .pg_connections
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pg_connections_reject_bad_values() {
+        let bad = [
+            "not json",
+            r#"["a"]"#,
+            r#"{"Bad-Name": {"url": "postgres://a@b/c"}}"#,
+            r#"{"": {"url": "postgres://a@b/c"}}"#,
+            r#"{"ok": {"url": "mysql://a@b/c"}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c d"}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "max_age": 0}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "max_age": 90000}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "dsn": "x"}}"#,
+        ];
+        for raw in bad {
+            let mut pairs = BASE.to_vec();
+            pairs.push(("GEO_PG_CONNECTIONS", raw));
+            let err = Config::from_lookup(lookup(&pairs)).unwrap_err();
+            assert!(err.to_string().contains("GEO_PG_CONNECTIONS"), "{raw}");
+            assert!(!err.to_string().contains("postgres://a@b"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn debug_redacts_pg_connection_passwords() {
+        let mut pairs = BASE.to_vec();
+        pairs.push((
+            "GEO_PG_CONNECTIONS",
+            r#"{"ro": {"url": "postgres://geo_ro:pg-conn-secret@postgis:5432/app"}}"#,
+        ));
+        let c = Config::from_lookup(lookup(&pairs)).unwrap();
+        let d = format!("{c:?}");
+        assert!(!d.contains("pg-conn-secret"), "{d}");
+        assert!(d.contains("geo_ro:<redacted>@postgis"), "{d}");
+        assert!(!format!("{:?}", c.pg_connections["ro"]).contains("pg-conn-secret"));
     }
 
     #[test]

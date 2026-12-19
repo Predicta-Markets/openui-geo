@@ -164,6 +164,7 @@ fn into_new_boundary(b: BoundaryRequest, owner: String) -> NewBoundary {
             source: Source::Pmtiles,
             name,
             location: String::new(),
+            tiles_path: None,
             geometry_ref: None,
             crs_source: None,
             schema: json!({"columns": []}),

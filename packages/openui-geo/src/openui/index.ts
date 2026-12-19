@@ -2,22 +2,34 @@
 import { createLibrary, type DefinedComponent, type Library } from "@openuidev/react-lang";
 // Layer and control modules register themselves with `registerGeoChild` when imported, before
 // GeoMap is defined, so the GeoMap `children` union includes them. Keep these imports above GeoMap.
+import { defineFeatureTable } from "./FeatureTable";
 import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
 import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
+import { RasterLayer } from "./RasterLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
 import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
 export { MAX_LAYERS } from "./children";
+export { useGeoSelectAction } from "./actions";
 
 registerGeoChild(PointLayerDefinition, "layer");
 
 /** Every geo component, ready to merge into a host's OpenUI library. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const geoComponents: DefinedComponent<any>[] = [defineGeoMap(), VectorLayer, PointLayerDefinition, MapLegend, LayerControl, GeographyMatchReview];
+export const geoComponents: DefinedComponent<any>[] = [
+  defineGeoMap(),
+  VectorLayer,
+  RasterLayer,
+  PointLayerDefinition,
+  MapLegend,
+  LayerControl,
+  defineFeatureTable(),
+  GeographyMatchReview,
+];
 
 export interface GeoLibraryOptions {
   /** The host's own components, merged with the geo ones. */

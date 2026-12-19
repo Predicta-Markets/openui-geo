@@ -125,6 +125,7 @@ impl Env {
                 name: "Counts".into(),
                 location: location.into(),
                 geometry_ref: Some(json!({"boundary": boundary, "join_key": "pcode"})),
+                tiles_path: None,
                 crs_source: None,
                 schema: json!({"columns": [
                     {"name": "pcode", "type": "varchar"},

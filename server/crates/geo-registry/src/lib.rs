@@ -12,9 +12,10 @@ pub mod brief;
 pub mod crosswalk;
 pub mod crosswalk_area;
 pub mod geomatch;
+pub mod jobs;
 pub mod s3;
 
-pub use s3::{S3FileStore, S3Settings};
+pub use s3::{MANAGED_PREFIX, S3FileStore, S3Settings};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -127,6 +128,8 @@ pub struct Dataset {
     pub source: Source,
     pub name: String,
     pub location: String,
+    /// Stored PMTiles companion (drawing tiles) of a converted vector dataset.
+    pub tiles_path: Option<String>,
     pub geometry_ref: Option<Value>,
     pub crs_source: Option<String>,
     pub schema: Value,
@@ -138,7 +141,21 @@ pub struct Dataset {
     pub row_count: Option<i64>,
     pub extent: Option<Vec<f64>>,
     pub stats: Option<Value>,
+    /// Live PostGIS sources: the server-configured connection the dataset is read through.
+    pub connection: Option<String>,
+    /// Live PostGIS sources: seconds a tile may be cached, when set on the dataset.
+    pub max_age: Option<i32>,
     pub created_at: String,
+}
+
+impl Dataset {
+    /// A PostGIS tile function (OUG-23), as opposed to a table. Recorded in `provenance`.
+    pub fn is_postgis_function(&self) -> bool {
+        self.provenance
+            .get("postgis_object")
+            .and_then(Value::as_str)
+            == Some("function")
+    }
 }
 
 /// What a caller supplies to register a dataset.
@@ -149,6 +166,7 @@ pub struct NewDataset {
     pub source: Source,
     pub name: String,
     pub location: String,
+    pub tiles_path: Option<String>,
     pub geometry_ref: Option<Value>,
     pub crs_source: Option<String>,
     pub schema: Value,
@@ -168,9 +186,10 @@ const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS"Z"'"#;
 /// The dataset columns, optionally qualified with a table alias such as `d.`.
 fn columns_of(t: &str) -> String {
     format!(
-        "{t}id, {t}kind, {t}source, {t}name, {t}location, {t}geometry_ref, {t}crs_source, {t}schema, \
-         {t}provenance, {t}owner_host, to_char({t}expires_at AT TIME ZONE 'UTC', {TS}) AS expires_at, \
-         {t}pinned, {t}managed, {t}row_count, {t}extent, {t}stats, \
+        "{t}id, {t}kind, {t}source, {t}name, {t}location, {t}tiles_path, {t}geometry_ref, \
+         {t}crs_source, {t}schema, {t}provenance, {t}owner_host, \
+         to_char({t}expires_at AT TIME ZONE 'UTC', {TS}) AS expires_at, \
+         {t}pinned, {t}managed, {t}row_count, {t}extent, {t}stats, {t}connection, {t}max_age, \
          to_char({t}created_at AT TIME ZONE 'UTC', {TS}) AS created_at"
     )
 }
@@ -194,6 +213,7 @@ fn from_row(r: &PgRow) -> Result<Dataset, sqlx::Error> {
         source: Source::parse(&source).ok_or_else(|| bad("source", source))?,
         name: r.try_get("name")?,
         location: r.try_get("location")?,
+        tiles_path: r.try_get("tiles_path")?,
         geometry_ref: r.try_get("geometry_ref")?,
         crs_source: r.try_get("crs_source")?,
         schema: r.try_get("schema")?,
@@ -205,6 +225,8 @@ fn from_row(r: &PgRow) -> Result<Dataset, sqlx::Error> {
         row_count: r.try_get("row_count")?,
         extent: r.try_get("extent")?,
         stats: r.try_get("stats")?,
+        connection: r.try_get("connection")?,
+        max_age: r.try_get("max_age")?,
         created_at: r.try_get("created_at")?,
     })
 }
@@ -222,9 +244,9 @@ pub(crate) async fn insert_row(
         )));
     }
     let sql = format!(
-        "INSERT INTO datasets (id, kind, source, name, location, geometry_ref, crs_source, schema, \
+        "INSERT INTO datasets (id, kind, source, name, location, tiles_path, geometry_ref, crs_source, schema, \
          provenance, owner_host, expires_at, pinned, managed, row_count, extent, stats) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,$12,$13,$14,$15,$16) RETURNING {}",
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13,$14,$15,$16,$17) RETURNING {}",
         columns()
     );
     let row = sqlx::query(&sql)
@@ -233,6 +255,7 @@ pub(crate) async fn insert_row(
         .bind(d.source.as_str())
         .bind(&d.name)
         .bind(&d.location)
+        .bind(&d.tiles_path)
         .bind(&d.geometry_ref)
         .bind(&d.crs_source)
         .bind(&d.schema)
@@ -247,6 +270,37 @@ pub(crate) async fn insert_row(
         .fetch_one(conn)
         .await?;
     Ok(from_row(&row)?)
+}
+
+/// The extra columns of a live PostGIS source (OUG-23).
+#[derive(Debug, Clone)]
+pub struct LiveSource {
+    pub connection: String,
+    pub max_age: Option<i32>,
+}
+
+/// Register a live PostGIS source. Its `geometry_ref` names the geometry column
+/// (`{"column": "geom"}`), not a boundary join, so the join check in `insert` does not apply.
+pub async fn insert_live(
+    pool: &PgPool,
+    d: &NewDataset,
+    live: &LiveSource,
+) -> Result<Dataset, RegistryError> {
+    let mut tx = pool.begin().await?;
+    insert_row(&mut tx, d).await?;
+    let sql = format!(
+        "UPDATE datasets SET connection = $2, max_age = $3 WHERE id = $1 RETURNING {}",
+        columns()
+    );
+    let row = sqlx::query(&sql)
+        .bind(&d.id)
+        .bind(&live.connection)
+        .bind(live.max_age)
+        .fetch_one(&mut *tx)
+        .await?;
+    let out = from_row(&row)?;
+    tx.commit().await?;
+    Ok(out)
 }
 
 pub async fn insert(pool: &PgPool, d: &NewDataset) -> Result<Dataset, RegistryError> {
@@ -339,10 +393,19 @@ pub async fn set_pinned(
     Ok(row.as_ref().map(from_row).transpose()?)
 }
 
-/// Managed file storage: writes the tiles of a registration and removes files on delete or expiry.
+/// Why a remote object could not be copied to a local file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GetError {
+    /// The object is larger than the caller's byte cap.
+    TooLarge,
+    Failed(String),
+}
+
+/// Managed file storage: writes the files of a registration, reads registered `s3://` sources,
+/// and removes files on delete or expiry. Stores that keep no files use the defaults, which refuse.
 #[async_trait::async_trait]
 pub trait FileStore: Send + Sync {
-    /// Removes the stored file of a managed dataset.
+    /// Removes the stored files of a managed dataset (`location` and `tiles_path`, when set).
     async fn remove(&self, dataset: &Dataset) -> Result<(), String>;
 
     /// Stores the local file at `path` under `key` and returns its `s3://` location.
@@ -359,6 +422,29 @@ pub trait FileStore: Send + Sync {
     async fn remove_location(&self, _location: &str) -> Result<(), RegistryError> {
         Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
     }
+
+    /// Stores a dataset file under `key`, which must start with [`MANAGED_PREFIX`].
+    async fn put_file(&self, _key: &str, _path: &std::path::Path) -> Result<String, String> {
+        Err("this file store keeps no files".into())
+    }
+
+    /// Removes objects by `s3://` location (used to undo a failed registration).
+    async fn remove_locations(&self, _locations: &[String]) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Copy the object at `location` (an `s3://` URL) into `path`. Fails when it is larger than
+    /// `max_bytes`; the partial file is then removed by the caller's temp directory.
+    async fn get_to_file(
+        &self,
+        _location: &str,
+        _path: &std::path::Path,
+        _max_bytes: u64,
+    ) -> Result<u64, GetError> {
+        Err(GetError::Failed(
+            "this file store cannot read objects".into(),
+        ))
+    }
 }
 
 /// Said when a registration needs managed storage that is not configured.
@@ -373,6 +459,16 @@ impl FileStore for LoggingFileStore {
         tracing::info!(id = %dataset.id, location = %dataset.location, "managed file removal requested");
         Ok(())
     }
+}
+
+/// An RFC 3339 UTC timestamp `days` from now, computed by the database clock.
+pub async fn expires_in_days(pool: &PgPool, days: u32) -> Result<String, RegistryError> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT to_char((now() + make_interval(days => $1)) AT TIME ZONE 'UTC', {TS})"
+    ))
+    .bind(days as i32)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// IDs of unpinned datasets whose `expires_at` is in the past.
