@@ -42,6 +42,14 @@ export interface QueryOptions {
   signal?: AbortSignal;
 }
 
+/** One row of a JSON query result. Geometry arrives as WKB hex. */
+export type Row = Record<string, unknown>;
+
+export interface RowsOptions {
+  limit?: number;
+  signal?: AbortSignal;
+}
+
 /** Status of one distinct value in a geography join (geo-server `status.rs`). */
 export type MatchStatus = "auto" | "suggested" | "accepted" | "chosen" | "left_out" | "unmatched";
 

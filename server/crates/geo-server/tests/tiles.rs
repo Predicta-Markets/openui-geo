@@ -34,6 +34,7 @@ fn wards(id: &str, owner: &str) -> NewDataset {
         row_count: Some(12),
         extent: Some(vec![36.65, -1.40, 36.95, -1.20]),
         stats: None,
+        tiles_path: None,
     }
 }
 

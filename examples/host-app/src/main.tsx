@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
 import {
   ChangeLayer,
+  FeatureTable,
+  GeoAnswer,
   GeoMap,
   GeoProvider,
   LayerControl,
@@ -9,8 +11,10 @@ import {
   PointLayer,
   RasterLayer,
   VectorLayer,
+  useFeatureInteraction,
   useLayerData,
   useRegisterLayer,
+  type GeoSelectParams,
 } from "@predicta-markets/openui-geo/core";
 // Recorded Arrow responses from testdata/ (the shape /v1/query returns). Served to the points view below.
 import stagesArrow from "../../../testdata/stages_sample.arrow?url";
@@ -22,14 +26,26 @@ import projectionAreasArrow from "../../../testdata/projection_wards_2024_2030_s
 import rainfallTileJson from "../../../testdata/tilejson/rainfall.json?url";
 import wardsTileJson from "../../../testdata/tilejson/wards_change.json?url";
 
-// Minimal QA views for the loading and error states (OUG-11). The full canned fixtures are OUG-14.
-// The layers below are local to this host app; they are not public components.
+// Minimal QA views for the loading and error states (OUG-11), and the FeatureTable answer (OUG-22).
+// The full canned fixtures are OUG-14. The layers below are local to this host app; they are not
+// public components.
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+// Recorded `POST /v1/query` JSON response for the top-5 ward query. Valid rows only, the same rows
+// as testdata/rows/ward_top5_rows.json.
+const TOP5_ROWS = [
+  { feature_id: "ward-embakasi-north", ward_name: "Embakasi North", observed_2024: 3120, projected_2030: 4410, change: 0.41, low: 3900, high: 4950 },
+  { feature_id: "ward-makadara", ward_name: "Makadara", observed_2024: 2480, projected_2030: 3140, change: 0.27, low: 2950, high: 3330 },
+  { feature_id: "ward-embakasi-east", ward_name: "Embakasi East", observed_2024: 2910, projected_2030: 3620, change: 0.24, low: 3380, high: 3860 },
+  { feature_id: "ward-south-b", ward_name: "South B", observed_2024: 1760, projected_2030: 2170, change: 0.23, low: 2040, high: 2300 },
+  { feature_id: "ward-langata", ward_name: "Lang'ata", observed_2024: 1540, projected_2030: 1800, change: 0.17, low: 1700, high: 1890 },
+];
+
 const mockFetch: typeof fetch = async (input) => {
   const url = String(input);
+  if (url.includes("/v1/query")) return json(200, { rows: TOP5_ROWS });
   if (url.includes("/datasets/ok")) return json(200, { id: "ok", name: "Sample", kind: "vector" });
   if (url.includes("/datasets/")) {
     return json(404, { error: { code: "dataset_not_found", message: "Dataset not found: missing-ds" } });
@@ -82,9 +98,43 @@ function TestLayer({ id, dataset, component }: { id: string; dataset: string; co
   return null;
 }
 
+/** A stand-in for a feature layer on ds_wards: one button per feature, linked through GeoAnswer. */
+function WardFeatures() {
+  const { hoveredId, setHovered, select } = useFeatureInteraction("ds_wards", (params: GeoSelectParams) =>
+    console.log("geo.select", params),
+  );
+  return (
+    <ul style={{ display: "flex", gap: 8, listStyle: "none", padding: 0, margin: "12px 0", flexWrap: "wrap" }}>
+      {TOP5_ROWS.map((r) => (
+        <li key={r.feature_id}>
+          <button
+            type="button"
+            data-feature-id={r.feature_id}
+            onMouseEnter={() => setHovered(r.feature_id)}
+            onMouseLeave={() => setHovered(null)}
+            onFocus={() => setHovered(r.feature_id)}
+            onBlur={() => setHovered(null)}
+            onClick={() => select(r.feature_id)}
+            style={{
+              padding: "6px 10px",
+              borderRadius: 8,
+              border: "1px solid #d1d5db",
+              background: hoveredId === r.feature_id ? "#eef2ff" : "#fff",
+            }}
+          >
+            {r.ward_name}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function App() {
-  if (new URLSearchParams(location.search).get("view") === "tiles") return <TileView />;
-  const state = new URLSearchParams(location.search).get("state") ?? "error";
+  const params = new URLSearchParams(location.search);
+  const state = params.get("state") ?? "error";
+  const view = params.get("view");
+  if (view === "tiles") return <TileView />;
   const loading = state === "loading";
   if (state === "change") {
     return (
@@ -99,6 +149,37 @@ function App() {
       </div>
     );
   }
+
+  if (view === "table") {
+    return (
+      <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={mockFetch}>
+          {/* One answer: the map, the features and the table link to each other through GeoAnswer. */}
+          <GeoAnswer>
+            <GeoMap basemap="minimal" height={260}>
+              <TestLayer id="wards" component="VectorLayer" dataset="ok" />
+            </GeoMap>
+            <WardFeatures />
+            <FeatureTable
+              query="SELECT feature_id, ward_name, observed_2024, projected_2030, change, low, high FROM ds_wards ORDER BY change DESC LIMIT 5"
+              linkDataset="ds_wards"
+              sortBy="change"
+              limit={5}
+              columns={[
+                { name: "ward_name", label: "Ward" },
+                { name: "observed_2024", label: "2024 observed", format: "number" },
+                { name: "projected_2030", label: "2030 projected", format: "number", projected: true },
+                { name: "change", label: "Change", format: "signed percent" },
+                { name: "low", label: "Low – high range", format: "range", highField: "high" },
+                { name: "high" },
+              ]}
+            />
+          </GeoAnswer>
+        </GeoProvider>
+      </div>
+    );
+  }
+
   if (state === "raster") {
     return (
       <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
@@ -113,6 +194,7 @@ function App() {
       </div>
     );
   }
+
   if (state === "points") {
     return (
       <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
@@ -139,6 +221,7 @@ function App() {
       </div>
     );
   }
+
   return (
     <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
       <GeoProvider endpoint="http://geo.test" fetch={loading ? neverFetch : mockFetch}>
