@@ -1,0 +1,1 @@
+root = ScenarioCompare({"dataset": "proj_population", "scenario": "low"}, {"dataset": "proj_population", "scenario": "high"}, "change_pct", "diverging", [-5, 0, 10])

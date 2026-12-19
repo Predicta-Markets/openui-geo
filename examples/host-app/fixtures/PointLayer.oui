@@ -1,0 +1,2 @@
+stages = PointLayer("stages", "ds_stages_sample", null, "registrations", [4, 16], "registrations", ["stage_id"])
+root = GeoMap([36.8, -1.3], 10, "light", [stages])

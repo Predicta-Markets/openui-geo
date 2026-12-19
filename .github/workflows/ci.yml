@@ -48,6 +48,7 @@ jobs:
         run: |
           sh .arya/checks.sh ts
           sh .arya/checks.sh contract
+          pnpm -C packages/openui-geo run --if-present docs:check
       - name: Checks (full)
         if: github.event_name == 'push'
         run: |
@@ -55,6 +56,7 @@ jobs:
           pnpm -r --if-present typecheck
           pnpm -r --if-present test -- --run
           pnpm -C packages/openui-geo run --if-present schema:check
+          pnpm -C packages/openui-geo run --if-present docs:check
 
   # In OSGeo's GDAL image (the base of .arya/Dockerfile): ogr2ogr with Parquet and PMTiles for
   # boundary ingest, root for the build packages, so the runner needs only Docker. PostGIS and the

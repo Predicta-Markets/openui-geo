@@ -30,7 +30,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest",
     "schema:gen": "tsx scripts/gen-contract.ts",
-    "schema:check": "tsx scripts/gen-contract.ts --check"
+    "schema:check": "tsx scripts/gen-contract.ts --check",
+    "docs:gen": "tsx scripts/gen-components-doc.ts && tsx scripts/gen-api-doc.ts",
+    "docs:check": "tsx scripts/gen-components-doc.ts --check && tsx scripts/gen-api-doc.ts --check"
   },
   "peerDependencies": {
     "@openuidev/react-lang": "1.3.0",
