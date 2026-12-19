@@ -186,6 +186,11 @@ fn route_table(max_upload_bytes: usize, boundary_max_bytes: usize) -> Vec<Route>
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
         route(
+            "/v1/geographies/spatial-join",
+            &["POST"],
+            post(geographies::spatial_join),
+        ),
+        route(
             "/v1/geographies/match",
             &["POST"],
             post(geographies::create),

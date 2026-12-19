@@ -6,6 +6,8 @@ requires-python = ">=3.14"
 license = "MIT"
 dependencies = [
   "fastapi>=0.115",
+  "pyarrow>=21",
+  "shapely>=2.1",
   "titiler.core>=0.18",
   "uvicorn>=0.32",
 ]

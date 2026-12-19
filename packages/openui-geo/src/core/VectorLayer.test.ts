@@ -107,3 +107,36 @@ describe("tooltip", () => {
     expect(el.textContent).toContain("+12.5");
   });
 });
+
+describe("buildVectorBundle with a scenario filter", () => {
+  const scenarioTiles: TileJson = {
+    ...fixture,
+    vector_layers: [{ id: "wards", fields: { pcode: "string", change_pct: "number", scenario: "string", period: "number" } }],
+  };
+  const extra = { expression: ["all", ["==", ["get", "scenario"], "low"]], columns: ["scenario"] };
+
+  it("draws the fill and outline with both the layer filter and the scenario filter", () => {
+    const b = buildVectorBundle({ ...base, filter: { column: "change_pct", op: "gt", value: 0 }, extraFilter: extra }, scenarioTiles, true);
+    const fill = b.layers.find((l) => l.id === "change-fill") as { filter?: unknown };
+    expect(fill.filter).toEqual(["all", [">", ["get", "change_pct"], 0], ["all", ["==", ["get", "scenario"], "low"]]]);
+    const line = b.layers.find((l) => l.id === "change-line") as { filter?: unknown };
+    expect(line.filter).toEqual(fill.filter);
+    const highlight = b.layers.find((l) => l.id === "change-highlight") as { filter?: unknown };
+    expect(highlight.filter).not.toEqual(fill.filter);
+  });
+
+  it("uses the scenario filter alone when the layer has no filter of its own", () => {
+    const b = buildVectorBundle({ ...base, extraFilter: extra }, scenarioTiles, false);
+    expect(b.layers.find((l) => l.id === "change-fill")).toMatchObject({ filter: ["all", ["==", ["get", "scenario"], "low"]] });
+  });
+
+  it("reports invalid_props when the tiles lack a scenario column", () => {
+    expect(() => buildVectorBundle({ ...base, extraFilter: extra }, fixture, true)).toThrow(GeoError);
+    try {
+      buildVectorBundle({ ...base, extraFilter: extra }, fixture, true);
+    } catch (e) {
+      expect((e as GeoError).code).toBe("invalid_props");
+      expect((e as Error).message).toContain('"scenario"');
+    }
+  });
+});

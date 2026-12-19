@@ -15,6 +15,11 @@ use serde_json::{Value, json};
 
 const MIB: u64 = 1024 * 1024;
 
+/// A directory of this test's own, so geometry copies never collide between tests.
+fn geometry_dir(_db: &TestDb) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("geo-geometry-{}", common::unique()))
+}
+
 fn reg_config(db: &TestDb, timeout: Duration) -> RegisterConfig {
     RegisterConfig {
         ingest: IngestConfig {
@@ -30,6 +35,7 @@ fn reg_config(db: &TestDb, timeout: Duration) -> RegisterConfig {
             max_bytes: 256 * MIB,
             timeout: Duration::from_secs(60),
         },
+        geometry_dir: geometry_dir(db),
     }
 }
 
@@ -62,6 +68,7 @@ fn boundary(
             min_zoom: Some(8),
             max_zoom: Some(12),
             repaired_count: 0,
+            geometry_location: None,
         },
     }
 }
@@ -627,4 +634,114 @@ async fn sweep_drops_stale_scratch_tables_and_keeps_fresh_ones() {
 
 fn unique_hex() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Feature count of a vector file, read by GDAL's `ogrinfo` (the same GDAL the server uses).
+fn feature_count(path: &Path) -> i64 {
+    let out = std::process::Command::new("ogrinfo")
+        .args(["-so", "-al"])
+        .arg(path)
+        .output()
+        .expect("ogrinfo runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Feature Count: "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no feature count in ogrinfo output for {}", path.display()))
+}
+
+/// The geometry copies left in a directory for one boundary ID.
+fn geometry_files_for(dir: &Path, id: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&format!("{id}-")) && n.ends_with(".parquet"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn registration_records_a_readable_geometry_copy_and_removal_deletes_it() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    let work = tempfile::tempdir().unwrap();
+    let source = testdata("nairobi_wards_sample.geoparquet");
+
+    let b = register(
+        &db.pool,
+        &store,
+        &cfg,
+        boundary(&id, "adm3", "pcode", None, None),
+        Input::File(source.clone()),
+        work.path(),
+    )
+    .await
+    .unwrap();
+
+    let location = b
+        .spec
+        .geometry_location
+        .clone()
+        .expect("registration records the geometry copy");
+    let path = PathBuf::from(&location);
+    assert!(path.is_absolute(), "{location}");
+    assert_eq!(feature_count(&path), feature_count(&source));
+    assert_eq!(feature_count(&path), b.dataset.row_count.unwrap());
+
+    // The record stores what geo-server wrote; removing the boundary removes the copy with it.
+    assert_eq!(
+        geo_registry::remove(&db.pool, &store, &id, false)
+            .await
+            .unwrap(),
+        geo_registry::Removal::Removed
+    );
+    assert!(!path.exists(), "the geometry copy must be removed");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn failed_commit_leaves_no_geometry_copy_behind() {
+    let db = TestDb::new().await;
+    let settings = s3_settings();
+    let inner = Arc::new(S3FileStore::new(settings).unwrap());
+    let id = format!("bnd_ke_{}_adm2_2022", unique());
+    let store = Clash {
+        inner: inner.clone(),
+        pool: db.pool.clone(),
+        id: id.clone(),
+        loser: Default::default(),
+        winner: Default::default(),
+    };
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let work = tempfile::tempdir().unwrap();
+    let err = register(
+        &db.pool,
+        &store,
+        &cfg,
+        boundary(&id, "adm2", "pcode", None, None),
+        Input::File(testdata("nairobi_counties_sample.geoparquet")),
+        work.path(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RegistryError::Conflict(_)), "{err:?}");
+    assert!(
+        geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
+        "a failed registration must not leave its geometry copy"
+    );
+    let winner = store
+        .winner
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("winner uploaded");
+    inner.remove_location(&winner).await.unwrap();
+    db.drop().await;
 }

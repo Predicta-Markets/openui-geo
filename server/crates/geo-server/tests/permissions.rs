@@ -83,6 +83,7 @@ fn spec(level: &str, parent: Option<&str>) -> BoundarySpec {
         min_zoom: None,
         max_zoom: None,
         repaired_count: 0,
+        geometry_location: None,
     }
 }
 
@@ -413,6 +414,21 @@ fn matrix() -> Vec<Row> {
                 Expect::Create,
             )
         },
+        // After the boundary row: `{created}` is A's new boundary, registered with its geometry.
+        row(
+            "POST",
+            "/v1/geographies/spatial-join",
+            "/v1/geographies/spatial-join",
+            Payload::Json(json!({"points": "ds_stages", "target": "{created}"})),
+            Expect::Own,
+        ),
+        row(
+            "POST",
+            "/v1/llm/tools/{name}",
+            "/v1/llm/tools/spatial_join",
+            Payload::Json(json!({"points": "ds_stages", "target": "{created}"})),
+            Expect::Own,
+        ),
         row(
             "GET",
             "/v1/boundaries/{id}/codes",
@@ -473,6 +489,16 @@ fn fill(path: &str, vars: &BTreeMap<&'static str, String>) -> String {
     p
 }
 
+/// The same for a JSON body: placeholders in its strings are filled.
+fn fill_payload(payload: &Payload, vars: &BTreeMap<&'static str, String>) -> Payload {
+    match payload {
+        Payload::Json(v) => {
+            Payload::Json(serde_json::from_str(&fill(&v.to_string(), vars)).unwrap())
+        }
+        other => other.clone(),
+    }
+}
+
 async fn body_of(app: &Router, req: Request<Body>) -> (StatusCode, Vec<u8>) {
     let (res, body) = send(app, req).await;
     (res.status(), body)
@@ -525,6 +551,7 @@ async fn host_isolation_holds_on_every_route() {
     // ingest and boundary tests.
     let dir =
         std::fs::canonicalize(format!("{}/../../../testdata", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let geometry = tempfile::tempdir().unwrap();
     let prefixes = format!(
         "{}/,s3://openui-geo/test-fixtures/permissions-matrix/",
         dir.display()
@@ -538,6 +565,11 @@ async fn host_isolation_holds_on_every_route() {
         ),
         ("GEO_PUBLIC_URL", "http://geo.test"),
         ("GEO_ALLOWED_SOURCE_PREFIXES", prefixes.as_str()),
+        // Boundary registration writes the geometry copy the spatial-join rows read.
+        (
+            "GEO_BOUNDARY_GEOMETRY_DIR",
+            geometry.path().to_str().unwrap(),
+        ),
     ]);
     let store = std::sync::Arc::new(s3_store(&config));
     {
@@ -555,16 +587,17 @@ async fn host_isolation_holds_on_every_route() {
     let mut vars: BTreeMap<&'static str, String> = BTreeMap::new();
     for r in matrix() {
         let path = fill(r.path, &vars);
+        let payload = fill_payload(&r.payload, &vars);
         let what = format!("{} {}", r.method, path);
         match r.expect {
             Expect::Own => {
                 let (b_status, b_body) =
-                    body_of(&app, build(r.method, &path, B, &r.payload, "b")).await;
+                    body_of(&app, build(r.method, &path, B, &payload, "b")).await;
                 assert_refused(b_status, &what);
                 // A refused answer is an error envelope, never data (the status check above).
                 let _ = b_body;
                 let (a_status, a_body) =
-                    body_of(&app, build(r.method, &path, A, &r.payload, "a")).await;
+                    body_of(&app, build(r.method, &path, A, &payload, "a")).await;
                 assert!(
                     a_status.is_success(),
                     "{what}: host A got {a_status}: {}",
@@ -578,21 +611,21 @@ async fn host_isolation_holds_on_every_route() {
             Expect::Open => {
                 for token in [A, B] {
                     let (status, _) =
-                        body_of(&app, build(r.method, &path, token, &r.payload, "x")).await;
+                        body_of(&app, build(r.method, &path, token, &payload, "x")).await;
                     assert!(status.is_success(), "{what}: got {status}");
                 }
             }
             Expect::Filtered => {
                 let seen = r.seen.unwrap();
                 let (a_status, a_body) =
-                    body_of(&app, build(r.method, &path, A, &r.payload, "a")).await;
+                    body_of(&app, build(r.method, &path, A, &payload, "a")).await;
                 assert_eq!(a_status, StatusCode::OK, "{what}");
                 assert!(
                     String::from_utf8_lossy(&a_body).contains(seen),
                     "{what}: host A cannot see {seen}"
                 );
                 let (b_status, b_body) =
-                    body_of(&app, build(r.method, &path, B, &r.payload, "b")).await;
+                    body_of(&app, build(r.method, &path, B, &payload, "b")).await;
                 assert_eq!(b_status, StatusCode::OK, "{what}");
                 assert!(
                     !String::from_utf8_lossy(&b_body).contains(seen),
@@ -601,14 +634,14 @@ async fn host_isolation_holds_on_every_route() {
             }
             Expect::Create => {
                 let (b_status, b_body) =
-                    body_of(&app, build(r.method, &path, B, &r.payload, "b")).await;
+                    body_of(&app, build(r.method, &path, B, &payload, "b")).await;
                 assert!(
                     b_status.is_success(),
                     "{what}: host B got {b_status}: {}",
                     String::from_utf8_lossy(&b_body)
                 );
                 let (a_status, a_body) =
-                    body_of(&app, build(r.method, &path, A, &r.payload, "a")).await;
+                    body_of(&app, build(r.method, &path, A, &payload, "a")).await;
                 assert!(
                     a_status.is_success(),
                     "{what}: host A got {a_status}: {}",
