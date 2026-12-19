@@ -152,6 +152,21 @@ describe("buildVectorBundle with a scenario filter", () => {
   };
   const extra = { expression: ["all", ["==", ["get", "scenario"], "low"]], columns: ["scenario"] };
 
+  it("holds the period, the layer filter and the scenario filter together", () => {
+    const b = buildVectorBundle(
+      { ...base, filter: { column: "change_pct", op: "gt", value: 0 }, extraFilter: extra },
+      scenarioTiles,
+      true,
+      { field: "period", value: "2030" },
+    );
+    const fill = b.layers.find((l) => l.id === "change-fill") as { filter?: unknown };
+    expect(fill.filter).toEqual([
+      "all",
+      periodExpression("period", "2030"),
+      ["all", [">", ["get", "change_pct"], 0], ["all", ["==", ["get", "scenario"], "low"]]],
+    ]);
+  });
+
   it("draws the fill and outline with both the layer filter and the scenario filter", () => {
     const b = buildVectorBundle({ ...base, filter: { column: "change_pct", op: "gt", value: 0 }, extraFilter: extra }, scenarioTiles, true);
     const fill = b.layers.find((l) => l.id === "change-fill") as { filter?: unknown };
