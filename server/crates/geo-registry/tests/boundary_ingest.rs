@@ -515,6 +515,10 @@ impl FileStore for Clash {
         self.inner.remove(d).await
     }
     async fn put(&self, key: &str, path: &Path) -> Result<String, RegistryError> {
+        // The zones file is uploaded after the tiles; only the tiles upload is the clash.
+        if key.ends_with(".zones.parquet") {
+            return self.inner.put(key, path).await;
+        }
         let location = self.inner.put(key, path).await?;
         *self.loser.lock().unwrap() = Some(location.clone());
         // The winner uploads under a key of its own and commits first.
@@ -585,6 +589,15 @@ async fn failed_commit_removes_only_its_own_tiles() {
             Err(object_store::Error::NotFound { .. })
         ),
         "the failed attempt's object must be removed"
+    );
+    // The loser's zones file goes with its tiles; the winner's objects are untouched.
+    let loser_zones = geo_registry::boundary_register::zones_location(&loser).unwrap();
+    assert!(
+        matches!(
+            head(&loser_zones).await,
+            Err(object_store::Error::NotFound { .. })
+        ),
+        "the failed attempt's zones file must be removed"
     );
     assert!(
         head(&winner).await.is_ok(),
