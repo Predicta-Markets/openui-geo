@@ -5,6 +5,8 @@ import { createLibrary, type DefinedComponent, type Library } from "@openuidev/r
 import { defineFeatureTable } from "./FeatureTable";
 import { MapLegend } from "./MapLegend";
 import { LayerControl } from "./LayerControl";
+import { ScenarioCompare } from "./ScenarioCompare";
+import { ScenarioControl } from "./ScenarioControl";
 import { GeographyMatchReview } from "./GeographyMatchReview";
 import { VectorLayer } from "./VectorLayer";
 import { RasterLayer } from "./RasterLayer";
@@ -27,6 +29,8 @@ export const geoComponents: DefinedComponent<any>[] = [
   PointLayerDefinition,
   MapLegend,
   LayerControl,
+  ScenarioControl,
+  ScenarioCompare,
   defineFeatureTable(),
   GeographyMatchReview,
 ];
