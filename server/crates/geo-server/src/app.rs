@@ -24,6 +24,7 @@ use crate::geographies;
 use crate::jobs;
 use crate::llm;
 use crate::openapi::ApiDoc;
+use crate::raster;
 use crate::telemetry;
 use crate::tiles;
 
@@ -157,6 +158,7 @@ fn route_table(
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
         ("/v1/tiles/{id}", get(tiles::tilejson)),
         ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
+        ("/v1/raster/{id}/stats", post(raster::stats)),
         ("/v1/query", post(crate::query::query)),
         ("/v1/llm/prompt", get(llm::prompt)),
         ("/v1/llm/tools", get(llm::tools)),

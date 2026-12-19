@@ -149,10 +149,10 @@ impl FileStore for S3FileStore {
         }
         // A boundary's zone polygons sit next to its tiles; a boundary registered before that
         // file existed has none, and removing a missing object is not an error.
-        if dataset.kind == Kind::Boundary {
-            if let Some(zones) = crate::boundary_register::zones_location(&dataset.location) {
-                self.delete_managed(&zones).await?;
-            }
+        if dataset.kind == Kind::Boundary
+            && let Some(zones) = crate::boundary_register::zones_location(&dataset.location)
+        {
+            self.delete_managed(&zones).await?;
         }
         Ok(())
     }

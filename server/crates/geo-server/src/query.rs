@@ -84,7 +84,7 @@ pub(crate) fn to_api(e: QueryError, max_rows: u32, timeout_ms: u64) -> ApiError 
 }
 
 /// RFC 3339 UTC timestamp `days` from now.
-fn rfc3339_in_days(days: u32) -> String {
+pub(crate) fn rfc3339_in_days(days: u32) -> String {
     let secs = SystemTime::now()
         .checked_add(Duration::from_secs(days as u64 * 86_400))
         .unwrap_or_else(SystemTime::now)

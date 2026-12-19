@@ -8,14 +8,24 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::Json;
-use axum::http::header;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use geo_registry::Dataset;
+use geo_registry::boundary_register::zones_location;
+use geo_registry::{Dataset, Kind, MANAGED_PREFIX, NewDataset, Source};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::access;
 use crate::app::AppState;
+use crate::auth::Host;
 use crate::error::ApiError;
+use crate::ingest::WorkDir;
+use crate::ingest::gdal;
+use crate::query::rfc3339_in_days;
 
 /// Named colormaps a client may ask for. `openui` is the placeholder palette.
 pub const PUBLIC_COLORMAPS: &[&str] = &["blues", "viridis", "rdbu", "openui"];
@@ -370,6 +380,457 @@ fn tiles_template(public: &str, id: &str, params: &RasterParams) -> String {
         id,
         query
     )
+}
+
+// ---- Zonal statistics -----------------------------------------------------------------------
+
+/// The statistics the sidecar computes, as clients name them.
+pub const STAT_NAMES: &[&str] = &["mean", "min", "max", "sum", "count", "p10", "p90"];
+/// Largest band number a client may ask for (GeoTIFF band counts are far below this).
+const MAX_STATS_BAND: u32 = 64;
+/// The sidecar returns the result's summary in this header, as JSON.
+const SUMMARY_HEADER: &str = "x-geo-raster-summary";
+/// Seconds geo-server waits past the sidecar's own limit, so the sidecar's answer comes first.
+const STATS_GRACE_SECS: u64 = 10;
+/// Zone fields a vector layer is keyed by when the client names none.
+const DEFAULT_ZONE_FIELDS: &[&str] = &["code", "pcode", "id"];
+const NO_POLYGON_FILE: &str = "This layer has no polygon file. Upload it as GeoParquet.";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatsBody {
+    zones: String,
+    stats: Vec<String>,
+    #[serde(default)]
+    band: Option<u32>,
+    #[serde(default)]
+    zone_field: Option<String>,
+}
+
+/// A checked statistics request. The zones are still a client's dataset ID at this point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatsRequest {
+    pub zones: String,
+    pub stats: Vec<String>,
+    pub band: u32,
+    pub zone_field: Option<String>,
+}
+
+/// Parses and checks the JSON body: the zones ID, the statistics (each once), the band and an
+/// optional zone field. The sidecar checks the same rules again.
+pub fn validate_stats_body(bytes: &[u8]) -> Result<StatsRequest, ApiError> {
+    let body: StatsBody = serde_json::from_slice(bytes)
+        .map_err(|_| bad("Body must be JSON with zones and stats."))?;
+    if body.zones.trim().is_empty() {
+        return Err(bad("zones is required."));
+    }
+    if body.stats.is_empty() {
+        return Err(bad("stats must list one or more statistics."));
+    }
+    if body.stats.iter().any(|s| !STAT_NAMES.contains(&s.as_str())) {
+        return Err(bad(&format!(
+            "stats may only contain: {}.",
+            STAT_NAMES.join(", ")
+        )));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for stat in &body.stats {
+        if seen.contains(&stat.as_str()) {
+            return Err(bad("stats may name each statistic once."));
+        }
+        seen.push(stat);
+    }
+    let band = body.band.unwrap_or(1);
+    if !(1..=MAX_STATS_BAND).contains(&band) {
+        return Err(bad("band must be a band number from 1."));
+    }
+    if let Some(field) = &body.zone_field
+        && (field.trim().is_empty() || body.stats.contains(field))
+    {
+        return Err(bad(
+            "zone_field must name a column that is not a statistic.",
+        ));
+    }
+    Ok(StatsRequest {
+        zones: body.zones,
+        stats: body.stats,
+        band,
+        zone_field: body.zone_field,
+    })
+}
+
+/// The zones a run covers, checked against the registry.
+#[derive(Debug, Clone)]
+struct Zones {
+    id: String,
+    name: String,
+    /// `s3://` GeoParquet the sidecar reads: a boundary's zone file, or the vector dataset's file.
+    location: String,
+    zone_field: String,
+    zone_type: String,
+    /// Set for a boundary, so the result joins to it on its code field.
+    geometry_ref: Option<Value>,
+    row_count: Option<i64>,
+    extent: Option<Vec<f64>>,
+    boundary: bool,
+}
+
+/// The first string column named like a zone code, in the layer's column order.
+fn default_zone_field(schema: &Value) -> Option<(String, String)> {
+    columns(schema)
+        .into_iter()
+        .find(|(name, ty)| DEFAULT_ZONE_FIELDS.contains(&name.as_str()) && is_text_type(ty))
+}
+
+fn columns(schema: &Value) -> Vec<(String, String)> {
+    schema
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|cols| {
+            cols.iter()
+                .filter_map(|c| {
+                    let name = c.get("name")?.as_str()?.to_string();
+                    let ty = c
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    Some((name, ty))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_text_type(ty: &str) -> bool {
+    let ty = ty.to_ascii_lowercase();
+    ty.contains("char") || ty.contains("text") || ty.contains("string")
+}
+
+async fn resolve_zones(
+    state: &AppState,
+    host: &str,
+    id: &str,
+    requested: Option<&str>,
+) -> Result<Zones, ApiError> {
+    let d = access::readable(state, id, host).await?;
+    if d.kind == Kind::Boundary {
+        let b = geo_registry::boundary::get(&state.pool, id)
+            .await
+            .map_err(access::internal)?
+            .ok_or_else(ApiError::dataset_not_found)?;
+        let code = b.spec.code_field.clone();
+        if requested.is_some_and(|f| f != code) {
+            return Err(bad(&format!(
+                "zone_field must be the boundary's code field, {code}."
+            )));
+        }
+        let location = zones_location(&d.location).ok_or_else(|| bad(NO_POLYGON_FILE))?;
+        return Ok(Zones {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            location,
+            zone_field: code.clone(),
+            zone_type: "text".into(),
+            geometry_ref: Some(json!({"boundary": d.id, "join_key": code})),
+            row_count: d.row_count,
+            extent: d.extent.clone(),
+            boundary: true,
+        });
+    }
+    let vector = matches!(d.kind, Kind::Vector | Kind::Points | Kind::Table);
+    if !(vector && d.source == Source::Duckdb && d.location.ends_with("parquet")) {
+        return Err(bad(NO_POLYGON_FILE));
+    }
+    let cols = columns(&d.schema);
+    let (zone_field, zone_type) = match requested {
+        Some(field) => {
+            if !cols.is_empty() && !cols.iter().any(|(n, _)| n == field) {
+                return Err(bad("zone_field is not a column of this layer."));
+            }
+            let ty = cols
+                .iter()
+                .find(|(n, _)| n == field)
+                .map_or_else(|| "text".to_string(), |(_, t)| t.clone());
+            (field.to_string(), ty)
+        }
+        None => default_zone_field(&d.schema)
+            .ok_or_else(|| bad("Name zone_field: this layer has no code, pcode or id column."))?,
+    };
+    Ok(Zones {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        location: d.location.clone(),
+        zone_field,
+        zone_type,
+        geometry_ref: None,
+        row_count: d.row_count,
+        extent: d.extent.clone(),
+        boundary: false,
+    })
+}
+
+/// What the sidecar reports beside the GeoParquet it returns.
+#[derive(Debug, Deserialize)]
+struct SidecarSummary {
+    zone_count: i64,
+    columns: Vec<String>,
+}
+
+/// The sidecar's answer to a statistics run: the GeoParquet bytes and its summary.
+async fn sidecar_stats(
+    base: &str,
+    body: &Value,
+    timeout: Duration,
+    boundary: bool,
+) -> Result<(Vec<u8>, SidecarSummary), ApiError> {
+    let url = format!("{}/stats", base.trim_end_matches('/'));
+    // Per request: the shared client keeps its 20 s limit for tiles.
+    let res = client()
+        .post(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(stats_transport_error)?;
+    let status = res.status();
+    let summary = res
+        .headers()
+        .get(SUMMARY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if !status.is_success() {
+        tracing::warn!(
+            status = status.as_u16(),
+            "statistics service returned an error"
+        );
+        return Err(stats_status_error(status, boundary));
+    }
+    let bytes = res
+        .bytes()
+        .await
+        .map_err(|_| ApiError::upstream_error())?
+        .to_vec();
+    let summary: SidecarSummary = summary
+        .and_then(|s| serde_json::from_str::<SidecarSummary>(&s).ok())
+        .ok_or_else(ApiError::upstream_error)?;
+    Ok((bytes, summary))
+}
+
+fn stats_transport_error(err: reqwest::Error) -> ApiError {
+    if err.is_timeout() {
+        tracing::warn!("statistics service did not answer in time");
+        ApiError::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "timeout",
+            "The statistics run took too long and was stopped.",
+        )
+    } else {
+        transport_error(err)
+    }
+}
+
+/// The sidecar's answers for a statistics run. Its message is replaced by ours, so no sidecar
+/// path or URL reaches the client.
+fn stats_status_error(status: StatusCode, boundary: bool) -> ApiError {
+    match status.as_u16() {
+        413 => ApiError::payload_too_large("The zones or the raster are too large for statistics."),
+        400 if boundary => bad(
+            "The boundary's zone file cannot be read. A boundary registered before zone statistics existed has none: register it again.",
+        ),
+        400 => bad(
+            "The raster or the zones cannot be used for statistics. Check the band and the zone field; both must be in EPSG:4326.",
+        ),
+        504 => ApiError::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "timeout",
+            "The statistics run took too long and was stopped.",
+        ),
+        _ => ApiError::upstream_error(),
+    }
+}
+
+/// The schema the result table records: the zone code, one column per statistic, the geometry.
+fn result_schema(zone_field: &str, zone_type: &str, stats: &[String]) -> Value {
+    let mut cols = vec![json!({"name": zone_field, "type": zone_type})];
+    for stat in stats {
+        let ty = if stat == "count" {
+            "bigint"
+        } else {
+            "double precision"
+        };
+        cols.push(json!({"name": stat, "type": ty}));
+    }
+    cols.push(json!({"name": "geometry", "type": "geometry"}));
+    json!({ "columns": cols })
+}
+
+/// `POST /v1/raster/{id}/stats`: per-zone statistics of one raster band, registered as a table
+/// keyed by the zones' code field. The caller has already checked access and the kind.
+#[utoipa::path(
+    post,
+    path = "/v1/raster/{id}/stats",
+    summary = "Zonal statistics of a raster over zones",
+    description = "Computes the chosen statistics of one band per zone (a boundary, or a vector layer stored as GeoParquet) and registers the result as a table dataset keyed by the zones' code field. Limits: the zone count (GEO_RASTER_STATS_MAX_ZONES) and the run time (GEO_RASTER_STATS_TIMEOUT_SECS). Raster and zones must both be in EPSG:4326.",
+    params(("id" = String, Path, description = "Raster dataset ID")),
+    request_body(content = Object, description = "{\"zones\": \"<boundary or vector dataset id>\", \"stats\": [\"mean\", ...], \"band\": 1, \"zone_field\": \"<vector layers only>\"}"),
+    security(("bearer" = [])),
+    responses(
+        (status = 201, description = "The result table: { id, summary }", body = Object),
+        (status = 400, description = "Bad request, or the zones or raster cannot be used", body = crate::error::ErrorEnvelope),
+        (status = 401, description = "Missing or invalid token", body = crate::error::ErrorEnvelope),
+        (status = 403, description = "A dataset is not visible to this host", body = crate::error::ErrorEnvelope),
+        (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
+        (status = 413, description = "Too many zones, or the raster is too large", body = crate::error::ErrorEnvelope),
+        (status = 502, description = "The statistics service failed", body = crate::error::ErrorEnvelope),
+        (status = 503, description = "The statistics service is not reachable or not configured", body = crate::error::ErrorEnvelope),
+        (status = 504, description = "The run took longer than the limit", body = crate::error::ErrorEnvelope),
+    )
+)]
+pub(crate) async fn stats(
+    State(state): State<AppState>,
+    Extension(Host(host)): Extension<Host>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let req = validate_stats_body(&body)?;
+    let raster = access::readable(&state, &id, &host).await?;
+    if raster.kind != Kind::Raster {
+        return Err(bad("Only raster datasets have statistics."));
+    }
+    let zones = resolve_zones(&state, &host, &req.zones, req.zone_field.as_deref()).await?;
+    let max_zones = state.config.raster_stats_max_zones;
+    if zones.row_count.is_some_and(|n| n > max_zones as i64) {
+        return Err(ApiError::payload_too_large(format!(
+            "The zones have more than {max_zones} areas."
+        )));
+    }
+    let base = state
+        .config
+        .raster_url
+        .as_deref()
+        .ok_or_else(|| ApiError::unavailable_with("GEO_RASTER_URL is not set."))?;
+    let sidecar_body = json!({
+        "raster": raster.location,
+        "zones": zones.location,
+        "zone_field": zones.zone_field,
+        "stats": req.stats,
+        "band": req.band,
+    });
+    let timeout = Duration::from_secs(state.config.raster_stats_timeout_secs + STATS_GRACE_SECS);
+    let (bytes, sidecar) = sidecar_stats(base, &sidecar_body, timeout, zones.boundary).await?;
+
+    let work = WorkDir::new().await?;
+    let stats_file = work.path().join("stats.parquet");
+    tokio::fs::write(&stats_file, &bytes).await.map_err(|e| {
+        tracing::error!(error = %e, "cannot write the statistics file");
+        ApiError::internal()
+    })?;
+    let tiles_file = work.path().join("stats.pmtiles");
+    gdal::to_pmtiles(
+        &stats_file,
+        &tiles_file,
+        Duration::from_secs(state.config.gdal_timeout_secs),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "cannot build tiles for the statistics");
+        ApiError::internal()
+    })?;
+
+    let new_id = format!(
+        "{}{}",
+        Kind::Table.id_prefix(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut written: Vec<String> = Vec::new();
+    let location = match state
+        .store
+        .put_file(
+            &format!("{MANAGED_PREFIX}{new_id}/stats.parquet"),
+            &stats_file,
+        )
+        .await
+    {
+        Ok(loc) => {
+            written.push(loc.clone());
+            loc
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "could not store the statistics");
+            return Err(ApiError::internal());
+        }
+    };
+    let tiles = match state
+        .store
+        .put_file(
+            &format!("{MANAGED_PREFIX}{new_id}/tiles.pmtiles"),
+            &tiles_file,
+        )
+        .await
+    {
+        Ok(loc) => {
+            written.push(loc.clone());
+            loc
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "could not store the statistics tiles");
+            let _ = state.store.remove_locations(&written).await;
+            return Err(ApiError::internal());
+        }
+    };
+    let names: Vec<String> = sidecar
+        .columns
+        .iter()
+        .filter(|c| c.as_str() != "geometry")
+        .cloned()
+        .collect();
+    let name = format!("{} by {}", raster.name, zones.name);
+    let new = NewDataset {
+        id: new_id.clone(),
+        kind: Kind::Table,
+        source: Source::Duckdb,
+        name: name.clone(),
+        location,
+        tiles_path: Some(tiles),
+        geometry_ref: zones.geometry_ref.clone(),
+        crs_source: Some("EPSG:4326".into()),
+        schema: result_schema(&zones.zone_field, &zones.zone_type, &req.stats),
+        provenance: json!({
+            "raster_stats": {
+                "raster": raster.id,
+                "zones": zones.id,
+                "band": req.band,
+                "statistics": req.stats,
+                "zone_field": zones.zone_field,
+            },
+            "managed": true,
+        }),
+        owner_host: host.clone(),
+        expires_at: Some(rfc3339_in_days(state.config.query_derived_ttl_days)),
+        pinned: false,
+        managed: true,
+        row_count: Some(sidecar.zone_count),
+        extent: zones.extent.clone(),
+        stats: None,
+    };
+    if let Err(e) = geo_registry::insert(&state.pool, &new).await {
+        let _ = state.store.remove_locations(&written).await;
+        return Err(crate::boundaries::api_error(e));
+    }
+    let summary = json!({
+        "name": name,
+        "row_count": sidecar.zone_count,
+        "zone_field": zones.zone_field,
+        "columns": names,
+        "statistics": req.stats,
+    });
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": new_id, "summary": summary })),
+    )
+        .into_response())
 }
 
 #[cfg(test)]
