@@ -100,3 +100,10 @@ export interface CodeItem {
 export interface CodeList {
   codes: CodeItem[];
 }
+
+/** `GET /v1/version`. `contract_version` is the major.minor the server's prompt and tools embed. */
+export interface VersionInfo {
+  version: string;
+  git_sha: string;
+  contract_version: string;
+}

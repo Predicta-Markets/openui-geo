@@ -68,6 +68,7 @@
     "directory": "packages/openui-geo"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   }
 }

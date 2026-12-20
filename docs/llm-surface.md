@@ -11,7 +11,7 @@ and need the host's bearer token, like every `/v1` route.
 | `GET /v1/llm/prompt?components=GeoMap,VectorLayer,MapLegend` | Plain text: a syntax line, one line per component, then the rules. `X-Contract-Version` names the component contract it was built from. |
 | `GET /v1/llm/tools?format=openai` | A JSON array of tool definitions, sorted by name. `format` is `openai` (default), `anthropic` or `mcp`. Any other value is a 400. |
 | `POST /v1/llm/tools/{name}` | The result of one tool call. The body is the tool's arguments as JSON. |
-| `GET /v1/version` | Also reports `contract_version`. |
+| `GET /v1/version` | Also reports `contract_version`, the major.minor a host's package must match. See [Versioning and releases](versioning.md). |
 | `POST /mcp` | The same tools, prompt and briefs over MCP. See [MCP endpoint](#mcp-endpoint). |
 
 Unknown component names, an empty `components` list, and unknown formats are 400s in the usual
@@ -110,7 +110,7 @@ no SQL of its own.
 The reference fragment is GeoMap + VectorLayer + MapLegend. A test in
 `server/crates/geo-llm/tests/budget.rs` enforces a budget of 2000 characters.
 
-Measured once, offline, for contract `0.0.0`:
+Measured once, offline, for contract `0.0.0` (taken before the major.minor scheme; the contract is `0.0` now):
 
 | Measure | Value |
 | --- | --- |
