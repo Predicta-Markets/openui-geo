@@ -63,6 +63,11 @@ Releases are driven by `.github/workflows/release.yml`, which runs on every push
 Every job in `release.yml` runs on GitHub-hosted `ubuntu-latest` runners: npm provenance and npm
 trusted publishing need them, and the repository is public, so they are free.
 
+**Rebuilding the image for a published version.** If the image or GitHub release job failed or was
+cancelled, run the `release` workflow by hand from `main` (Actions, release, Run workflow) and enter the
+version, for example `0.2.0`. The tag `vX.Y.Z` must already exist. This builds and pushes the image and
+creates the GitHub release. It never publishes to npm.
+
 A pull request that touches the package, the server, the Dockerfile, `scripts/` or `release.yml` runs
 a dry run of the same steps: `pnpm pack` and an amd64 `docker buildx build`, with no push, no cache
 writes and no secrets.

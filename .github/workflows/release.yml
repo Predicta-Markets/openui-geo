@@ -15,6 +15,15 @@ name: release
 on:
   push:
     branches: [main]
+  # Manual: build and push the image and create the GitHub release for a version that is already
+  # published and tagged (vX.Y.Z), for example when the image job of a release run failed or was
+  # cancelled. It never publishes to npm. Run it from main.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing version to build the image and GitHub release for, for example 0.2.0"
+        required: true
+        type: string
   pull_request:
     # The dry run only runs for changes that can affect what the release builds.
     paths:
@@ -123,15 +132,25 @@ jobs:
 
   image:
     needs: release
-    if: needs.release.outputs.published == 'true'
+    # always(): on a manual run the release job is skipped, which would skip this job too.
+    if: >-
+      always() && (
+        (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      VERSION: ${{ inputs.version || needs.release.outputs.version }}
     steps:
+      - name: Check the version
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a plain X.Y.Z version: $VERSION" >&2; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: v${{ needs.release.outputs.version }}
+          ref: v${{ env.VERSION }}
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -148,23 +167,27 @@ jobs:
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/predicta-markets/geo-server:${{ needs.release.outputs.version }}
+          tags: ghcr.io/predicta-markets/geo-server:${{ env.VERSION }}
           sbom: true
           provenance: true
 
   github-release:
     needs: [release, image]
-    if: needs.release.outputs.published == 'true'
+    if: >-
+      always() && needs.image.result == 'success' && (
+        (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
+        github.event_name == 'workflow_dispatch'
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ inputs.version || needs.release.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: v${{ needs.release.outputs.version }}
+          ref: v${{ env.VERSION }}
       - name: Release notes from the package changelog
-        env:
-          VERSION: ${{ needs.release.outputs.version }}
         run: |
           awk -v v="$VERSION" '
             $0 == "## " v { on = 1; next }
@@ -175,6 +198,6 @@ jobs:
       - name: Create the GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: v${{ needs.release.outputs.version }}
-          name: v${{ needs.release.outputs.version }}
+          tag_name: v${{ env.VERSION }}
+          name: v${{ env.VERSION }}
           body_path: ${{ runner.temp }}/notes.md
