@@ -14,7 +14,7 @@ importers:
 
   examples/host-app:
     dependencies:
-      '@predicta-markets/openui-geo':
+      '@levdex/openui-geo':
         specifier: workspace:*
         version: link:../../packages/openui-geo
       maplibre-gl:
