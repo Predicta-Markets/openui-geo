@@ -9,3 +9,4 @@ CC0-1.0 public-domain dedication. Rust: tiny-keccak. Python: numpy's bundled cod
 CDLA-Permissive-2.0 data licence for the Mozilla root certificate list in webpki-roots (certificates are data, not code). Transitive via reqwest with rustls.
 MPL-2.0 weak, file-level copyleft. Python: certifi, the CA bundle, used unmodified, transitive via httpx. NEEDS OWNER DECISION: outside the list in CLAUDE.md.
 PSF-2.0 Python Software Foundation licence, permissive. Python: typing_extensions (transitive via pydantic and fastapi). NEEDS OWNER DECISION: outside the list in CLAUDE.md.
+BSL-1.0 Boost Software License 1.0, permissive. Rust: xxhash-rust (transitive via moka, added by OUG-19). Also allowed in server/deny.toml.
