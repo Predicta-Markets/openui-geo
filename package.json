@@ -11,11 +11,11 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "changeset": "changeset",
-    "release:version": "changeset version && pnpm install --lockfile-only",
+    "release:version": "sh scripts/release-version.sh",
     "release:build": "pnpm --filter @levdex/openui-geo build",
     "release:check": "pnpm lint && pnpm typecheck && pnpm test -- --run && pnpm -C packages/openui-geo schema:check",
     "release:dry": "pnpm release:build && pnpm --filter @levdex/openui-geo publish --dry-run --no-git-checks",
-    "release": "pnpm release:check && pnpm release:build && pnpm --filter @levdex/openui-geo publish --access public"
+    "release:publish": "pnpm release:check && pnpm release:build && pnpm --filter @levdex/openui-geo publish --access public"
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.0"
