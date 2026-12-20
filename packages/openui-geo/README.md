@@ -1,4 +1,4 @@
-# @predicta-markets/openui-geo
+# @levdex/openui-geo
 
 Map components for OpenUI, backed by geo-server.
 
@@ -6,7 +6,7 @@ Map components for OpenUI, backed by geo-server.
 
 ```ts
 import { createLibrary } from "@openuidev/react-lang";
-import { geoComponents, geoLibrary } from "@predicta-markets/openui-geo";
+import { geoComponents, geoLibrary } from "@levdex/openui-geo";
 
 // One call that merges your components with the geo ones:
 export const library = geoLibrary({ components: hostComponents });
@@ -48,10 +48,10 @@ a `query` (SQL as written, read-only; the query does its own ORDER BY and LIMIT)
 
 ### Linking rows and features
 
-Wrap each answer's Renderer in `GeoAnswer`, exported from `@predicta-markets/openui-geo/core`:
+Wrap each answer's Renderer in `GeoAnswer`, exported from `@levdex/openui-geo/core`:
 
 ```tsx
-import { GeoAnswer, GeoProvider } from "@predicta-markets/openui-geo/core";
+import { GeoAnswer, GeoProvider } from "@levdex/openui-geo/core";
 
 <GeoProvider endpoint={endpoint} getToken={getToken}>
   <GeoAnswer>

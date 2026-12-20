@@ -1,5 +1,5 @@
 ---
-"@predicta-markets/openui-geo": minor
+"@levdex/openui-geo": minor
 ---
 
 Add the GeoMap component, its OpenUI registration and the first component contract snapshot.
