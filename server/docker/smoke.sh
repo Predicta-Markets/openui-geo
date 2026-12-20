@@ -19,6 +19,8 @@ app="$run-app"
 work="$(mktemp -d)"
 # A per-run token in the host=token form that GEO_SERVER_TOKEN reads.
 token="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# A per-run tile signing key: the server does not start without GEO_TILE_SIGNING_SECRET.
+signing_secret="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 host_name=levdex
 
 cleanup() {
@@ -98,6 +100,7 @@ sys.exit(0 if public and not sidecar else 1)
 start_app() {
   docker run -d --name "$app" --network "$net" \
     -e GEO_SERVER_TOKEN="$host_name=$token" \
+    -e GEO_TILE_SIGNING_SECRET="$signing_secret" \
     -e GEO_DATABASE_URL="postgres://geo:geo@$pg:5432/geo" \
     -e GEO_PUBLIC_URL=http://localhost:8080 \
     "$image" >/dev/null

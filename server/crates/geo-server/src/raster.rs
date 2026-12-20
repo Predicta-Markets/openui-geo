@@ -253,6 +253,37 @@ fn transport_error(err: reqwest::Error) -> ApiError {
     }
 }
 
+/// Before the sidecar reads an http(s) source, its host must resolve to a public address, or be
+/// listed in `GEO_ALLOW_PRIVATE_SOURCES`. The check runs on every request, because the sidecar
+/// (GDAL) does its own lookup later; `docs/security.md` records that GDAL is not pinned. The
+/// refusal names no location: the stored URL stays out of client errors (see `transport_error`).
+async fn check_source(state: &AppState, location: &str) -> Result<(), ApiError> {
+    let Ok(url) = reqwest::Url::parse(location) else {
+        return Ok(());
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return Ok(());
+    }
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return Err(ApiError::unprocessable(
+            "source_unreadable",
+            "The raster source has no usable host.",
+        ));
+    };
+    geo_net::resolve_checked(host, Some(port), &state.config.allow_private_sources)
+        .await
+        .map(|_| ())
+        .map_err(|e| match e {
+            geo_net::Refusal::Private(_) => ApiError::unprocessable(
+                "source_private_address",
+                "The raster source resolves to a private, loopback, link-local or metadata address, which is not allowed.",
+            ),
+            geo_net::Refusal::Unresolved => {
+                ApiError::unavailable_with("The raster source host could not be resolved.")
+            }
+        })
+}
+
 /// GET the sidecar. Any answer other than 2xx (redirects included) is 502 and its body is dropped.
 async fn sidecar_get(url: &str) -> Result<(Option<String>, Vec<u8>), ApiError> {
     let res = client().get(url).send().await.map_err(transport_error)?;
@@ -300,6 +331,7 @@ pub(crate) async fn tile(
         .as_deref()
         .ok_or_else(|| ApiError::unavailable_with("GEO_RASTER_URL is not set."))?;
     let path = format!("/cog/tiles/{TILE_MATRIX_SET}/{}/{}/{}", t.z, t.x, t.y);
+    check_source(state, &dataset.location).await?;
     let url = sidecar_url(base, &path, &sidecar_query(&dataset.location, &params));
     let (content_type, bytes) = sidecar_get(&url).await?;
     let content_type = content_type.unwrap_or_else(|| "application/octet-stream".to_string());
@@ -322,6 +354,7 @@ pub(crate) async fn tilejson(
         .raster_url
         .as_deref()
         .ok_or_else(|| ApiError::unavailable_with("GEO_RASTER_URL is not set."))?;
+    check_source(state, &dataset.location).await?;
     let url = sidecar_url(
         base,
         &format!("/cog/{TILE_MATRIX_SET}/tilejson.json"),
