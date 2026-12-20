@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   breakLabels,
   categoricalScale,
+  changeBreaks,
+  changeScale,
   colorExpression,
   colorFor,
   equalIntervalBreaks,
+  formatSigned,
   formatValue,
   numericScale,
 } from "./scale";
@@ -181,3 +184,67 @@ describe("colorExpression", () => {
     expect(categoricalScale(["a", "b", "c", "d"]).colors).toHaveLength(4);
   });
 });
+
+describe("changeBreaks", () => {
+  /** A valid diverging scale: 0 is a break, the classes ascend, and the counts are in range. */
+  const valid = (breaks: number[]) => {
+    expect(breaks).toContain(0);
+    for (let i = 1; i < breaks.length; i++) expect(breaks[i]!).toBeGreaterThan(breaks[i - 1]!);
+    expect(() => numericScale("diverging", { breaks })).not.toThrow();
+  };
+
+  it("splits both sides for an extent that goes below and above 0", () => {
+    expect(changeBreaks({ min: -6, max: 12 })).toEqual([-6, -3, 0, 4, 8, 12]);
+    valid(changeBreaks({ min: -6, max: 12 }));
+  });
+
+  it("gives the fixture's 2024 to 2030 change (all positive) one class below 0 and three above", () => {
+    const breaks = changeBreaks({ min: 45.35, max: 263.88 });
+    // No negative data: the one class below 0 is a third of the largest change, 263.88.
+    expect(breaks[0]).toBeCloseTo(-263.88 / 3, 5);
+    expect(breaks[1]).toBe(0);
+    expect(breaks).toHaveLength(5);
+    valid(breaks);
+  });
+
+  it("is valid when every change is 26.53 percent, the fixture's percentage extent", () => {
+    valid(changeBreaks({ min: 26.53, max: 26.53 }));
+  });
+
+  it("gives all-negative data two classes below 0 and one above it", () => {
+    const breaks = changeBreaks({ min: -30, max: -2 });
+    expect(breaks).toEqual([-30, -15, 0, 10]);
+    valid(breaks);
+  });
+
+  it("is valid for an extent of zero", () => {
+    valid(changeBreaks({ min: 0, max: 0 }));
+  });
+
+  it("refuses an extent that is not finite or is reversed", () => {
+    expect(() => changeBreaks({ min: 5, max: -5 })).toThrow(RangeError);
+    expect(() => changeBreaks({ min: Number.NaN, max: 1 })).toThrow(RangeError);
+  });
+
+  it("builds a scale with one colour per class, centred on 0", () => {
+    const { scale, units } = changeScale({ min: -6, max: 12 }, "percent");
+    expect(scale.kind).toBe("diverging");
+    expect(scale.colors).toHaveLength(scale.breaks.length - 1);
+    expect(units).toBe("%");
+    expect(changeScale({ min: -6, max: 12 }, "absolute").units).toBeUndefined();
+  });
+});
+
+describe("formatSigned", () => {
+  it("writes a plus for a rise, a real minus for a fall, and a bare 0", () => {
+    expect(formatSigned(41, "percent")).toBe("+41%");
+    expect(formatSigned(-2, "percent")).toBe("\u2212" + "2%");
+    expect(formatSigned(-3.2, "absolute")).toBe("\u22123.2");
+    expect(formatSigned(0, "percent")).toBe("0%");
+  });
+
+  it("uses no percent sign for an absolute change", () => {
+    expect(formatSigned(45.35, "absolute")).toBe("+45.35");
+  });
+});
+

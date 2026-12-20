@@ -169,6 +169,15 @@ describe("PointLayer", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("Only SELECT is allowed"));
   });
 
+  it("never reads a projection ID: it is not a dataset table, so no request is made", async () => {
+    // PointLayer reads through datasetSql, which takes ds_ tables only. A projection draws no points here.
+    const f = vi.fn(async () => fixture("stages_sample.arrow"));
+    const { host } = await mount(createElement(PointLayer, { id: "p", dataset: "proj_wards_2030" }), f as never);
+    await vi.waitFor(() => expect(host.textContent).toContain("is not a dataset ID"));
+    expect(f).not.toHaveBeenCalled();
+    expect(layer()).toBeUndefined();
+  });
+
   it("reports a dataset ID that is not valid, without sending a request", async () => {
     const f = vi.fn(async () => fixture("stages_sample.arrow"));
     const { host } = await mount(createElement(PointLayer, { id: "p", dataset: "wards" }), f as never);

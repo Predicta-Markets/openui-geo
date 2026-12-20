@@ -9,6 +9,8 @@ export { CONTRACT_VERSION, checkContractVersion, type ContractVersionCheck } fro
 export {
   useDataset,
   useLayerData,
+  useProjectionAreas,
+  useProjectionPeriods,
   usePeriods,
   useQuery,
   useRows,
@@ -22,6 +24,9 @@ export { GeoAnswer, useFeatureInteraction, type GeoSelectParams, type SelectExtr
 export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from "./sql";
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
+export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { ProjectedTag } from "./ProjectedTag";
+export { isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
