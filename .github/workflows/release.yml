@@ -6,9 +6,8 @@ name: release
 # Every `uses:` is pinned to a full commit SHA, with the tag in a comment. This file is stricter than
 # ci.yml on purpose: it publishes packages and pushes images.
 #
-# Runners: the publish job runs on ubuntu-latest, not on vars.CI_RUNS_ON. npm provenance and npm
-# trusted publishing do not work on self-hosted runners, so a publish there would fail or publish
-# without provenance. The image and GitHub-release jobs run on vars.CI_RUNS_ON (no sudo).
+# Runners: every job runs on GitHub-hosted runners (ubuntu-latest). npm provenance and npm trusted
+# publishing need them, and the repository is public, so they are free.
 #
 # Secrets (set by a person, see docs/versioning.md): NPM_TOKEN, unless npm trusted publishing is
 # configured for this repository and workflow. GHCR uses GITHUB_TOKEN with packages: write.
@@ -39,7 +38,7 @@ jobs:
   # no secrets. The image steps are proven here, not left to ci.yml's docker job.
   dry-run:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -125,7 +124,7 @@ jobs:
   image:
     needs: release
     if: needs.release.outputs.published == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -156,7 +155,7 @@ jobs:
   github-release:
     needs: [release, image]
     if: needs.release.outputs.published == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
