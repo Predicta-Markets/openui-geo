@@ -161,3 +161,50 @@ export function colorExpression(column: string, scale: Scale): unknown[] {
   scale.breaks.slice(1, -1).forEach((b, i) => steps.push(b, scale.colors[i + 1]!));
   return ["case", ["==", ["typeof", ["get", column]], "number"], steps, scale.noData];
 }
+
+/** What a change is measured in: the difference, or the difference as a share of the baseline. */
+export type ChangeMeasure = "absolute" | "percent";
+
+/** The extent of the change values, from the lowest to the highest. */
+export interface ChangeExtent {
+  min: number;
+  max: number;
+}
+
+/** The width of a class on an empty side: a third of the other extreme, or 1 when that is 0. */
+function emptySideWidth(other: number): number {
+  return Math.abs(other) / 3 || 1;
+}
+
+/**
+ * Class boundaries for a change scale, centred on 0. 0 is always a boundary. Below 0: two classes
+ * split evenly from the data minimum to 0 when data goes below 0, else one class. Above 0: three
+ * classes split evenly from 0 to the data maximum when data goes above 0, else one class. An empty
+ * side keeps one class of a third of the other extreme, so the scale stays valid. There is no
+ * neutral band: the class nearest 0 takes the palette's lightest colour (see palette.ts).
+ */
+export function changeBreaks(extent: ChangeExtent): number[] {
+  const { min, max } = extent;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+    throw new RangeError("a change extent needs finite values with min at most max");
+  }
+  const breaks: number[] = [];
+  if (min < 0) breaks.push(min, min / 2, 0);
+  else breaks.push(-emptySideWidth(max), 0);
+  if (max > 0) breaks.push(max / 3, (2 * max) / 3, max);
+  else breaks.push(emptySideWidth(min));
+  return breaks;
+}
+
+/** The diverging scale for a change extent, with its units (`%` for a percentage change). */
+export function changeScale(extent: ChangeExtent, measure: ChangeMeasure): { scale: NumericScale; units?: string } {
+  return {
+    scale: numericScale("diverging", { breaks: changeBreaks(extent) }),
+    units: measure === "percent" ? "%" : undefined,
+  };
+}
+
+/** A signed change label: a real minus, an explicit plus, and `%` for a percentage: `+41%`, `−3.2`. */
+export function formatSigned(value: number, measure: ChangeMeasure): string {
+  return formatValue(value, { kind: "diverging" }, measure === "percent" ? "%" : undefined);
+}

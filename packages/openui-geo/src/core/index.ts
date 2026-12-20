@@ -7,6 +7,8 @@ export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
 export {
   useDataset,
   useLayerData,
+  useProjectionAreas,
+  useProjectionPeriods,
   usePeriods,
   useQuery,
   useRows,
@@ -21,6 +23,9 @@ export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from ".
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { HexLayer, type HexLayerProps } from "./HexLayer";
+export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { ProjectedTag } from "./ProjectedTag";
+export { isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";
