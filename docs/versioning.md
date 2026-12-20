@@ -60,9 +60,13 @@ Releases are driven by `.github/workflows/release.yml`, which runs on every push
    It pushes `ghcr.io/predicta-markets/geo-server:X.Y.Z` with an SBOM and provenance attached.
 5. **GitHub release.** The release job creates a GitHub release for `vX.Y.Z` with the changelog notes.
 
-The publish job runs on `ubuntu-latest`, not on the self-hosted runners: npm provenance and npm
-trusted publishing do not work there. The image and release jobs run on `vars.CI_RUNS_ON`. The
-reason is also recorded in a comment at the top of `release.yml`.
+Every job in `release.yml` runs on GitHub-hosted `ubuntu-latest` runners: npm provenance and npm
+trusted publishing need them, and the repository is public, so they are free.
+
+**Rebuilding the image for a published version.** If the image or GitHub release job failed or was
+cancelled, run the `release` workflow by hand from `main` (Actions, release, Run workflow) and enter the
+version, for example `0.2.0`. The tag `vX.Y.Z` must already exist. This builds and pushes the image and
+creates the GitHub release. It never publishes to npm.
 
 A pull request that touches the package, the server, the Dockerfile, `scripts/` or `release.yml` runs
 a dry run of the same steps: `pnpm pack` and an amd64 `docker buildx build`, with no push, no cache
