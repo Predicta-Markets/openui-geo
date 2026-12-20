@@ -26,3 +26,30 @@
 - a5c680d: Add the VectorLayer component (colours a vector dataset by a numeric or categorical column, with sequential, diverging or categorical scales) and the MapLegend component (a legend for one VectorLayer). Both are registered with OpenUI and in the contract snapshot. The scale colours come from one palette, checked for legibility and deuteranopia.
 
   VectorLayer also takes `categories` (1 to 4 unique values, all text or all whole numbers), which the ticket's prop list does not name: a categorical scale needs its category values to colour and label them.
+
+## 0.1.0
+
+### Minor Changes
+
+- 9138afd: Add the ChangeLayer component: a projection joined to its boundary set, each area coloured by its change between a baseline period and the period shown, on a diverging blue–orange ramp centred on 0, with signed labels (for example "Ward 2 +41%"). Props: `dataset` (a projection ID), `baselinePeriod`, `period` (else the map's period, else the latest), `scenario` (default `baseline`), `measure` (`absolute` or `percent`) and the shared layer props. It is registered with OpenUI and in the contract snapshot.
+
+  Projected values now look different from observed ones everywhere: a dashed outline, a "Projected" tag (on the map, top centre, and in the legend), and "projected" in tooltips and aria text. The mark follows `is_projected` for the period shown, so an observed period shows none. VectorLayer decides this per period rather than from the dataset kind; the kind is only the fallback while the periods are unknown. The VectorLayer and MapLegend props are unchanged; the legend's `Projected values` key is drawn from the same rule.
+
+- 54a7248: Add the FeatureTable component: a table of formatted numbers from a dataset or a read-only query, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer, both ways (hover or focus). Wrap each answer in `GeoAnswer` for the links to work.
+
+  A click on a map feature sends the OpenUI action `geo.select`. It is passed to `triggerAction` as `{type: "geo.select", params}` with the human-readable label `Selected <feature_id>`. A host reads `event.type === "geo.select"` and `event.params`, which is `{dataset, feature_id, period?, scenario?}`. `period` and `scenario` are absent until those controls land. The `geo.retry` action is unchanged.
+
+- 1c8028e: Add the `GeographyMatchReview` component: the values of a column that did not match a code of the geography, with a suggestion and a confidence. Accept, choose a code, or leave a row out; each decision updates the join on geo-server and fires `geo.match.resolved`. The component takes a join ID only.
+- 81b0304: Add the GeoMap component, its OpenUI registration and the first component contract snapshot.
+- 348dc88: Add shared layer props to every layer (`opacity`, `visible`, `order`, `beforeLabels`, `minZoom`, `maxZoom`) and the `LayerControl` panel. Layers draw in one stack: `beforeLabels` layers sit under the basemap labels, and the panel toggles, fades and reorders layers locally, with no request and no model call. Every change is additive; the existing layer `id` rules are unchanged, and a duplicate layer id on one map is now reported.
+- c575d16: Add `getGeoPrompt` and `getGeoTools`: fetch the prompt fragment for the map components and the tool definitions (OpenAI, Anthropic or MCP format) from geo-server, so a host can give its LLM the components and tools without writing glue.
+- ea6485c: Add the PointLayer component: points from a dataset or a read-only query, sized by `radiusBy`, coloured by `colorBy`, with a tooltip. Adds `usePointQuery` and `queryPoints` to the core client, which read WKB points from Arrow results without per-row objects.
+- 62394c2: Add the RasterLayer component: draws a raster dataset with a named colormap (`blues`, `viridis`, `rdbu`, `openui`) and a fixed `range`, with an optional `bandExpression` and `units`. The layer draws from geo-server's raster TileJSON and sits in the layer stack. MapLegend shows a continuous gradient for a raster layer, with the range's minimum, midpoint and maximum and the units; its legend colours approximate the server's colormaps.
+
+  Also a type change in core: `VectorLayerMeta` gains `kind: "vector"`, so a host that builds that meta by hand must add it. The new `RasterLayerMeta` and `LayerMeta` union carry `kind: "raster"`. The MapLegend `layer` prop now names a VectorLayer or a RasterLayer id. The contract change is additive.
+
+- 6641d24: Add `ScenarioCompare` (swipe with a draggable divider, or two maps side by side with a shared view) to compare two layer configs on one view, and `ScenarioControl`, a Low / Baseline / High switch for one map. A side is a dataset ID with a scenario or a period (a year or date). Switching is local: it never calls the model and never registers a dataset. Every change is additive.
+- a46ca05: Add the `TimeSlider` control. It steps through a dataset's periods (years, or ISO dates) and sets the period on every vector layer bound to that dataset. Observed periods draw solid and projected periods dashed, with a "Projected" tag. Stepping filters the layers locally: no request per step beyond one brief read per dataset, and no model call. The new `dataset`, `periodField`, `autoplay`, `step` and `initial` props are all optional except `dataset`, so the change is additive.
+- a5c680d: Add the VectorLayer component (colours a vector dataset by a numeric or categorical column, with sequential, diverging or categorical scales) and the MapLegend component (a legend for one VectorLayer). Both are registered with OpenUI and in the contract snapshot. The scale colours come from one palette, checked for legibility and deuteranopia.
+
+  VectorLayer also takes `categories` (1 to 4 unique values, all text or all whole numbers), which the ticket's prop list does not name: a categorical scale needs its category values to colour and label them.
