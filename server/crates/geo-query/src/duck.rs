@@ -129,6 +129,7 @@ pub fn h3_available(extension_dir: &Path) -> bool {
         extension_dir: extension_dir.to_path_buf(),
         timeout_ms: 1000,
         max_rows: 1,
+        max_estimated_rows: u64::MAX,
     };
     open(&opts).map(|(_, h3)| h3).unwrap_or(false)
 }

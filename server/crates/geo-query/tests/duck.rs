@@ -391,6 +391,7 @@ async fn missing_h3_is_a_soft_failure_with_a_clear_message() {
         extension_dir: dir.clone(),
         timeout_ms: 10_000,
         max_rows: 10,
+        max_estimated_rows: u64::MAX,
     };
     let plain = duck::run(
         &o,
