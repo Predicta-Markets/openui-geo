@@ -1,6 +1,6 @@
 # Versioning and releases
 
-`@predicta-markets/openui-geo` (the package) and geo-server (the image) ship from one release. This
+`@levdex/openui-geo` (the package) and geo-server (the image) ship from one release. This
 page says which version a host can rely on, what a release does, and what a person must set up
 before the first one.
 
@@ -53,9 +53,9 @@ Releases are driven by `.github/workflows/release.yml`, which runs on every push
    `scripts/sync-contract-version.mjs`, so the PR carries the new package version, the changelog and
    the server's `CONTRACT_VERSION`.
 2. **Publish.** Merging that PR runs the publish job. It runs `pnpm run release` (build, then
-   `changeset publish`), which publishes `@predicta-markets/openui-geo` to npm with provenance.
+   `changeset publish`), which publishes `@levdex/openui-geo` to npm with provenance.
 3. **Tag.** The job pushes `vX.Y.Z` to the release commit. `changeset publish` creates
-   `@predicta-markets/openui-geo@X.Y.Z` tags as well; the image and release jobs use `vX.Y.Z`.
+   `@levdex/openui-geo@X.Y.Z` tags as well; the image and release jobs use `vX.Y.Z`.
 4. **Image.** The image job checks out `vX.Y.Z` and builds `server/Dockerfile` for amd64 and arm64.
    It pushes `ghcr.io/predicta-markets/geo-server:X.Y.Z` with an SBOM and provenance attached.
 5. **GitHub release.** The release job creates a GitHub release for `vX.Y.Z` with the changelog notes.
@@ -85,7 +85,7 @@ Until one of these is chosen, a person reviews the "Version packages" PR by hand
 
 | Tag | Made by | Used for |
 | --- | --- | --- |
-| `@predicta-markets/openui-geo@X.Y.Z` | `changeset publish` | The npm release, as changesets names it. |
+| `@levdex/openui-geo@X.Y.Z` | `changeset publish` | The npm release, as changesets names it. |
 | `vX.Y.Z` | `release.yml`, pushed explicitly | The image and GitHub release jobs. |
 
 ## Secrets and settings for a person to configure
@@ -109,7 +109,7 @@ The first release is a person's step. The card that introduced this process is l
 3. Review `release.yml`. It is a protected path.
 4. Merge the "Version packages" PR. All pending changesets are minor, so the release is `0.1.0`,
    with contract `0.1`.
-5. Check that npm shows `@predicta-markets/openui-geo@0.1.0` with provenance, that
+5. Check that npm shows `@levdex/openui-geo@0.1.0` with provenance, that
    `ghcr.io/predicta-markets/geo-server:0.1.0` exists, and that the GitHub release `v0.1.0` exists.
 6. Start the server from that image and check that `GET /v1/version` reports `contract_version: "0.1"`.
 

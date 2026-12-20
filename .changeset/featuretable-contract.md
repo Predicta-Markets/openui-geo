@@ -1,5 +1,5 @@
 ---
-"@predicta-markets/openui-geo": minor
+"@levdex/openui-geo": minor
 ---
 
 Add the FeatureTable component: a table of formatted numbers from a dataset or a read-only query, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer, both ways (hover or focus). Wrap each answer in `GeoAnswer` for the links to work.

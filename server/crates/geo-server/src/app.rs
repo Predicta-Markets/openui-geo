@@ -60,7 +60,7 @@ pub struct HealthResponse {
 pub struct VersionResponse {
     pub version: String,
     pub git_sha: String,
-    /// The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
+    /// The `@levdex/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
     pub contract_version: String,
 }
 
