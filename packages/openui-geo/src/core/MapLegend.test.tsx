@@ -65,6 +65,15 @@ describe("MapLegend", () => {
     expect(dashed).toBeDefined();
   });
 
+  it("puts the Projected tag beside the title only when the values are projected", () => {
+    const observed = show({ title: "Change", layer: "change" }, { change: diverging });
+    expect(observed.querySelector('[aria-label="Projected values"]')).toBeNull();
+    const projected = show({ title: "Change", layer: "change" }, { change: { ...diverging, projected: true } });
+    const tag = projected.querySelector('[aria-label="Projected values"]');
+    expect(tag?.textContent).toBe("Projected");
+    expect(tag?.parentElement?.textContent).toContain("Change");
+  });
+
   it("shows the No data row only when the layer reports one", () => {
     expect(show({ layer: "change" }, { change: diverging }).textContent).not.toContain("No data");
     expect(show({ layer: "change" }, { change: { ...diverging, hasNoData: true } }).textContent).toContain("No data");
@@ -104,10 +113,16 @@ describe("MapLegend", () => {
 
 const rain: RasterLayerMeta = { kind: "raster", colormap: "blues", range: [0, 100], units: "mm" };
 
+/** The labels under the raster's gradient bar (the title row is a span too, so it is skipped). */
+const rampLabels = (h: HTMLElement) => {
+  const bar = h.querySelector('[aria-hidden="true"][style*="linear-gradient"]');
+  return [...(bar?.nextElementSibling?.querySelectorAll("span") ?? [])].map((s) => s.textContent);
+};
+
 describe("MapLegend for a RasterLayer", () => {
   it("shows the range's minimum, midpoint and maximum, with the layer's units on the ends", () => {
     const h = show({ layer: "rain" }, { rain });
-    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    const labels = rampLabels(h);
     expect(labels).toEqual(["0 mm", "50", "100 mm"]);
   });
 
@@ -121,7 +136,7 @@ describe("MapLegend for a RasterLayer", () => {
 
   it("lets the legend's units override the layer's", () => {
     const h = show({ layer: "rain", units: "%" }, { rain });
-    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    const labels = rampLabels(h);
     expect(labels).toEqual(["0%", "50", "100%"]);
   });
 

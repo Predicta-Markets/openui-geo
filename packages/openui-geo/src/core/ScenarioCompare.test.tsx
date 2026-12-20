@@ -322,7 +322,8 @@ describe("ScenarioControl", () => {
     // Switching made no dataset registration, no projection call and no model call.
     const after = requests.slice(register);
     expect(after).toEqual([]);
-    expect(requests.every((r) => r.method === "GET")).toBe(true);
+    // The only non-GET request is the projection's read-only periods query, made at mount.
+    expect(requests.every((r) => r.method === "GET" || r.url.endsWith("/v1/query"))).toBe(true);
     expect(requests.some((r) => r.url.includes("/v1/projections") || r.url.includes("llm"))).toBe(false);
   });
 });

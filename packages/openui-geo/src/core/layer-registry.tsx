@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useSyncExternalStore } fr
 import type * as maplibregl from "maplibre-gl";
 import { computeStack, type LayerKind, type StackEntry, type StackItem } from "./layer-stack";
 import type { LayerState } from "./layer-style";
+import type { LayerProjectedMeta } from "./projected";
 import type { PeriodSelection } from "./filter";
 
 /** The shared props a schema sets on a layer. Null and undefined both mean absent. */
@@ -122,6 +123,20 @@ export class LayerRegistry {
   }
 
   metas = (): ReadonlyMap<string, unknown> => this.metaSnapshot;
+
+  /**
+   * True when a visible layer on the map is projected (its meta says so) and has not failed. GeoMap
+   * shows the Projected tag only then.
+   */
+  anyProjectedVisible = (): boolean => {
+    for (const item of this.snapshot) {
+      const meta = this.metaMap.get(item.id) as Partial<LayerProjectedMeta> | undefined;
+      if (!meta?.projected) continue;
+      if (this.statusMap.get(item.id)?.status === "error") continue;
+      if (this.effective(item.id)?.visible) return true;
+    }
+    return false;
+  };
 
   /**
    * Changes a registered layer's version, meta or shared props in place. Unlike re-registering,
