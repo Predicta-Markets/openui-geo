@@ -15,7 +15,7 @@ Read `docs/decisions.md` first (it wins over the design), then `docs/design.md` 
 
 ## Layout
 
-- `packages/openui-geo/`: `@predicta-markets/openui-geo`. TypeScript, React 18, MapLibre GL JS, deck.gl (interleaved), zod 4, `@openuidev/react-lang` as a pinned peer.
+- `packages/openui-geo/`: `@levdex/openui-geo`. TypeScript, React 18, MapLibre GL JS, deck.gl (interleaved), zod 4, `@openuidev/react-lang` as a pinned peer.
   - `src/core/`: map components, layers, controls, `GeoProvider` and the geo-server client. No OpenUI imports.
   - `src/openui/`: `defineComponent` registrations, Zod schemas, descriptions, `geoComponents` export.
   - `contract/components.schema.json`: generated JSON Schema of every component; the public contract.

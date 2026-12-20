@@ -1,5 +1,5 @@
 ---
-"@predicta-markets/openui-geo": minor
+"@levdex/openui-geo": minor
 ---
 
 Add the RasterLayer component: draws a raster dataset with a named colormap (`blues`, `viridis`, `rdbu`, `openui`) and a fixed `range`, with an optional `bandExpression` and `units`. The layer draws from geo-server's raster TileJSON and sits in the layer stack. MapLegend shows a continuous gradient for a raster layer, with the range's minimum, midpoint and maximum and the units; its legend colours approximate the server's colormaps.
