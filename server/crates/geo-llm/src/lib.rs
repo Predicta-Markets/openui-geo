@@ -10,6 +10,6 @@ pub mod tools;
 /// `packages/openui-geo/contract/components.schema.json`. A test fails when they differ.
 pub const CONTRACT_JSON: &str = include_str!("../contract.json");
 
-/// The `@predicta-markets/openui-geo` version this build embeds. A test checks it against
+/// The `@levdex/openui-geo` version this build embeds. A test checks it against
 /// `packages/openui-geo/package.json`.
 pub const CONTRACT_VERSION: &str = "0.0.0";
