@@ -30,6 +30,9 @@ afterEach(() => {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 /** Every URL the stub server saw. The stepping test asserts on it. */
 let urls: string[] = [];
 function stubFetch(brief: unknown = BRIEF) {
@@ -151,8 +154,8 @@ describe("TimeSlider", () => {
     await settle();
     for (let i = 0; i < YEARS.length - 1; i++) key(host, "ArrowRight");
     expect(slider(host).getAttribute("aria-valuetext")).toBe("2030, projected");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(urls).toEqual(["http://geo.test/v1/datasets/proj_wards/brief?detail=full"]);
+    expect(dataCalls(fetch)).toHaveLength(1);
+    expect(urls.filter((u) => !u.endsWith("/v1/version"))).toEqual(["http://geo.test/v1/datasets/proj_wards/brief?detail=full"]);
     expect(urls.some((u) => /tiles|query|tool|llm/.test(u))).toBe(false);
   });
 

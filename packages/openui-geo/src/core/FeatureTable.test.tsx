@@ -83,6 +83,9 @@ async function settle() {
 const rowsText = () =>
   [...host.querySelectorAll("tbody tr")].map((tr) => [...tr.children].map((c) => c.textContent));
 
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 describe("FeatureTable", () => {
   it("renders the top-5 query with the mockup formats (text snapshot)", async () => {
     await mount(
@@ -147,7 +150,7 @@ describe("FeatureTable", () => {
       f as unknown as typeof fetch,
     );
     await settle();
-    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    const body = JSON.parse((dataCalls(f)[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.format).toBe("json");
     expect(body.limit).toBe(5);
     expect(body.sql).toBe(

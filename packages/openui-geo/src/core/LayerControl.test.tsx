@@ -89,6 +89,9 @@ function setRange(el: HTMLInputElement, value: number) {
 
 const ids = () => registry!.stack().map((s) => s.id);
 
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 describe("LayerControl", () => {
   it("lists the layers top first, with names derived from the ids", () => {
     const { host } = mount();
@@ -107,14 +110,14 @@ describe("LayerControl", () => {
     act(() => setRange(q(host, "Opacity of change by ward") as HTMLInputElement, 40));
     expect(registry!.effective("change_by_ward")?.opacity).toBeCloseTo(0.4);
     expect(q(host, "Opacity of change by ward").closest("li")!.textContent).toContain("40%");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(dataCalls(fetch)).toHaveLength(0);
   });
 
   it("moves a layer down with the keyboard-operable button", () => {
     const { host, fetch } = mount();
     act(() => q(host, "Move change by ward down").click());
     expect(ids()).toEqual(["change_by_ward", "base", "ward_boundaries"]);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(dataCalls(fetch)).toHaveLength(0);
   });
 
   it("disables a move that would not change anything, at the ends and at the band boundary", () => {

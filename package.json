@@ -10,6 +10,8 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "release": "pnpm build && changeset publish",
+    "version": "changeset version && node scripts/sync-contract-version.mjs",
     "changeset": "changeset",
     "release:version": "sh scripts/release-version.sh",
     "release:build": "pnpm --filter @levdex/openui-geo build",

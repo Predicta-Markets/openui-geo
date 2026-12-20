@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
 import {
   ChangeLayer,
+  ContractVersionNotice,
   FeatureTable,
   GeoAnswer,
   GeoMap,
@@ -85,6 +86,18 @@ const changeFetch: typeof fetch = async (input, init) => {
 
 const neverFetch: typeof fetch = () => new Promise<Response>(() => {});
 
+/**
+ * The version-mismatch scene: /v1/version answers a contract this package does not expect. Its own
+ * fetch. The shared mockFetch answers /v1/version with a 404, and a failed check is silent, so
+ * every other scene shows no notice.
+ */
+const versionMismatchFetch: typeof fetch = async (input, init) => {
+  if (String(input).endsWith("/v1/version")) {
+    return json(200, { version: "9.0.0", git_sha: "qa", contract_version: "9.0" });
+  }
+  return mockFetch(input, init);
+};
+
 /** A TileJSON file from testdata/, as a response. */
 const tileJsonFile = async (file: string) =>
   new Response(await (await fetch(file)).text(), { headers: { "content-type": "application/json" } });
@@ -165,6 +178,19 @@ function App() {
             <ChangeLayer id="change" dataset="proj_wards_2030" baselinePeriod={2024} period={2030} measure="percent" />
             <MapLegend title="Change in registrations, 2024 to 2030" layer="change" units="%" />
             <LayerControl />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
+
+  if (view === "version-mismatch") {
+    return (
+      <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={versionMismatchFetch}>
+          <ContractVersionNotice />
+          <GeoMap basemap="minimal" height={420}>
+            <TestLayer id="a" component="VectorLayer" dataset="ok" />
           </GeoMap>
         </GeoProvider>
       </div>
