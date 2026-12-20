@@ -31,6 +31,7 @@ impl Modify for BearerAuth {
         crate::jobs::get_one,
         crate::tiles::tilejson,
         crate::tiles::tile,
+        crate::raster::stats,
         crate::query::query,
         crate::reaggregate::reaggregate,
         crate::llm::prompt,

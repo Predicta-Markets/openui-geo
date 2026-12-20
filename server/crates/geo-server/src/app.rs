@@ -28,6 +28,7 @@ use crate::llm;
 use crate::openapi::ApiDoc;
 use crate::projection_source::ProjectionSource;
 use crate::projections;
+use crate::raster;
 use crate::ratelimit::{Bucket, Limits};
 use crate::telemetry;
 use crate::tiles;
@@ -61,7 +62,7 @@ pub struct HealthResponse {
 pub struct VersionResponse {
     pub version: String,
     pub git_sha: String,
-    /// The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
+    /// The `@levdex/openui-geo` contract version this server embeds (`/v1/llm/prompt`).
     pub contract_version: String,
 }
 
@@ -180,6 +181,7 @@ fn route_table(max_upload_bytes: usize, boundary_max_bytes: usize) -> Vec<Route>
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
         route("/v1/tiles/{id}", &["GET"], get(tiles::tilejson)),
         route("/v1/tiles/{id}/{z}/{x}/{y}", &["GET"], get(tiles::tile)),
+        route("/v1/raster/{id}/stats", &["POST"], post(raster::stats)),
         route("/v1/query", &["POST"], post(crate::query::query)),
         route("/v1/llm/prompt", &["GET"], get(llm::prompt)),
         route("/v1/llm/tools", &["GET"], get(llm::tools)),

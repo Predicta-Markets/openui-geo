@@ -19,7 +19,7 @@ use object_store::path::Path as ObjectPath;
 use object_store::{ObjectStore, PutPayload};
 use tokio::io::AsyncWriteExt;
 
-use crate::{Dataset, FileStore, GetError, RegistryError};
+use crate::{Dataset, FileStore, GetError, Kind, RegistryError};
 
 /// Key prefix of every dataset file this store writes.
 pub const MANAGED_PREFIX: &str = "datasets/";
@@ -146,6 +146,13 @@ impl FileStore for S3FileStore {
         self.delete_managed(&dataset.location).await?;
         if let Some(tiles) = &dataset.tiles_path {
             self.delete_managed(tiles).await?;
+        }
+        // A boundary's zone polygons sit next to its tiles; a boundary registered before that
+        // file existed has none, and removing a missing object is not an error.
+        if dataset.kind == Kind::Boundary
+            && let Some(zones) = crate::boundary_register::zones_location(&dataset.location)
+        {
+            self.delete_managed(&zones).await?;
         }
         Ok(())
     }

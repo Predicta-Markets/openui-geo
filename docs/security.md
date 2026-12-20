@@ -119,6 +119,7 @@ Where each rule is applied and tested:
 | Projection registration (`POST /v1/projections`) | Before any byte is read: the URL rules in `projection_source.rs::check_url`, then the address check in the fetch | `projection_source.rs` unit tests (`the_http_source_refuses_private_addresses` and the `rejects_*` cases) |
 | PMTiles tile source (`/v1/tiles/{id}…`) | Every time the source is opened, and on every connection it makes | `crates/geo-tiles` unit tests; `tests/tile_fetch.rs` |
 | Raster source (`/v1/tiles/{id}/…`, TileJSON) | Every request, before the sidecar is called | `tests/raster.rs` (`private_raster_sources_are_refused_before_the_sidecar_is_called`) |
+| Zonal statistics sources (`POST /v1/raster/{id}/stats`, the `raster_stats` tool): the raster and the zones | Every request, before the sidecar is called | `tests/raster_stats.rs` (`private_raster_and_zone_sources_are_refused_before_the_sidecar_is_called`) |
 
 The address rules are unit-tested in `crates/geo-net` (`private_loopback_link_local_and_metadata_are_blocked`, and the NAT64 and mapped forms).
 

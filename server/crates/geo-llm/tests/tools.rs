@@ -139,6 +139,7 @@ fn tools_are_sorted_and_stable() {
             "describe_dataset",
             "list_datasets",
             "match_geography",
+            "raster_stats",
             "reaggregate",
             "register_projection",
             "run_sql",

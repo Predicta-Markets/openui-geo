@@ -171,6 +171,49 @@ when you show it. Returns the new dataset ID.",
             }),
         },
         ToolSpec {
+            name: "raster_stats",
+            description: "Compute per-zone statistics of one raster band over zones: a boundary, \
+or a vector layer stored as GeoParquet, for example the mean rainfall per ward. The raster and \
+the zones must both be in EPSG:4326. The result is saved as a table dataset keyed by the zones' \
+code field, with its ID, row count and columns, and joins to the boundary or layer on that field. \
+Returns no rows and no geometry; use run_sql on the saved dataset to read the values.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "raster": {
+                        "type": "string",
+                        "description": "Raster dataset ID, for example ds_rainfall"
+                    },
+                    "zones": {
+                        "type": "string",
+                        "description": "Boundary ID, for example bnd_ke_adm3_2022, or a vector dataset ID"
+                    },
+                    "stats": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                            "type": "string",
+                            "enum": ["mean", "min", "max", "sum", "count", "p10", "p90"]
+                        },
+                        "description": "Statistics to compute for each zone"
+                    },
+                    "band": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Band number, from 1 (default)"
+                    },
+                    "zone_field": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Vector zones only: the column that holds the zone code. Not needed for a boundary."
+                    }
+                },
+                "required": ["raster", "zones", "stats"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "register_projection",
             description: "Register a projection that the host computed. geo-server never computes \
 projections. Not available yet: the call answers 501.",

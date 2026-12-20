@@ -2,21 +2,33 @@
 
 Internal only. geo-server is the one caller; the process binds 127.0.0.1 (see `__main__`).
 Sources come from `GEO_RASTER_ALLOWED_PREFIXES`; a source outside the allow-list gets 400.
+`POST /stats` computes zonal statistics (see `geo_raster.stats`).
 """
 
 from __future__ import annotations
 
 import itertools
 import os
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.responses import Response
 from rio_tiler.colormap import ColorMaps
 from rio_tiler.colormap import cmap as default_cmap
+from starlette.concurrency import run_in_threadpool
 from titiler.core.dependencies import create_colormap_dependency
 from titiler.core.factory import TilerFactory
 
+from geo_raster.stats import (
+    S3Access,
+    StatsLimits,
+    limits_from_env,
+    parse_request,
+    run_stats,
+    s3_access_from_env,
+)
 from geo_raster.validation import (
     bad_request,
     check_expression,
@@ -70,8 +82,14 @@ async def check_expression_param(request: Request) -> None:
         check_expression(value)
 
 
-def create_app(allowed_prefixes: Sequence[str]) -> FastAPI:
+def create_app(
+    allowed_prefixes: Sequence[str],
+    stats_limits: StatsLimits | None = None,
+    s3: S3Access | None = None,
+) -> FastAPI:
     prefixes = resolve_prefixes(allowed_prefixes)
+    limits = stats_limits or StatsLimits()
+    s3_access = s3 or S3Access()
     app = FastAPI(
         title="geo-raster",
         description="Internal TiTiler sidecar. Not for direct access.",
@@ -88,6 +106,17 @@ def create_app(allowed_prefixes: Sequence[str]) -> FastAPI:
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.post("/stats", tags=["Statistics"])
+    async def zonal_stats(request: Request) -> Response:
+        # Counted from here, so the time limit covers reading the zones as well.
+        started = time.monotonic()
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise bad_request("Body must be JSON.") from exc
+        req = parse_request(body)
+        return await run_in_threadpool(run_stats, req, prefixes, limits, s3_access, started)
+
     return app
 
 
@@ -96,4 +125,8 @@ def prefixes_from_env(env: Mapping[str, str]) -> list[str]:
     return [entry for entry in raw.split(",") if entry.strip()]
 
 
-app = create_app(prefixes_from_env(os.environ))
+app = create_app(
+    prefixes_from_env(os.environ),
+    limits_from_env(os.environ),
+    s3_access_from_env(os.environ),
+)

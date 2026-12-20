@@ -8,7 +8,7 @@ Decisions taken after the design doc export in `docs/design.md`. Where the two d
 | 2026-12-16 | Hosts supply and maintain their own boundary datasets (counties, wards, ZCTAs). | geo-server ships the boundary catalog format, validation and tooling, not boundary data. Test fixtures carry a small sample only. |
 | 2026-12-16 | The host decides what data it sends to its LLM. This layer only renders. | No sample-row redaction logic in geo-server for now; briefs stay short by default. |
 | 2026-12-16 | The LLM is any OpenAI-compatible endpoint (vLLM in production). | Tool definitions are exported in OpenAI function format first; Anthropic and MCP formats follow. Tests never call a model. |
-| 2026-12-16 | React first. Wrappers for other frameworks come later. | `@predicta-markets/openui-geo` targets React 18+. The map core stays free of OpenUI imports so wrappers stay possible. |
+| 2026-12-16 | React first. Wrappers for other frameworks come later. | `@levdex/openui-geo` targets React 18+. The map core stays free of OpenUI imports so wrappers stay possible. |
 | 2026-12-16 | OpenUI is MIT licensed; our packages are MIT. | `LICENSE` is MIT. Every dependency added must be MIT, BSD, Apache-2.0 or ISC compatible; GADM data is never bundled (non-commercial licence). |
 | 2026-12-16 | Ship one npm package and one geo-server Docker image. | Host tools keep their own LLM, RAG and prompting; they install the package and point it at geo-server. |
 | 2026-12-16 | Generated files (projections, rasters) live in the host's storage by default and are registered by URL. | geo-server supports both "register by URL" and managed upload. Exploratory projections are registered with a time-to-live and pinned when saved. |

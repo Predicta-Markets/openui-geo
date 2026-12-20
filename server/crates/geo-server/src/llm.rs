@@ -126,6 +126,16 @@ struct SqlArgs {
     sql: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RasterStatsArgs {
+    raster: String,
+    zones: String,
+    stats: Vec<String>,
+    band: Option<u32>,
+    zone_field: Option<String>,
+}
+
 /// Checked for shape only: the call answers 501 until registration exists.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,8 +161,8 @@ fn args<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, ApiError> {
     post,
     path = "/v1/llm/tools/{name}",
     summary = "Run a tool call",
-    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography and reaggregate answer with a result object; register_projection answers 501 until the projections card lands.",
-    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate or register_projection")),
+    description = "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate and raster_stats answer with a result object; register_projection answers 501 until the projections card lands.",
+    params(("name" = String, Path, description = "list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate, raster_stats or register_projection")),
     request_body = Object,
     security(("bearer" = [])),
     responses(
@@ -196,6 +206,7 @@ pub async fn run_tool(
         }
         "match_geography" => match_geography(state, host, args(body)?).await,
         "reaggregate" => reaggregate(state, host, args(body)?).await,
+        "raster_stats" => raster_stats(state, host, args(body)?).await,
         "register_projection" => {
             let _: RegisterArgs = args(body)?;
             Err(ApiError::new(
@@ -317,6 +328,27 @@ async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Value, ApiE
         }),
     };
     Ok(result)
+}
+
+/// Zonal statistics for the model. The result is a saved dataset: its ID, row count and columns,
+/// never its rows or geometry.
+async fn raster_stats(state: &AppState, host: &str, a: RasterStatsArgs) -> Result<Value, ApiError> {
+    let req = crate::raster::check_stats(a.zones, a.stats, a.band, a.zone_field)?;
+    let result = crate::raster::run_stats(state, host, &a.raster, req).await?;
+    Ok(json!({
+        "kind": "dataset",
+        "dataset_id": result.id,
+        "name": result.name,
+        "row_count": result.row_count,
+        "columns": result.columns,
+        "summary": format!(
+            "{} zones saved as dataset {}, with {} for each zone. Columns: {}.",
+            result.row_count,
+            result.id,
+            result.statistics.join(", "),
+            result.columns.join(", ")
+        ),
+    }))
 }
 
 /// Match a column to a boundary. The result carries the codes from the match and no others: the

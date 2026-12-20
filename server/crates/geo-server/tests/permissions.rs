@@ -119,6 +119,17 @@ async fn seed(pool: &sqlx::PgPool) {
         ),
         dataset("ds_del", "levdex", Kind::Vector, Source::Duckdb, stages),
         dataset("ds_messy", "levdex", Kind::Vector, Source::Duckdb, messy),
+        // The raster the statistics row reads; the fake sidecar answers for it.
+        NewDataset {
+            schema: json!({}),
+            ..dataset(
+                "ds_rain",
+                "levdex",
+                Kind::Raster,
+                Source::Titiler,
+                "s3://openui-geo/rasters/rain.tif".into(),
+            )
+        },
         // The geometry a projection names: wards keyed by `pcode`.
         NewDataset {
             schema: json!({"columns": [{"name": "pcode", "type": "string"}]}),
@@ -470,6 +481,14 @@ fn matrix() -> Vec<Row> {
             Payload::Json(json!({"sql": "SELECT count(*) AS n FROM ds_stages"})),
             Expect::Own,
         ),
+        // B is refused on A's raster; A's run reaches the fake sidecar and registers a table.
+        row(
+            "POST",
+            "/v1/raster/{id}/stats",
+            "/v1/raster/ds_rain/stats",
+            Payload::Json(json!({"zones": "ds_wards", "stats": ["mean"]})),
+            Expect::Own,
+        ),
         row(
             "GET",
             "/v1/llm/prompt",
@@ -625,6 +644,33 @@ fn fill_payload(payload: &Payload, vars: &BTreeMap<&'static str, String>) -> Pay
     }
 }
 
+/// A raster sidecar that answers every statistics run with the wards fixture as its GeoParquet,
+/// so the statistics row runs end to end without the real sidecar.
+async fn fake_stats_sidecar() -> String {
+    use axum::routing::any;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let file = std::fs::read(testdata("nairobi_wards_sample.geoparquet")).unwrap();
+    let summary =
+        json!({"zone_count": 12, "code_field": "pcode", "columns": ["pcode", "mean", "geometry"]})
+            .to_string();
+    let app = axum::Router::new().fallback(any(move || {
+        let (file, summary) = (file.clone(), summary.clone());
+        async move {
+            axum::http::Response::builder()
+                .status(200)
+                .header("content-type", "application/vnd.apache.parquet")
+                .header("x-geo-raster-summary", summary)
+                .body(Body::from(file))
+                .unwrap()
+        }
+    }));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{addr}")
+}
+
 async fn body_of(app: &Router, req: Request<Body>) -> (StatusCode, Vec<u8>) {
     let (res, body) = send(app, req).await;
     (res.status(), body)
@@ -678,6 +724,7 @@ async fn host_isolation_holds_on_every_route() {
     let dir =
         std::fs::canonicalize(format!("{}/../../../testdata", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let geometry = tempfile::tempdir().unwrap();
+    let sidecar = fake_stats_sidecar().await;
     let prefixes = format!(
         "{}/,s3://openui-geo/test-fixtures/permissions-matrix/",
         dir.display()
@@ -690,6 +737,7 @@ async fn host_isolation_holds_on_every_route() {
             std::env::temp_dir().to_str().unwrap(),
         ),
         ("GEO_PUBLIC_URL", "http://geo.test"),
+        ("GEO_RASTER_URL", sidecar.as_str()),
         ("GEO_ALLOWED_SOURCE_PREFIXES", prefixes.as_str()),
         // Projections read their geometry from local files under this root.
         ("GEO_LOCAL_DATA_DIR", dir.to_str().unwrap()),

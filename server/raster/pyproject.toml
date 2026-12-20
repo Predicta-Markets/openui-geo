@@ -30,3 +30,9 @@ line-length = 100
 
 [tool.mypy]
 strict = true
+
+# pyarrow, rasterio and shapely ship no type stubs that mypy finds here; their calls are checked
+# by the tests in tests/test_stats.py instead.
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*", "rasterio", "rasterio.*", "shapely", "shapely.*"]
+ignore_missing_imports = true

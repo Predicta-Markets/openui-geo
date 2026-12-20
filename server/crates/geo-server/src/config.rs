@@ -168,6 +168,11 @@ pub struct Config {
     pub tile_signing_secret: String,
     /// How long a signed tile URL stays valid.
     pub tile_sig_ttl_secs: u64,
+    /// Zonal statistics: the most zones one run may cover (`GEO_RASTER_STATS_MAX_ZONES`).
+    pub raster_stats_max_zones: u64,
+    /// Zonal statistics: seconds one run may take (`GEO_RASTER_STATS_TIMEOUT_SECS`). The sidecar
+    /// stops at the same limit; geo-server waits a few seconds longer for its answer.
+    pub raster_stats_timeout_secs: u64,
     /// Directory with the pre-installed DuckDB spatial extension (`GEO_DUCKDB_EXTENSION_DIR`).
     pub duckdb_extension_dir: Option<String>,
     /// Where materialized query results are written (`GEO_QUERY_DERIVED_DIR`).
@@ -219,6 +224,8 @@ impl fmt::Debug for Config {
             .field("gdal_timeout_secs", &self.gdal_timeout_secs)
             .field("tile_signing_secret", &"<redacted>")
             .field("tile_sig_ttl_secs", &self.tile_sig_ttl_secs)
+            .field("raster_stats_max_zones", &self.raster_stats_max_zones)
+            .field("raster_stats_timeout_secs", &self.raster_stats_timeout_secs)
             .field("duckdb_extension_dir", &self.duckdb_extension_dir)
             .field("query_derived_dir", &self.query_derived_dir)
             .field("query_derived_ttl_days", &self.query_derived_ttl_days)
@@ -324,6 +331,8 @@ impl Config {
         let max_upload_bytes = number("GEO_MAX_UPLOAD_BYTES", 524_288_000);
         let gdal_timeout_secs = number("GEO_GDAL_TIMEOUT_SECS", 300);
         let tile_sig_ttl_secs = number("GEO_TILE_SIG_TTL_SECS", 3600);
+        let raster_stats_max_zones = number("GEO_RASTER_STATS_MAX_ZONES", 5000);
+        let raster_stats_timeout_secs = number("GEO_RASTER_STATS_TIMEOUT_SECS", 60);
         let query_derived_ttl_days =
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
@@ -464,6 +473,8 @@ impl Config {
             gdal_timeout_secs,
             tile_signing_secret: tile_signing_secret.expect("checked above"),
             tile_sig_ttl_secs,
+            raster_stats_max_zones,
+            raster_stats_timeout_secs,
             duckdb_extension_dir: get("GEO_DUCKDB_EXTENSION_DIR"),
             query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
                 .unwrap_or_else(|| "./data/derived".into()),
