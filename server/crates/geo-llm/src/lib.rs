@@ -14,4 +14,4 @@ pub const CONTRACT_JSON: &str = include_str!("../contract.json");
 /// major.minor (`"0.0"` for 0.0.z). A breaking schema change is a major bump; see
 /// `docs/versioning.md`. `scripts/sync-contract-version.mjs` rewrites this line on every version
 /// bump, and a test checks it against `packages/openui-geo/package.json`.
-pub const CONTRACT_VERSION: &str = "0.0";
+pub const CONTRACT_VERSION: &str = "0.2";
