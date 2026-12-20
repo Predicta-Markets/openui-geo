@@ -589,6 +589,7 @@ pub async fn run_spatial_join(
         extension_dir: PathBuf::from(dir),
         timeout_ms,
         max_rows,
+        max_estimated_rows: cfg.query_max_estimated_rows,
     };
     // Server-chosen view names: the request never names a view, a file or a column in SQL.
     let pts = view_name("ds_pts");
@@ -732,8 +733,8 @@ pub async fn run_spatial_join(
         source: Source::Duckdb,
         name: format!("{} by {}", points.name, boundary.name),
         location: m.path.to_string_lossy().to_string(),
-        geometry_ref: Some(json!({"boundary": boundary.id, "join_key": spec.code_field})),
         tiles_path: None,
+        geometry_ref: Some(json!({"boundary": boundary.id, "join_key": spec.code_field})),
         crs_source: None,
         schema: json!({ "columns": columns }),
         provenance: json!({ "derived_from": [points.id, boundary.id], "join": "spatial_join" }),

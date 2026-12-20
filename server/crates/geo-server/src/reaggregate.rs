@@ -324,6 +324,7 @@ pub(crate) async fn run(
         extension_dir: PathBuf::from(dir),
         timeout_ms: cfg.query_timeout_ms,
         max_rows: cfg.query_max_rows,
+        max_estimated_rows: cfg.query_max_estimated_rows,
     };
     let api = |e: geo_query::QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
     let id = format!("ds_{}", uuid::Uuid::new_v4().simple());
