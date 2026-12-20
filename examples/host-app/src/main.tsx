@@ -15,7 +15,7 @@ import {
   useLayerData,
   useRegisterLayer,
   type GeoSelectParams,
-} from "@predicta-markets/openui-geo/core";
+} from "@levdex/openui-geo/core";
 // Recorded Arrow responses from testdata/ (the shape /v1/query returns). Served to the points view below.
 import stagesArrow from "../../../testdata/stages_sample.arrow?url";
 import stagesWhereArrow from "../../../testdata/stages_sample_where_registrations_gt_100.arrow?url";

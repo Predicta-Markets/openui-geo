@@ -103,8 +103,9 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|\.github/)'; then
+          base="${{ github.event.pull_request.base.sha }}"  # not today's main: see the docker job
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -188,8 +189,9 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/raster/|\.github/)'; then
+          base="${{ github.event.pull_request.base.sha }}"  # not today's main: see the docker job
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/raster/|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -296,8 +298,12 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
+          # Compare with the PR's base commit, not today's main: when the job starts after the PR has
+          # merged, origin/main already holds its changes and the diff would be empty (#38 skipped
+          # its image build this way).
+          base="${{ github.event.pull_request.base.sha }}"
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -352,7 +358,13 @@ jobs:
           output-file: reports/sbom-${{ matrix.arch }}.spdx.json
           upload-artifact: false
       - name: Trivy (CRITICAL, unfixed ignored, reasons in .trivyignore)
+        id: trivy
         if: steps.paths.outputs.run == 'true'
+        # A finding fails the job in the next step. A database download failure (the mirror has
+        # returned 404s) only warns, so it never blocks a PR; ghcr.io is the fallback source.
+        continue-on-error: true
+        env:
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
         # Pinned to the commit of v0.36.0: upstream dropped the unprefixed tags
         # (0.28.0 no longer resolves) and tags have been rewritten before.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -364,6 +376,18 @@ jobs:
           trivyignores: server/docker/.trivyignore
           format: table
           output: reports/trivy-${{ matrix.arch }}.txt
+      - name: Trivy result
+        if: steps.trivy.outcome == 'failure'
+        env:
+          REPORT: reports/trivy-${{ matrix.arch }}.txt
+        run: |
+          # Trivy writes the report only when the scan ran; a failed database download leaves none.
+          if [ -s "$REPORT" ]; then
+            cat "$REPORT"
+            echo "Trivy found CRITICAL vulnerabilities" >&2
+            exit 1
+          fi
+          echo "::warning title=Trivy did not run::The vulnerability database could not be downloaded, so this image was not scanned. The push to main scans it again."
       - name: Upload SBOM, licence and Trivy reports
         if: always() && steps.paths.outputs.run == 'true'
         uses: actions/upload-artifact@v4
