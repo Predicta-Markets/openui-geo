@@ -1,11 +1,13 @@
 //! Fetching a projection file by URL. `check_url` is pure and runs in the route before any
 //! fetch, so every source (the HTTP one and the test fixtures) gets the same checks.
-//! DNS-based checks are a follow-up; see the card's Follow-ups.
+//! The HTTP source also resolves the host once, refuses private addresses (unless the host is in
+//! `GEO_ALLOW_PRIVATE_SOURCES`, as for every other fetch) and connects only to the checked addresses.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use geo_net::{PrivateSources, Refusal};
 use url::{Host, Url};
 
 /// Fetches the bytes of a projection file. OUG-8's managed fetch replaces the HTTP one.
@@ -18,19 +20,23 @@ pub trait ProjectionSource: Send + Sync {
 /// The production source: HTTP or HTTPS, redirects off, a timeout, and the size limit applied
 /// as the bytes arrive.
 pub struct HttpSource {
-    client: reqwest::Client,
+    /// `GEO_ALLOW_PRIVATE_SOURCES`: the only hosts that may resolve to a private address.
+    allow_private: PrivateSources,
 }
 
 impl HttpSource {
-    pub fn new() -> Result<Self, String> {
-        let client = reqwest::Client::builder()
+    pub fn new(allow_private: PrivateSources) -> Result<Self, String> {
+        // Build once to fail at startup, not on the first request, if TLS cannot be set up.
+        Self::builder().build().map_err(|e| e.to_string())?;
+        Ok(Self { allow_private })
+    }
+
+    fn builder() -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .user_agent("geo-server")
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Self { client })
     }
 }
 
@@ -41,8 +47,34 @@ fn too_large(max_bytes: u64) -> String {
 #[async_trait]
 impl ProjectionSource for HttpSource {
     async fn fetch(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        let mut res = self
-            .client
+        let parsed = Url::parse(url).map_err(|_| "it is not a valid URL".to_string())?;
+        let host = parsed.host_str().ok_or("it needs a host")?.to_string();
+        let port = parsed.port_or_known_default().ok_or("it needs a port")?;
+        // Resolve once, check every address, and connect only to the addresses that passed.
+        let addrs = geo_net::resolve_checked(&host, Some(port), &self.allow_private)
+            .await
+            .map_err(|e| match e {
+                Refusal::Unresolved => "the host could not be resolved".to_string(),
+                Refusal::Private(_) => {
+                    "the host resolves to a private, loopback, link-local or metadata address"
+                        .to_string()
+                }
+            })?;
+        let mut builder = Self::builder();
+        let literal = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok();
+        if !literal {
+            let sockets: Vec<std::net::SocketAddr> = addrs
+                .iter()
+                .map(|ip| std::net::SocketAddr::new(*ip, port))
+                .collect();
+            builder = builder.resolve_to_addrs(&host, &sockets);
+        }
+        let client = builder.build().map_err(|e| e.to_string())?;
+        let mut res = client
             .get(url)
             .send()
             .await
@@ -164,7 +196,22 @@ fn blocked_v6(ip: Ipv6Addr) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_url;
+    use super::{HttpSource, ProjectionSource, check_url};
+
+    /// The fetch itself refuses a private address, so a source that skips `check_url` is still
+    /// covered. An IP literal needs no DNS lookup, so this makes no network call.
+    #[tokio::test]
+    async fn the_http_source_refuses_private_addresses() {
+        let src = HttpSource::new(Default::default()).unwrap();
+        for url in [
+            "http://127.0.0.1:9/x.parquet",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::1]/x.csv",
+        ] {
+            let err = src.fetch(url, 1024).await.unwrap_err();
+            assert!(err.contains("private"), "{url}: {err}");
+        }
+    }
 
     fn rejects(raw: &str, needle: &str) {
         let err = check_url(raw).unwrap_err();

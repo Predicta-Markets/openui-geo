@@ -10,6 +10,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use serde::Serialize;
 use sqlx::PgPool;
+use std::time::Instant;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
@@ -27,6 +28,7 @@ use crate::openapi::ApiDoc;
 use crate::projection_source::ProjectionSource;
 use crate::projections;
 use crate::raster;
+use crate::ratelimit::{Bucket, Limits};
 use crate::telemetry;
 use crate::tiles;
 
@@ -42,6 +44,8 @@ pub struct AppState {
     pub projections: Arc<dyn ProjectionSource>,
     /// Opened tile sources.
     pub tiles: Arc<geo_tiles::SourceCache>,
+    /// Per-host rate limits. `build_router` sets them from the config; `Default` is all off.
+    pub limits: Arc<Limits>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -136,63 +140,96 @@ async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// Every route in one table: the router is built from it and the OpenAPI test compares to it.
-/// `max_upload_bytes` and `boundary_max_bytes` are the body limits of the two upload routes.
-fn route_table(
-    max_upload_bytes: usize,
-    boundary_max_bytes: usize,
-) -> Vec<(&'static str, MethodRouter<AppState>)> {
+/// One route: its path, the methods it declares, and its handler. The methods are declared here
+/// because a `MethodRouter` cannot list its own methods. The permissions test sends every declared
+/// method and fails on a 405, so a declaration that drifts from the router cannot pass.
+pub struct Route {
+    pub path: &'static str,
+    pub methods: &'static [&'static str],
+    handler: MethodRouter<AppState>,
+}
+
+/// Every route in one table: the router is built from it and the OpenAPI and permissions tests
+/// read it. `max_upload_bytes` and `boundary_max_bytes` are the body limits of the two upload routes.
+fn route_table(max_upload_bytes: usize, boundary_max_bytes: usize) -> Vec<Route> {
+    let route = |path, methods, handler| Route {
+        path,
+        methods,
+        handler,
+    };
     vec![
-        ("/health", get(health)),
-        ("/v1/version", get(version)),
+        route("/health", &["GET"], get(health)),
+        route("/v1/version", &["GET"], get(version)),
         // Only this route takes uploads: axum's default 2 MB limit stays everywhere else.
-        (
+        route(
             "/v1/datasets",
+            &["GET", "POST"],
             get(datasets::list)
                 .post(datasets::create)
                 .layer(DefaultBodyLimit::max(max_upload_bytes)),
         ),
-        ("/v1/jobs/{id}", get(jobs::get_one)),
-        (
+        route("/v1/jobs/{id}", &["GET"], get(jobs::get_one)),
+        route(
             "/v1/datasets/{id}",
+            &["GET", "DELETE"],
             get(datasets::get_one).delete(datasets::delete_one),
         ),
-        ("/v1/datasets/{id}/pin", post(datasets::pin)),
-        ("/v1/datasets/{id}/brief", get(datasets::brief)),
-        ("/v1/projections", post(projections::register)),
+        route("/v1/datasets/{id}/pin", &["POST"], post(datasets::pin)),
+        route("/v1/datasets/{id}/brief", &["GET"], get(datasets::brief)),
+        route("/v1/projections", &["POST"], post(projections::register)),
         // axum cannot put a suffix after a parameter: `{id}` here is `ds_x.json`.
-        ("/v1/tiles/{id}", get(tiles::tilejson)),
-        ("/v1/tiles/{id}/{z}/{x}/{y}", get(tiles::tile)),
-        ("/v1/raster/{id}/stats", post(raster::stats)),
-        ("/v1/query", post(crate::query::query)),
-        ("/v1/llm/prompt", get(llm::prompt)),
-        ("/v1/llm/tools", get(llm::tools)),
-        ("/v1/llm/tools/{name}", post(llm::call_tool)),
-        (
+        route("/v1/tiles/{id}", &["GET"], get(tiles::tilejson)),
+        route("/v1/tiles/{id}/{z}/{x}/{y}", &["GET"], get(tiles::tile)),
+        route("/v1/raster/{id}/stats", &["POST"], post(raster::stats)),
+        route("/v1/query", &["POST"], post(crate::query::query)),
+        route("/v1/llm/prompt", &["GET"], get(llm::prompt)),
+        route("/v1/llm/tools", &["GET"], get(llm::tools)),
+        route("/v1/llm/tools/{name}", &["POST"], post(llm::call_tool)),
+        route(
             "/v1/boundaries",
+            &["GET", "POST"],
             get(boundaries::list)
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
-        (
+        route(
             "/v1/geographies/spatial-join",
+            &["POST"],
             post(geographies::spatial_join),
         ),
-        ("/v1/geographies/match", post(geographies::create)),
-        (
+        route(
+            "/v1/geographies/match",
+            &["POST"],
+            post(geographies::create),
+        ),
+        route(
             "/v1/geographies/match/{join_id}",
+            &["GET", "PATCH"],
             get(geographies::get_one).patch(geographies::patch),
         ),
-        ("/v1/boundaries/{id}/codes", get(geographies::codes)),
-        ("/openapi.json", get(openapi_json)),
-        ("/docs", get(docs)),
+        route(
+            "/v1/boundaries/{id}/codes",
+            &["GET"],
+            get(geographies::codes),
+        ),
+        route("/openapi.json", &["GET"], get(openapi_json)),
+        route("/docs", &["GET"], get(docs)),
     ]
 }
 
+/// The distinct route paths, in table order.
 pub fn route_paths() -> Vec<&'static str> {
     route_table(usize::MAX, usize::MAX)
         .into_iter()
-        .map(|(p, _)| p)
+        .map(|r| r.path)
+        .collect()
+}
+
+/// Every (method, path) the route table declares. The permissions test checks each one.
+pub fn route_methods() -> Vec<(&'static str, &'static str)> {
+    route_table(usize::MAX, usize::MAX)
+        .into_iter()
+        .flat_map(|r| r.methods.iter().map(move |m| (*m, r.path)))
         .collect()
 }
 
@@ -233,7 +270,31 @@ async fn shape_method_not_allowed(res: Response) -> Response {
     shaped
 }
 
-pub fn build_router(state: AppState) -> Router {
+/// Limits from `GEO_RATE_LIMIT_*`, applied to every router built from this state.
+async fn rate_limit(State(limits): State<Arc<Limits>>, req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path();
+    // `/health` is exempt. Open routes have no host, and the auth layer outside this one has
+    // already refused anything protected without a token.
+    if path == "/health" {
+        return next.run(req).await;
+    }
+    let Some(host) = req.extensions().get::<auth::Host>().map(|h| h.0.clone()) else {
+        return next.run(req).await;
+    };
+    let bucket = if path.starts_with("/v1/tiles/") {
+        Bucket::Tile
+    } else {
+        Bucket::Api
+    };
+    match limits.request(bucket, &host, Instant::now()) {
+        Ok(()) => next.run(req).await,
+        Err(wait) => ApiError::rate_limited(wait).into_response(),
+    }
+}
+
+pub fn build_router(mut state: AppState) -> Router {
+    state.limits = Arc::new(Limits::from_config(&state.config));
+    let limits = state.limits.clone();
     let auth = Arc::new(
         Authenticator::new(&state.config.tokens)
             .with_signing(state.config.tile_signing_secret.as_bytes()),
@@ -259,11 +320,11 @@ pub fn build_router(state: AppState) -> Router {
     });
 
     let mut router = axum::Router::<AppState>::new();
-    for (path, handler) in route_table(
+    for route in route_table(
         state.config.max_upload_bytes as usize,
         state.config.boundary_max_bytes as usize,
     ) {
-        router = router.route(path, handler);
+        router = router.route(route.path, route.handler);
     }
     // `/mcp` is not in the route table: that table is state-free and the OpenAPI test reads it
     // without state. Mounted here, the layers below (auth, panic, trace, request id, CORS) wrap it.
@@ -271,6 +332,8 @@ pub fn build_router(state: AppState) -> Router {
         .nest_service("/mcp", crate::mcp::service(state.clone()))
         .fallback(not_found)
         .layer(middleware::map_response(shape_method_not_allowed))
+        // Inside the auth layer, so it reads the host the token verified.
+        .layer(middleware::from_fn_with_state(limits, rate_limit))
         .layer(middleware::from_fn_with_state(auth, auth::require_token))
         .layer(CatchPanicLayer::custom(|_| {
             ApiError::internal().into_response()

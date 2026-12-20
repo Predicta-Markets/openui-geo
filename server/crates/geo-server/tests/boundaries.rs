@@ -66,8 +66,10 @@ impl Env {
             ("AWS_SECRET_ACCESS_KEY", settings.secret_access_key.as_str()),
             (
                 "GEO_ALLOWED_SOURCE_PREFIXES",
-                "s3://openui-geo/,http://rustfs:9000/",
+                "s3://openui-geo/,http://rustfs:9000/,https://10.0.0.1/,https://169.254.169.254/",
             ),
+            // rustfs resolves to a private address in compose; this opt-in is why local sources work.
+            ("GEO_ALLOW_PRIVATE_SOURCES", "rustfs:9000"),
             ("GEO_SCRATCH_DIR", scratch.path().to_str().unwrap()),
             ("GEO_BOUNDARY_MAX_BYTES", "4194304"),
         ]);
@@ -412,6 +414,24 @@ async fn refusals_carry_specific_messages() {
 
     env.delete("tok-levdex", &county).await;
     env.finish().await;
+}
+
+/// A boundary whose URL is on the prefix list but resolves to a private or metadata address is
+/// refused before any byte is read. The prefix list grants no exemption.
+#[tokio::test]
+async fn private_and_metadata_urls_are_refused_for_boundary_registration() {
+    let env = Env::new().await;
+    for url in [
+        "https://10.0.0.1/nairobi_counties.geoparquet",
+        "https://169.254.169.254/latest/meta-data/counties.geoparquet",
+    ] {
+        let u = unique();
+        let county = county_json(&format!("bnd_ke_{u}_adm2_2022"), url);
+        let (status, body) = env.post_json("tok-levdex", county).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        let msg = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(msg.contains("private"), "{msg}");
+    }
 }
 
 #[tokio::test]

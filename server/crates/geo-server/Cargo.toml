@@ -25,6 +25,7 @@ axum.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 geo-projection = { path = "../geo-projection" }
 geo-registry = { path = "../geo-registry" }
+geo-net = { path = "../geo-net" }
 geo-tiles = { path = "../geo-tiles" }
 hmac = "0.12"
 geo-query = { path = "../geo-query" }

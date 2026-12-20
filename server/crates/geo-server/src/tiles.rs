@@ -33,6 +33,7 @@ fn settings(state: &AppState) -> SourceSettings {
         s3_region: c.s3.region.clone(),
         s3_access_key_id: c.s3.access_key_id.clone(),
         s3_secret_access_key: c.s3.secret_access_key.clone(),
+        allow_private: c.allow_private_sources.clone(),
     }
 }
 
@@ -133,6 +134,9 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
         match &e {
             TileError::NotAllowed(_) => {
                 tracing::warn!(id = %d.id, "tile source location not allowed")
+            }
+            TileError::PrivateAddress => {
+                tracing::warn!(id = %d.id, "tile source resolves to a private address")
             }
             _ => tracing::error!(id = %d.id, error = %e, "cannot open tile source"),
         }

@@ -10,6 +10,10 @@ publish.workspace = true
 martin-core = { version = "0.20", default-features = false, features = ["pmtiles"] }
 martin-tile-utils = "0.9"
 object_store = { version = "0.14", default-features = false, features = ["aws", "http"] }
+# The client object_store uses for http(s) sources (0.14 pins reqwest 0.13). Built here so that
+# redirects are off and every connection's host is resolved and checked (see `CheckedConnector`).
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+geo-net = { path = "../geo-net" }
 flate2 = "1"
 serde_json.workspace = true
 sqlx.workspace = true

@@ -78,6 +78,7 @@ pub fn router_with(config: Config) -> Router {
         store: Arc::new(geo_registry::LoggingFileStore),
         projections: Arc::new(FixtureSource::default()),
         tiles: Default::default(),
+        limits: Default::default(),
     })
 }
 
@@ -104,6 +105,7 @@ pub fn router_with_sources(
         store,
         projections,
         tiles: Default::default(),
+        limits: Default::default(),
     })
 }
 
