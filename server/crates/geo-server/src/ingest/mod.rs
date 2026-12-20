@@ -240,7 +240,11 @@ fn zip_guard(path: &Path, max_unpacked: u64) -> Result<(), ApiError> {
             return Err(fail("The zip archive contains a symbolic link."));
         }
         if !entry.is_dir() {
-            let ext = Path::new(entry.name())
+            // A name that is not UTF-8 cannot be checked against the allow-list, so it is refused.
+            let name = entry
+                .name()
+                .map_err(|_| fail("The zip archive has an entry name that is not valid UTF-8."))?;
+            let ext = Path::new(name.as_ref())
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase);
@@ -705,6 +709,7 @@ pub async fn register_url(
         &local,
         state.config.max_upload_bytes,
         state.store.as_ref(),
+        &state.config.allow_private_sources,
     )
     .await?;
     let (kind, source, crs, extent, row_count, schema) =

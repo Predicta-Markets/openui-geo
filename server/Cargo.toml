@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/geo-server", "crates/geo-registry", "crates/geo-tiles", "crates/geo-query", "crates/geo-llm", "crates/geo-projection"]
+members = ["crates/geo-server", "crates/geo-registry", "crates/geo-tiles", "crates/geo-query", "crates/geo-llm", "crates/geo-net", "crates/geo-projection"]
+# The licence-gate fixture (CI audit job): cargo deny must refuse it, so it is not a member.
+exclude = ["deny-fixture"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,7 +29,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 utoipa = { version = "5", features = ["axum_extras"] }
 uuid = { version = "1", features = ["v4"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Smaller, faster debug builds: file and line in backtraces for our crates, no debug info for dependencies.
 [profile.dev]

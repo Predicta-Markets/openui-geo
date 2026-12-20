@@ -494,6 +494,7 @@ fn app_state(db: &TestDb, config: geo_server::config::Config) -> AppState {
         store: Arc::new(LoggingFileStore),
         projections: Arc::new(FixtureSource::default()),
         tiles: Default::default(),
+        limits: Default::default(),
     }
 }
 

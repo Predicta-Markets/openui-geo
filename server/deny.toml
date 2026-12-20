@@ -1,0 +1,153 @@
+# cargo-deny policy for the server workspace (OUG-19). Run from the repository root:
+#   cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check licenses
+#     blocking: the `audit` job in .github/workflows/ci.yml, on every pull request.
+#   cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check advisories
+#     reported on pull requests, fails in .github/workflows/nightly.yml.
+#
+# Licences: the list is exactly the one in CLAUDE.md (MIT, BSD, Apache-2.0 or ISC), in SPDX form.
+# A licence an existing crate needs that the list does not allow is a per-crate exception below,
+# with its reason. Never add a licence to the global list to get a crate through.
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "ISC",
+]
+
+# Unicode-3.0: the ICU4X data crates and their utilities (permissive, the ICU licence). They are
+# pulled in by url/idna through unicode-normalization and by the icu_* family.
+# ICU4X data crate, Unicode-3.0 (permissive); pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_collections"
+allow = ["Unicode-3.0"]
+# ICU4X, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_locale_core"
+allow = ["Unicode-3.0"]
+# ICU4X, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_normalizer"
+allow = ["Unicode-3.0"]
+# ICU4X data, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_normalizer_data"
+allow = ["Unicode-3.0"]
+# ICU4X, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_properties"
+allow = ["Unicode-3.0"]
+# ICU4X data, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_properties_data"
+allow = ["Unicode-3.0"]
+# ICU4X, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "icu_provider"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "litemap"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "potential_utf"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "tinystr"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0; pulled in by idna via url.
+[[licenses.exceptions]]
+name = "writeable"
+allow = ["Unicode-3.0"]
+# Zero-copy helper of the ICU4X family, Unicode-3.0.
+[[licenses.exceptions]]
+name = "yoke"
+allow = ["Unicode-3.0"]
+# Derive for yoke, Unicode-3.0.
+[[licenses.exceptions]]
+name = "yoke-derive"
+allow = ["Unicode-3.0"]
+# Zero-copy helper of the ICU4X family, Unicode-3.0.
+[[licenses.exceptions]]
+name = "zerofrom"
+allow = ["Unicode-3.0"]
+# Derive for zerofrom, Unicode-3.0.
+[[licenses.exceptions]]
+name = "zerofrom-derive"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0.
+[[licenses.exceptions]]
+name = "zerotrie"
+allow = ["Unicode-3.0"]
+# Part of the ICU4X family, Unicode-3.0.
+[[licenses.exceptions]]
+name = "zerovec"
+allow = ["Unicode-3.0"]
+# Derive for zerovec, Unicode-3.0.
+[[licenses.exceptions]]
+name = "zerovec-derive"
+allow = ["Unicode-3.0"]
+# Unicode data tables, Unicode-3.0 (in an AND with MIT or Apache-2.0).
+[[licenses.exceptions]]
+name = "unicode-ident"
+allow = ["Unicode-3.0"]
+# Unicode data, Unicode-3.0 (in an AND with MIT or Apache-2.0); used by idna.
+[[licenses.exceptions]]
+name = "unicode-normalization"
+allow = ["Unicode-3.0"]
+# Unicode data, Unicode-3.0 (in an AND with MIT or Apache-2.0).
+[[licenses.exceptions]]
+name = "unicode-properties"
+allow = ["Unicode-3.0"]
+
+# Zlib: a permissive licence with no notice requirement on binaries, used by two hashing and
+# compression crates.
+# Hash function, Zlib (permissive); a dependency of hashbrown and moka.
+[[licenses.exceptions]]
+name = "foldhash"
+allow = ["Zlib"]
+# Pure-Rust zlib, Zlib (permissive); used by the PNG and gzip readers.
+[[licenses.exceptions]]
+name = "zlib-rs"
+allow = ["Zlib"]
+
+# CC0-1.0: a public-domain dedication (no conditions at all).
+# Keccak hash, public-domain dedication (CC0-1.0); a dependency of aws-lc and sqlx.
+[[licenses.exceptions]]
+name = "tiny-keccak"
+allow = ["CC0-1.0"]
+
+# CDLA-Permissive-2.0: the Mozilla root certificate data (data, not code).
+# Mozilla root certificates as data, CDLA-Permissive-2.0; used by rustls for TLS.
+[[licenses.exceptions]]
+name = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+# Mozilla root certificates as data, CDLA-Permissive-2.0; used by rustls for TLS.
+[[licenses.exceptions]]
+name = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
+# BSL-1.0: Boost Software License, permissive.
+# xxHash port, Boost Software License 1.0 (permissive); a dependency of moka.
+[[licenses.exceptions]]
+name = "xxhash-rust"
+allow = ["BSL-1.0"]
+
+[advisories]
+# Advisories are reported on pull requests (ci.yml, audit job) and fail nightly (nightly.yml). An
+# ID goes here only with a reason and the date to revisit it.
+ignore = [
+  # quick-xml 0.38.4 is pinned by object_store 0.12 (geo-registry, S3 access). The advisories are
+  # about namespace and duplicate-attribute handling when parsing XML. Only the S3 endpoint the
+  # operator configures returns that XML (list and error bodies), never a host or a source URL.
+  # Fix: move geo-registry to object_store 0.14, as geo-tiles already uses. Revisit 2027-03-31.
+  { id = "RUSTSEC-2026-0194", reason = "quick-xml via object_store 0.12 parses only the configured S3 endpoint's XML; move geo-registry to object_store 0.14. Revisit 2027-03-31." },
+  { id = "RUSTSEC-2026-0195", reason = "quick-xml via object_store 0.12 parses only the configured S3 endpoint's XML; move geo-registry to object_store 0.14. Revisit 2027-03-31." },
+]
