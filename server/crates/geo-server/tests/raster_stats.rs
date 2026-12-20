@@ -731,3 +731,47 @@ async fn the_agent_tool_returns_the_saved_dataset_and_no_rows_or_geometry() {
     );
     env.finish().await;
 }
+
+#[tokio::test]
+async fn private_raster_and_zone_sources_are_refused_before_the_sidecar_is_called() {
+    let env = env().await;
+    let mut raster = vector_dataset(
+        "ds_priv_rain",
+        "levdex",
+        "http://10.0.0.1/secret-location/rain.tif",
+        Source::Titiler,
+    );
+    raster.kind = Kind::Raster;
+    raster.schema = json!({});
+    geo_registry::insert(&env.db.pool, &raster).await.unwrap();
+    geo_registry::insert(
+        &env.db.pool,
+        &vector_dataset(
+            "ds_priv_zones",
+            "levdex",
+            "https://169.254.169.254/secret-location/wards.geoparquet",
+            Source::Duckdb,
+        ),
+    )
+    .await
+    .unwrap();
+    for (id, zones) in [("ds_priv_rain", "ds_zones"), ("ds_rain", "ds_priv_zones")] {
+        let (status, body) = env
+            .stats(id, json!({"zones": zones, "stats": ["mean"]}))
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{id} {zones}: {body}"
+        );
+        assert_eq!(body["error"]["code"], "source_private_address", "{body}");
+        let text = body.to_string();
+        assert!(!text.contains("secret-location"), "{text}");
+    }
+    assert_eq!(
+        env.fake.calls(),
+        0,
+        "refused sources must not reach the sidecar"
+    );
+    env.finish().await;
+}

@@ -813,6 +813,9 @@ pub async fn run_stats(
             "The zones have more than {max_zones} areas."
         )));
     }
+    // The sidecar reads both locations, so both get the same address check as tiles (OUG-19).
+    check_source(state, &raster.location).await?;
+    check_source(state, &zones.location).await?;
     let base = state
         .config
         .raster_url
