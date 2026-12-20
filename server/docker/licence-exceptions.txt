@@ -7,5 +7,6 @@ Zlib zlib-style permissive licence. Rust: foldhash, zlib-rs. Python: numpy's bun
 CC0-1.0 public-domain dedication. Rust: tiny-keccak. Python: numpy's bundled code. Transitive.
 0BSD permissive licence with no conditions. Python: numpy (via titiler and rasterio). Transitive.
 CDLA-Permissive-2.0 data licence for the Mozilla root certificate list in webpki-roots (certificates are data, not code). Transitive via reqwest with rustls.
+BSL-1.0 Boost Software License 1.0, permissive. Rust: xxhash-rust (transitive via martin-core and moka). Same exception as server/deny.toml (OUG-19); docs/security.md asks a reviewer to confirm it.
 MPL-2.0 weak, file-level copyleft. Python: certifi, the CA bundle, used unmodified, transitive via httpx. NEEDS OWNER DECISION: outside the list in CLAUDE.md.
 PSF-2.0 Python Software Foundation licence, permissive. Python: typing_extensions (transitive via pydantic and fastapi). NEEDS OWNER DECISION: outside the list in CLAUDE.md.
