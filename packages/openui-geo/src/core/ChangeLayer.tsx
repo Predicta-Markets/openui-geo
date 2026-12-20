@@ -14,6 +14,7 @@ import { OBSERVED_LINE_PAINT, PROJECTED_LINE_PAINT, isProjectedFor, latestPeriod
 import { NO_DATA, TEXT_DARK, TEXT_LIGHT } from "./palette";
 import { changeScale, colorFor, formatSigned, type ChangeMeasure, type NumericScale } from "./scale";
 import { textColorFor } from "./contrast";
+import { LABEL_METADATA } from "./layer-style";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
 import { tooltip, type VectorBundle } from "./VectorLayer";
 
@@ -131,6 +132,8 @@ export function buildChangeBundle(input: {
       id: `${id}-label`,
       type: "symbol",
       ...common,
+      // GeoMap keeps these above other overlays (UncertaintyLayer), so nothing is drawn over the text.
+      metadata: LABEL_METADATA,
       layout: {
         "text-field": textField as maplibregl.ExpressionSpecification,
         "text-size": 12,

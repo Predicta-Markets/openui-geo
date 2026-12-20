@@ -128,6 +128,7 @@ import {
   type LayerStatus,
   type LayerStyle,
 } from "./layer-registry";
+import { LABEL_METADATA } from "./layer-style";
 import { VectorLayer, type VectorLayerMeta, type VectorLayerProps } from "./VectorLayer";
 
 const tilejson = JSON.parse(readFileSync(join(__dirname, "../../../../testdata/tilejson/wards_change.json"), "utf8"));
@@ -464,6 +465,68 @@ describe("GeoMap shared layer props", () => {
     await update({ vector: { opacity: 0.5 } });
     expect(map.specs.get("change-fill")?.paint).toBeDefined();
     expect(map.calls).toEqual(expect.arrayContaining(["setPaintProperty change-fill fill-opacity", "setPaintProperty change-line line-opacity", "setPaintProperty change-highlight line-opacity"]));
+  });
+
+  describe("marked labels", () => {
+    /** A layer with a fill and marked labels, as ChangeLayer draws them. */
+    function Labelled({ beforeLabels }: { beforeLabels?: boolean }) {
+      useRegisterLayer({
+        id: "labelled",
+        kind: "maplibre",
+        version: "static",
+        style: { beforeLabels },
+        create: () => ({
+          sources: {},
+          layers: [
+            { id: "labelled-fill", type: "background" },
+            { id: "labelled-label", type: "symbol", metadata: LABEL_METADATA },
+          ],
+        }),
+      });
+      return null;
+    }
+    /** An overlay drawn above it, as UncertaintyLayer draws its hatch or fade. */
+    function Overlay() {
+      useRegisterLayer({ id: "overlay", kind: "maplibre", version: "static", create: () => ({ id: "overlay-fill", type: "background" }) });
+      return null;
+    }
+    async function draw(children: React.ReactElement[]): Promise<FakeMapLike> {
+      fake.basemap.labels = ["basemap-labels"];
+      const host = document.createElement("div");
+      document.body.append(host);
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(createElement(GeoMap, null, ...children, createElement(Probe, { key: "probe" })));
+      });
+      await act(async () => fake.maps[fake.maps.length - 1]!.loadStyle());
+      await flush();
+      return fake.maps[fake.maps.length - 1]!;
+    }
+
+    it("keeps a layer's marked labels above an overlay drawn over its fill", async () => {
+      const map = await draw([createElement(Labelled, { key: "l" }), createElement(Overlay, { key: "o" })]);
+      expect(map.layers).toEqual(["basemap-labels", "labelled-fill", "overlay-fill", "labelled-label"]);
+    });
+
+    it("keeps them on top after a reorder, and an overlay moved under the layer goes under its fill", async () => {
+      const map = await draw([createElement(Labelled, { key: "l" }), createElement(Overlay, { key: "o" })]);
+      await act(async () => registry!.moveTo("overlay", 0));
+      expect(map.layers).toEqual(["basemap-labels", "overlay-fill", "labelled-fill", "labelled-label"]);
+      await act(async () => registry!.moveTo("overlay", 1));
+      expect(map.layers).toEqual(["basemap-labels", "labelled-fill", "overlay-fill", "labelled-label"]);
+    });
+
+    it("leaves the labels of a beforeLabels layer in the lower band", async () => {
+      const map = await draw([createElement(Labelled, { key: "l", beforeLabels: true }), createElement(Overlay, { key: "o" })]);
+      expect(map.layers).toEqual(["labelled-fill", "labelled-label", "basemap-labels", "overlay-fill"]);
+    });
+
+    it("moves nothing when only a status changes", async () => {
+      const map = await draw([createElement(Labelled, { key: "l" }), createElement(Overlay, { key: "o" })]);
+      map.calls = [];
+      await act(async () => registry!.setStatus("overlay", { status: "ready" }));
+      expect(map.calls.filter((c) => c.startsWith("moveLayer"))).toEqual([]);
+    });
   });
 
   describe("period", () => {

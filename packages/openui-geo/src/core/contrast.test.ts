@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { composite, contrastRatio, hexToRgb, relativeLuminance, textColorFor } from "./contrast";
 import { DIVERGING_NEGATIVE_BY_COUNT, DIVERGING_POSITIVE_BY_COUNT, MAP_BACKGROUND, TEXT_DARK, TEXT_LIGHT } from "./palette";
-import { HATCH_ALPHA, HATCH_COLOR, HATCH_COVERAGE } from "./uncertainty";
+import { FADE_MAX_OPACITY, HATCH_ALPHA, HATCH_COLOR, HATCH_COVERAGE } from "./uncertainty";
 
 /** Every colour a diverging scale can draw: the darkest blue to the darkest orange. */
 const DIVERGING = [...DIVERGING_NEGATIVE_BY_COUNT[2], ...DIVERGING_POSITIVE_BY_COUNT[4]];
@@ -77,10 +77,10 @@ describe("label contrast on the diverging ramp", () => {
 });
 
 describe("label contrast under the uncertainty hatch", () => {
-  // UncertaintyLayer draws above ChangeLayer's labels, so its hatch strokes cross them. A stroke covers
-  // HATCH_COVERAGE of the tile, so the eye sees the tile's average colour: that is what is measured here.
-  // The label colour is ChangeLayer's (textColorFor at its fill opacity, 0.8). The halo cannot help: it
-  // sits under the glyph, and the hatch is drawn over both.
+  // The hatch is drawn over ChangeLayer's fill and under its labels (GeoMap keeps marked labels on top),
+  // so the label is read against the hatched fill. A stroke covers HATCH_COVERAGE of the tile, so the
+  // eye sees the tile's average colour: that is what is measured here. The label colour is ChangeLayer's
+  // (textColorFor at its fill opacity, 0.8). The halo, drawn over the strokes too, only adds to this.
   const CHANGE_FILL_OPACITY = 0.8;
   for (const fill of DIVERGING) {
     it(`keeps the label on ${fill} at least 4.5:1 under the hatch's tile average`, () => {
@@ -95,5 +95,26 @@ describe("label contrast under the uncertainty hatch", () => {
     const base = composite(darkest, CHANGE_FILL_OPACITY);
     const atMockup = composite(HATCH_COLOR, 0.5 * HATCH_COVERAGE, base);
     expect(contrastRatio(textColorFor(darkest, CHANGE_FILL_OPACITY), atMockup)).toBeLessThan(4.5);
+  });
+});
+
+describe("label contrast over the uncertainty fade", () => {
+  // The fade is a white fill drawn over ChangeLayer's fill, at most FADE_MAX_OPACITY on the widest area.
+  // GeoMap keeps ChangeLayer's labels above it, so only the fill behind the label is lightened.
+  const CHANGE_FILL_OPACITY = 0.8;
+  for (const fill of DIVERGING) {
+    it(`keeps the label on ${fill} at least 4.5:1 at the strongest fade`, () => {
+      const label = textColorFor(fill, CHANGE_FILL_OPACITY);
+      const faded = composite("#ffffff", FADE_MAX_OPACITY, composite(fill, CHANGE_FILL_OPACITY));
+      expect(contrastRatio(label, faded)).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+
+  it("shows why the labels must sit above the fade: drawn under it, the darkest orange's label falls below 4.5:1", () => {
+    const darkest = "#b4501d";
+    const label = textColorFor(darkest, CHANGE_FILL_OPACITY);
+    const glyph = composite("#ffffff", FADE_MAX_OPACITY, label);
+    const faded = composite("#ffffff", FADE_MAX_OPACITY, composite(darkest, CHANGE_FILL_OPACITY));
+    expect(contrastRatio(glyph, faded)).toBeLessThan(4.5);
   });
 });
