@@ -15,6 +15,8 @@ import { MapboxOverlay } from "@deck.gl/mapbox";
 import { resolveBasemap } from "./basemaps";
 import { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 import { MapLoading } from "./MapLoading";
+import { ProjectedTag } from "./ProjectedTag";
+import { MAP_BACKGROUND } from "./palette";
 import { GeoMapContext, LayerRegistry } from "./layer-registry";
 import type { StackItem } from "./layer-stack";
 import { DEFAULT_STATE, drawnLayers, restyle, sameState, styleLayers, zoomInRange, type DrawnLayer, type LayerState } from "./layer-style";
@@ -165,7 +167,7 @@ export interface GeoMapProps {
 
 const card: CSSProperties = {
   position: "relative",
-  background: "#fff",
+  background: MAP_BACKGROUND,
   border: "1px solid #e5e7eb",
   borderRadius: 12,
   overflow: "hidden",
@@ -178,6 +180,17 @@ const zoomStack: CSSProperties = {
   flexDirection: "column",
   gap: 0,
   zIndex: 1,
+};
+// The Projected tag sits over the top centre of the map: the one corner no control uses (zoom is
+// top left, LayerControl top right, layer errors bottom left, the legend and attribution bottom
+// right). It is absolutely placed, so it takes no space and moves nothing.
+const projectedOverlay: CSSProperties = {
+  position: "absolute",
+  top: 16,
+  left: "50%",
+  transform: "translateX(-50%)",
+  zIndex: 2,
+  pointerEvents: "none",
 };
 const zoomButton: CSSProperties = {
   width: 36,
@@ -215,6 +228,7 @@ export function GeoMap({
   const registry = useMemo(() => new LayerRegistry(), []);
   const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
+  const projectedShown = useSyncExternalStore(registry.subscribe, registry.anyProjectedVisible);
   const [idle, setIdle] = useState(false);
   const initial = useRef({ center, zoom, style: resolveBasemap(basemap), controlled: view !== undefined });
   const style = resolveBasemap(basemap);
@@ -457,6 +471,11 @@ export function GeoMap({
         </button>
       </div>
       <GeoMapContext.Provider value={ctx}>{wrapped}</GeoMapContext.Provider>
+      {projectedShown && (
+        <div style={projectedOverlay}>
+          <ProjectedTag />
+        </div>
+      )}
       {errors.length > 0 && (
         <div style={{ position: "absolute", left: 16, bottom: 16, zIndex: 3, display: "flex", flexDirection: "column", gap: 8 }}>
           {errors.map(([id, layer]) => (

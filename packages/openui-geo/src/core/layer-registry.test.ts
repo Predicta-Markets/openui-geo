@@ -199,3 +199,23 @@ describe("LayerRegistry scenario", () => {
     expect(seen).not.toHaveBeenCalled();
   });
 });
+
+describe("LayerRegistry projected marks", () => {
+  it("reports a projected tag only for a visible, projected layer that has not failed", () => {
+    const r = new LayerRegistry();
+    expect(r.anyProjectedVisible()).toBe(false);
+    r.register({ id: "a", kind: "deck", create: () => null, meta: { projected: true } });
+    expect(r.anyProjectedVisible()).toBe(true);
+    r.setOverride("a", { visible: false });
+    expect(r.anyProjectedVisible()).toBe(false);
+    r.setOverride("a", { visible: true });
+    r.setStatus("a", { status: "error", error: { code: "x", message: "m" } });
+    expect(r.anyProjectedVisible()).toBe(false);
+  });
+
+  it("ignores an observed layer", () => {
+    const r = new LayerRegistry();
+    r.register({ id: "a", kind: "deck", create: () => null, meta: { projected: false } });
+    expect(r.anyProjectedVisible()).toBe(false);
+  });
+});
