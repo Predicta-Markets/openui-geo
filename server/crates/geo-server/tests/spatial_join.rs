@@ -48,7 +48,6 @@ fn file_dataset(id: &str, owner: &str, kind: Kind, file: &str, crs: Option<&str>
         location: testdata(file).to_string_lossy().into_owned(),
         tiles_path: None,
         geometry_ref: None,
-        tiles_path: None,
         crs_source: crs.map(str::to_string),
         schema: json!({"columns": []}),
         provenance: json!({}),
