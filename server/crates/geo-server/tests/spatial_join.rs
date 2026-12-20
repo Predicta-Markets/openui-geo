@@ -119,6 +119,8 @@ async fn env() -> Env {
         },
         fetch: FetchConfig {
             allowed_prefixes: vec![],
+            // A local file is registered: nothing is fetched, so no private host is needed.
+            allow_private: Default::default(),
             s3: Some(s3()),
             max_bytes: 256 * 1024 * 1024,
             timeout: Duration::from_secs(60),

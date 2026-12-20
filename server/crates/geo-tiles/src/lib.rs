@@ -11,9 +11,13 @@ use martin_core::CacheZoomRange;
 use martin_core::tiles::Source;
 use martin_core::tiles::pmtiles::{NO_PMT_CACHE, PmtCacheInstance, PmtilesSource};
 use martin_tile_utils::{Encoding, TileCoord};
-use object_store::ObjectStore;
+use std::error::Error as StdError;
+use std::net::SocketAddr;
+
 use object_store::aws::AmazonS3Builder;
+use object_store::client::{HttpClient, HttpConnector};
 use object_store::http::HttpBuilder;
+use object_store::{ClientOptions, ObjectStore};
 use serde_json::{Value, json};
 
 pub mod postgis;
@@ -22,6 +26,12 @@ pub mod postgis;
 pub enum TileError {
     #[error("location is not allowed: {0}")]
     NotAllowed(String),
+    /// The host of an http(s) location resolves to a private, loopback, link-local or metadata
+    /// address (see `geo_net`). The message names no location.
+    #[error(
+        "the source resolves to a private, loopback, link-local or metadata address, which is not allowed"
+    )]
+    PrivateAddress,
     #[error("cannot open tile source: {0}")]
     Open(String),
     #[error("cannot read tile: {0}")]
@@ -40,6 +50,8 @@ pub struct SourceSettings {
     pub s3_region: Option<String>,
     pub s3_access_key_id: Option<String>,
     pub s3_secret_access_key: Option<String>,
+    /// Hosts that may resolve to a private address (`GEO_ALLOW_PRIVATE_SOURCES`).
+    pub allow_private: geo_net::PrivateSources,
 }
 
 impl SourceSettings {
@@ -105,9 +117,31 @@ impl TileSource {
             PmtilesSource::new(cache, id.into(), store, key.to_string(), zoom).await
         } else if location.starts_with("http://") || location.starts_with("https://") {
             let u = url_split(location).ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            // The address is checked now, before any connection; the connector checks every
+            // connection it opens after this. Neither message names the location.
+            let parsed = reqwest::Url::parse(location)
+                .map_err(|_| TileError::NotAllowed(location.into()))?;
+            let host = parsed
+                .host_str()
+                .ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            let port = parsed
+                .port_or_known_default()
+                .ok_or_else(|| TileError::NotAllowed(location.into()))?;
+            geo_net::resolve_checked(host, Some(port), &s.allow_private)
+                .await
+                .map_err(|e| match e {
+                    geo_net::Refusal::Private(_) => TileError::PrivateAddress,
+                    geo_net::Refusal::Unresolved => {
+                        TileError::Open("the source host could not be resolved".into())
+                    }
+                })?;
             let store: Box<dyn ObjectStore> = Box::new(
                 HttpBuilder::new()
                     .with_url(u.0)
+                    .with_http_connector(CheckedConnector {
+                        allow: s.allow_private.clone(),
+                        allow_http: location.starts_with("http://"),
+                    })
                     .build()
                     .map_err(|e| open_err(&e))?,
             );
@@ -221,6 +255,54 @@ pub fn gzip(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Split `https://host/a/b.pmtiles` into (`https://host`, `a/b.pmtiles`).
+/// The HTTP client for a remote PMTiles source. Redirects are off, so a redirect is an error and
+/// is never followed. Every connection resolves its host through `CheckedResolver`, which refuses a
+/// private address and returns only the addresses it checked, so the connection goes there.
+#[derive(Debug)]
+struct CheckedConnector {
+    allow: geo_net::PrivateSources,
+    /// `http://` is accepted only for a location that was written as `http://`.
+    allow_http: bool,
+}
+
+impl HttpConnector for CheckedConnector {
+    fn connect(&self, _options: &ClientOptions) -> object_store::Result<HttpClient> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(!self.allow_http)
+            .dns_resolver(std::sync::Arc::new(CheckedResolver {
+                allow: self.allow.clone(),
+            }))
+            .build()
+            .map_err(|e| object_store::Error::Generic {
+                store: "HTTP",
+                source: Box::new(e),
+            })?;
+        Ok(HttpClient::new(client))
+    }
+}
+
+#[derive(Debug)]
+struct CheckedResolver {
+    allow: geo_net::PrivateSources,
+}
+
+impl reqwest::dns::Resolve for CheckedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        let allow = self.allow.clone();
+        Box::pin(async move {
+            // The port is set by reqwest from the URL; the check is by host here.
+            let ips = geo_net::resolve_checked(&host, None, &allow)
+                .await
+                .map_err(|e| Box::new(e) as Box<dyn StdError + Send + Sync>)?;
+            let addrs: reqwest::dns::Addrs =
+                Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
+            Ok(addrs)
+        })
+    }
+}
+
 fn url_split(u: &str) -> Option<(String, String)> {
     let (scheme, rest) = u.split_once("://")?;
     let (host, path) = rest.split_once('/')?;
@@ -269,6 +351,38 @@ mod tests {
         assert!(!t.data.is_empty());
         assert_eq!(&t.data[..2], &[0x1f, 0x8b]);
         assert!(s.tile(3, 4, 3).await.unwrap().data.is_empty());
+    }
+
+    /// Private, loopback, link-local, metadata and NAT64 literal hosts are refused when opened,
+    /// before any connection. Each is on the prefix list, so only the address check refuses it.
+    #[tokio::test]
+    async fn private_http_locations_are_refused_before_any_connection() {
+        for loc in [
+            "http://10.0.0.1/x.pmtiles",
+            "http://169.254.169.254/x.pmtiles",
+            "https://127.0.0.1:9/x.pmtiles",
+            "http://[::1]:9/x.pmtiles",
+            "https://[::ffff:10.0.0.1]/x.pmtiles",
+            "https://[64:ff9b::a9fe:a9fe]/x.pmtiles",
+        ] {
+            let mut s = settings();
+            let (prefix, _) = loc.rsplit_once('/').unwrap();
+            s.allowed_prefixes.push(format!("{prefix}/"));
+            assert!(
+                matches!(
+                    TileSource::open("a", loc, &s).await,
+                    Err(TileError::PrivateAddress)
+                ),
+                "{loc} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn refused_addresses_are_not_named_in_the_error() {
+        let msg = TileError::PrivateAddress.to_string();
+        assert!(msg.contains("private"), "{msg}");
+        assert!(!msg.contains("10.0.0.1") && !msg.contains("http"), "{msg}");
     }
 
     #[tokio::test]

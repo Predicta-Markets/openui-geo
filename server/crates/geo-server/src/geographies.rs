@@ -589,6 +589,7 @@ pub async fn run_spatial_join(
         extension_dir: PathBuf::from(dir),
         timeout_ms,
         max_rows,
+        max_estimated_rows: cfg.query_max_estimated_rows,
     };
     // Server-chosen view names: the request never names a view, a file or a column in SQL.
     let pts = view_name("ds_pts");

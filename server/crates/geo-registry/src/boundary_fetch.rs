@@ -2,12 +2,13 @@
 //!
 //! A registration names its source by URL. Before any byte is read, the URL must pass every rule
 //! here: an allowed scheme, no userinfo, no dot segments, an allowlisted prefix, no object in the
-//! managed prefixes, and, for http and https, no private, loopback or link-local address unless the
-//! host itself is allowlisted. The connection is pinned to the validated address, redirects are not
-//! followed, and the body is streamed to a server-owned file with a size limit and a timeout.
+//! managed prefixes, and, for http and https, an address that is public. The private-range check
+//! is `geo_net`'s, shared with dataset registration; the only exemption is `GEO_ALLOW_PRIVATE_SOURCES`.
+//! The connection is pinned to the validated address, redirects are not followed, and the body is
+//! streamed to a server-owned file with a size limit and a timeout.
 //! The pure rules are unit-tested below; no socket is opened by the tests.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use futures::StreamExt;
 use object_store::path::Path as ObjectPath;
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use tokio::io::AsyncWriteExt;
+
+use geo_net::{PrivateSources, Refusal};
 
 use crate::RegistryError;
 use crate::s3::{self, S3Settings};
@@ -30,6 +33,8 @@ const MIB: u64 = 1024 * 1024;
 pub struct FetchConfig {
     /// `GEO_ALLOWED_SOURCE_PREFIXES`, as configured.
     pub allowed_prefixes: Vec<String>,
+    /// Hosts that may resolve to a private address (`GEO_ALLOW_PRIVATE_SOURCES`). Empty by default.
+    pub allow_private: PrivateSources,
     /// Endpoint and keys. `None` means `s3://` sources are refused.
     pub s3: Option<S3Settings>,
     /// Largest file accepted, in bytes.
@@ -84,50 +89,6 @@ fn raw_segments(raw: &str) -> Vec<String> {
 
 fn normalise_prefix(p: &str) -> String {
     Url::parse(p).map_or_else(|_| p.to_string(), |u| u.to_string())
-}
-
-/// True for a private, loopback, link-local, multicast or unspecified address, including
-/// IPv4-mapped IPv6 addresses that wrap one of them.
-pub fn is_blocked_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => blocked_v4(v4),
-        IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map_or_else(|| blocked_v6(v6), blocked_v4),
-    }
-}
-
-fn blocked_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || a == 0
-        // Carrier-grade NAT, 100.64.0.0/10.
-        || (a == 100 && (64..128).contains(&b))
-}
-
-fn blocked_v6(ip: Ipv6Addr) -> bool {
-    let first = ip.segments()[0];
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        // Unique local, fc00::/7, and link-local, fe80::/10.
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-}
-
-fn allowlisted_host(url: &Url, cfg: &FetchConfig) -> bool {
-    cfg.allowed_prefixes
-        .iter()
-        .filter_map(|p| Url::parse(p).ok())
-        .any(|p| {
-            p.host_str() == url.host_str()
-                && p.port_or_known_default() == url.port_or_known_default()
-        })
 }
 
 /// True when `key` in `bucket` is under a managed prefix of the managed bucket. The key is also
@@ -224,24 +185,6 @@ pub fn parse_target(raw: &str, cfg: &FetchConfig) -> Result<Target, RegistryErro
     Ok(Target::Http { url, host, port })
 }
 
-/// Refuses addresses that are not public, unless the host itself is allowlisted.
-pub fn check_addresses(host: &str, addrs: &[IpAddr], exempt: bool) -> Result<(), RegistryError> {
-    if addrs.is_empty() {
-        return Err(RegistryError::Unavailable(format!(
-            "could not resolve {host}"
-        )));
-    }
-    if exempt {
-        return Ok(());
-    }
-    match addrs.iter().find(|ip| is_blocked_ip(**ip)) {
-        Some(ip) => Err(invalid(format!(
-            "source {host} resolves to {ip}, a private, loopback or link-local address; only allowlisted hosts may be reached there"
-        ))),
-        None => Ok(()),
-    }
-}
-
 /// Redirects are not followed. A redirect can only lead somewhere the rules have not checked,
 /// so the source must be registered at its final address.
 pub fn refuse_status(status: StatusCode) -> Option<RegistryError> {
@@ -312,28 +255,26 @@ async fn fetch_http(
     cfg: &FetchConfig,
     dest: &Path,
 ) -> Result<u64, RegistryError> {
-    let exempt = allowlisted_host(&url, cfg);
     let literal = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .parse::<IpAddr>()
-        .ok();
-    let addrs: Vec<IpAddr> = match literal {
-        Some(ip) => vec![ip],
-        None => tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map_err(|e| RegistryError::Unavailable(format!("could not resolve {host}: {e}")))?
-            .map(|sa| sa.ip())
-            .collect(),
-    };
-    check_addresses(&host, &addrs, exempt)?;
+        .is_ok();
+    // One lookup, every address checked, and the connection goes to those addresses only.
+    let addrs: Vec<IpAddr> = geo_net::resolve_checked(&host, Some(port), &cfg.allow_private)
+        .await
+        .map_err(|e| match e {
+            Refusal::Unresolved => RegistryError::Unavailable(format!("could not resolve {host}")),
+            Refusal::Private(_) => invalid(format!(
+                "source {host} resolves to a private, loopback, link-local or metadata address, which is not allowed; only hosts in GEO_ALLOW_PRIVATE_SOURCES may be reached there"
+            )),
+        })?;
 
     let mut builder = Client::builder()
         .redirect(Policy::none())
         .timeout(cfg.timeout)
         .user_agent("geo-server");
-    if literal.is_none() {
-        // Connect to the address that was just checked, so a DNS change cannot move the target.
+    if !literal {
         let sockets: Vec<SocketAddr> = addrs.iter().map(|ip| SocketAddr::new(*ip, port)).collect();
         builder = builder.resolve_to_addrs(&host, &sockets);
     }
@@ -419,6 +360,7 @@ mod tests {
     fn cfg(allowed: &[&str]) -> FetchConfig {
         FetchConfig {
             allowed_prefixes: allowed.iter().map(|s| s.to_string()).collect(),
+            allow_private: PrivateSources::default(),
             s3: Some(S3Settings {
                 endpoint_url: Some(ENDPOINT.into()),
                 bucket: "openui-geo".into(),
@@ -509,60 +451,47 @@ mod tests {
         );
     }
 
-    #[test]
-    fn private_and_loopback_addresses_are_blocked() {
-        for ip in [
-            "10.0.0.5",
-            "127.0.0.1",
-            "169.254.1.1",
-            "192.168.1.9",
-            "172.16.0.1",
-            "100.64.0.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "::1",
-            "fe80::1",
-            "fd00::1",
-            "::ffff:127.0.0.1",
-            "::ffff:10.1.2.3",
-            "::",
-        ] {
-            let addr: IpAddr = ip.parse().unwrap();
-            assert!(is_blocked_ip(addr), "{ip} should be blocked");
-        }
-        for ip in [
-            "93.184.216.34",
-            "8.8.8.8",
-            "2606:4700::1111",
-            "::ffff:93.184.216.34",
-        ] {
-            let addr: IpAddr = ip.parse().unwrap();
-            assert!(!is_blocked_ip(addr), "{ip} should be allowed");
-        }
+    /// The private-range rules live in `geo_net` and are tested there. Here: the registration
+    /// path refuses a private address unless it is listed in `GEO_ALLOW_PRIVATE_SOURCES`. Being on
+    /// the prefix allow-list grants nothing.
+    #[tokio::test]
+    async fn private_addresses_are_refused_unless_listed_for_private_sources() {
+        let mut c = cfg(&["http://localhost:9000/"]);
+        let refused = geo_net::resolve_checked("localhost", Some(9000), &c.allow_private).await;
+        assert!(matches!(refused, Err(Refusal::Private(_))), "{refused:?}");
+        c.allow_private = PrivateSources::parse(["localhost:9000"]).unwrap();
+        assert!(
+            geo_net::resolve_checked("localhost", Some(9000), &c.allow_private)
+                .await
+                .is_ok()
+        );
+        // Listed for another port: still refused.
+        assert!(
+            geo_net::resolve_checked("localhost", Some(9001), &c.allow_private)
+                .await
+                .is_err()
+        );
     }
 
-    #[test]
-    fn the_private_block_has_an_exemption_only_for_allowlisted_hosts() {
-        let c = cfg(DEFAULT_ALLOW);
-        let rustfs: IpAddr = "172.18.0.4".parse().unwrap();
-        let local: IpAddr = "10.0.0.5".parse().unwrap();
-        // rustfs is allowlisted, so its private address is fine.
-        let exempt = allowlisted_host(&Url::parse("http://rustfs:9000/x").unwrap(), &c);
-        assert!(exempt);
-        assert!(check_addresses("rustfs", &[rustfs], exempt).is_ok());
-        // An unlisted private address is refused.
-        let other = allowlisted_host(&Url::parse("http://10.0.0.5/x").unwrap(), &c);
-        assert!(!other);
-        let m = match check_addresses("10.0.0.5", &[local], other) {
-            Err(RegistryError::Invalid(m)) => m,
-            r => panic!("expected refusal, got {r:?}"),
-        };
-        assert!(m.contains("only allowlisted hosts"), "{m}");
-        // Nothing resolving is an error, not a pass.
-        assert!(matches!(
-            check_addresses("nowhere", &[], false),
-            Err(RegistryError::Unavailable(_))
-        ));
+    /// A literal private address is refused before any socket is opened, so no file is created.
+    #[tokio::test]
+    async fn a_private_literal_is_refused_before_any_connection() {
+        let c = cfg(&["https://169.254.169.254/", "https://10.0.0.1/"]);
+        for raw in [
+            "https://169.254.169.254/x.geojson",
+            "https://10.0.0.1/x.geojson",
+        ] {
+            let Target::Http { url, host, port } = parse_target(raw, &c).unwrap() else {
+                panic!("expected an http target");
+            };
+            let dest = std::env::temp_dir().join(format!("geo-registry-refused-{port}-{host}"));
+            let _ = std::fs::remove_file(&dest);
+            match fetch_http(url, host, port, &c, &dest).await {
+                Err(RegistryError::Invalid(m)) => assert!(m.contains("private"), "{m}"),
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+            assert!(!dest.exists(), "nothing is written for a refused source");
+        }
     }
 
     #[test]

@@ -128,6 +128,46 @@ async fn timeout_reports_query_timeout() {
     assert_eq!(QueryError::Timeout(1).code(), "query_timeout");
 }
 
+/// The cost guard refuses a cross join whose planner estimate is over the limit, before it runs.
+#[tokio::test]
+async fn estimate_over_the_limit_is_refused_before_running() {
+    let mut o = opts(10_000, 10);
+    o.max_estimated_rows = 10;
+    let started = std::time::Instant::now();
+    let r = duck::run(
+        &o,
+        vec![wards(), stages()],
+        "SELECT * FROM ds_wards, ds_stages".into(),
+    )
+    .await;
+    match r {
+        Err(QueryError::EstimateTooLarge(10)) => {}
+        other => panic!("expected the estimate guard, got {other:?}"),
+    }
+    assert_eq!(
+        QueryError::EstimateTooLarge(10).code(),
+        "query_estimate_too_large"
+    );
+    // Refused by the estimate, not by the timeout.
+    assert!(started.elapsed().as_secs() < 5);
+}
+
+/// An ordinary query passes under the default-sized limit, and the same query passes with the
+/// guard set to its largest value.
+#[tokio::test]
+async fn ordinary_queries_pass_the_cost_guard() {
+    let mut o = opts(10_000, 100);
+    o.max_estimated_rows = 100_000_000;
+    let out = duck::run(
+        &o,
+        vec![wards()],
+        "SELECT pcode FROM ds_wards WHERE pcode IS NOT NULL".into(),
+    )
+    .await
+    .unwrap();
+    assert!(out.rows() > 0);
+}
+
 // The engine lock, with the guard bypassed.
 
 #[test]

@@ -14,6 +14,7 @@ use duckdb::{Config, Connection};
 
 use crate::arrow::{rebatch, with_geoarrow};
 use crate::error::QueryError;
+use crate::estimate;
 
 /// Limits and the extension directory for one engine.
 #[derive(Debug, Clone)]
@@ -22,6 +23,8 @@ pub struct Options {
     pub extension_dir: PathBuf,
     pub timeout_ms: u64,
     pub max_rows: u32,
+    /// Reject a query whose planner estimate is above this (`GEO_QUERY_MAX_ESTIMATED_ROWS`).
+    pub max_estimated_rows: u64,
 }
 
 /// A dataset the caller may read: registry ID and a local file location.
@@ -115,6 +118,7 @@ pub fn check_extension(extension_dir: &Path) -> Result<(), String> {
         extension_dir: extension_dir.to_path_buf(),
         timeout_ms: 1000,
         max_rows: 1,
+        max_estimated_rows: u64::MAX,
     };
     open(&opts).map(|_| ()).map_err(|e| e.to_string())
 }
@@ -189,6 +193,28 @@ fn describe(conn: &Connection, sql: &str) -> Result<Vec<(String, String)>, Query
     Ok(out)
 }
 
+/// The planner's largest row estimate for `sql`. `EXPLAIN` only plans, so nothing runs.
+fn estimate_rows(conn: &Connection, sql: &str) -> Result<Option<u64>, QueryError> {
+    let mut stmt = conn
+        .prepare(&format!("EXPLAIN (FORMAT JSON) {sql}"))
+        .map_err(engine)?;
+    let parts = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(engine)?;
+    let mut best: Option<u64> = None;
+    for part in parts {
+        let text = part.map_err(engine)?;
+        // Unreadable plan output means "no estimate": the timeout still applies.
+        let Ok(plan) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let Some(n) = estimate::largest(&plan, "Estimated Cardinality") {
+            best = Some(best.map_or(n, |b| b.max(n)));
+        }
+    }
+    Ok(best)
+}
+
 fn geometry_columns(conn: &Connection, sql: &str) -> Result<Vec<(String, bool)>, QueryError> {
     Ok(describe(conn, sql)?
         .into_iter()
@@ -210,6 +236,7 @@ fn execute(conn: Connection, opts: &Options, sql: &str) -> Result<Output, QueryE
         }
     });
     let result = (|| {
+        estimate::check(estimate_rows(&conn, sql)?, opts.max_estimated_rows)?;
         let cols = geometry_columns(&conn, sql)?;
         let select = cols
             .iter()
@@ -338,6 +365,10 @@ pub async fn materialize(
             }
         });
         let result = (|| {
+            estimate::check(
+                estimate_rows(&conn, &sql).map_err(|e| with_h3_hint(e, h3))?,
+                opts.max_estimated_rows,
+            )?;
             let columns = geometry_columns(&conn, &sql)
                 .map_err(|e| with_h3_hint(e, h3))?
                 .into_iter()

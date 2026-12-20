@@ -147,3 +147,27 @@ jobs:
         env:
           UV_NO_SYNC: "1"
         run: uv run pytest -q
+
+  # Advisories fail loudly here, every night: a new advisory on an unchanged dependency is reported
+  # on pull requests (ci.yml, audit job) and failed here.
+  audit:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Rust advisories
+        run: cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check advisories
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Node advisories, production dependencies
+        run: pnpm audit --prod
+      - uses: astral-sh/setup-uv@v6
+      - name: Python advisories, raster sidecar
+        working-directory: server/raster
+        run: |
+          uv export --frozen --no-hashes --all-extras > "$RUNNER_TEMP/raster-requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/raster-requirements.txt"
