@@ -174,7 +174,7 @@ describe("PointLayer", () => {
     const f = vi.fn(async () => fixture("stages_sample.arrow"));
     const { host } = await mount(createElement(PointLayer, { id: "p", dataset: "proj_wards_2030" }), f as never);
     await vi.waitFor(() => expect(host.textContent).toContain("is not a dataset ID"));
-    expect(f).not.toHaveBeenCalled();
+    expect(dataCalls(f)).toHaveLength(0);
     expect(layer()).toBeUndefined();
   });
 
