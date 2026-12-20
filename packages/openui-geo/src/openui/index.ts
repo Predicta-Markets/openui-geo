@@ -13,6 +13,7 @@ import { VectorLayer } from "./VectorLayer";
 import { RasterLayer } from "./RasterLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
+import { ChangeLayerDefinition } from "./ChangeLayer";
 import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
@@ -28,6 +29,7 @@ export const geoComponents: DefinedComponent<any>[] = [
   VectorLayer,
   RasterLayer,
   PointLayerDefinition,
+  ChangeLayerDefinition,
   MapLegend,
   LayerControl,
   TimeSlider,

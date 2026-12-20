@@ -1,10 +1,12 @@
 import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
 import {
+  ChangeLayer,
   FeatureTable,
   GeoAnswer,
   GeoMap,
   GeoProvider,
+  LayerControl,
   MapLegend,
   PointLayer,
   RasterLayer,
@@ -17,7 +19,10 @@ import {
 // Recorded Arrow responses from testdata/ (the shape /v1/query returns). Served to the points view below.
 import stagesArrow from "../../../testdata/stages_sample.arrow?url";
 import stagesWhereArrow from "../../../testdata/stages_sample_where_registrations_gt_100.arrow?url";
-// Synthetic TileJSON from testdata/tilejson/, served to the raster view below (the tiles themselves are not served).
+// The projection's canned answers (OUG-27): the periods and the 2024 and 2030 baseline areas.
+import projectionPeriodsArrow from "../../../testdata/projection_periods_sample.arrow?url";
+import projectionAreasArrow from "../../../testdata/projection_wards_2024_2030_sample.arrow?url";
+// Synthetic TileJSON from testdata/tilejson/, served to the raster and change views below (the tiles themselves are not served).
 import rainfallTileJson from "../../../testdata/tilejson/rainfall.json?url";
 import wardsTileJson from "../../../testdata/tilejson/wards_change.json?url";
 
@@ -53,6 +58,20 @@ const pointsFetch: typeof fetch = async (input, init) => {
   if (!String(input).endsWith("/v1/query")) return mockFetch(input, init);
   const sql = String((JSON.parse(String(init?.body ?? "{}")) as { sql?: string }).sql ?? "");
   const file = sql.includes("registrations > 100") ? stagesWhereArrow : stagesArrow;
+  const bytes = await (await fetch(file)).arrayBuffer();
+  return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
+};
+
+/** Answers a projection's requests from the canned fixtures: its record, tiles, periods and areas. */
+const changeFetch: typeof fetch = async (input, init) => {
+  const url = String(input);
+  if (url.endsWith("/v1/datasets/proj_wards_2030")) {
+    return json(200, { id: "proj_wards_2030", name: "Wards 2030", kind: "projection", geometry_ref: "ds_wards" });
+  }
+  if (url.endsWith("/v1/tiles/ds_wards.json")) return tileJsonFile(wardsTileJson);
+  if (!url.endsWith("/v1/query")) return mockFetch(input, init);
+  const sql = String((JSON.parse(String(init?.body ?? "{}")) as { sql?: string }).sql ?? "");
+  const file = sql.includes("SELECT period, is_projected") ? projectionPeriodsArrow : projectionAreasArrow;
   const bytes = await (await fetch(file)).arrayBuffer();
   return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
 };
@@ -117,6 +136,19 @@ function App() {
   const view = params.get("view");
   if (view === "tiles") return <TileView />;
   const loading = state === "loading";
+  if (state === "change") {
+    return (
+      <div style={{ maxWidth: 880, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={changeFetch}>
+          <GeoMap basemap="minimal" height={420}>
+            <ChangeLayer id="change" dataset="proj_wards_2030" baselinePeriod={2024} period={2030} measure="percent" />
+            <MapLegend title="Change in registrations, 2024 to 2030" layer="change" units="%" />
+            <LayerControl />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
 
   if (view === "table") {
     return (

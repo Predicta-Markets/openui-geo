@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Bool, Int32, Table, tableToIPC, vectorFromArray } from "apache-arrow";
 
 const fake = vi.hoisted(() => {
   const maps: FakeMap[] = [];
@@ -182,6 +183,8 @@ interface Harness {
   gate?: Promise<void>;
   /** Holds the dataset record back until it resolves. */
   datasetGate?: Promise<void>;
+  /** The projection's periods, or "fail" for a query the server rejects. Undefined: rejected too. */
+  projection?: PeriodRow[] | "fail";
   /** The TileJSON the fake server returns for the vector dataset. */
   tiles?: unknown;
 }
@@ -202,10 +205,36 @@ function Probe() {
   return null;
 }
 
-function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>, tiles: unknown = tilejson) {
-  return async (input: RequestInfo | URL) => {
+/** One period of a projection's periods query: the rows the fixture's `is_projected` column gives. */
+type PeriodRow = { period: number; is_projected: boolean };
+
+/** The Arrow answer to the periods query, one row per period. */
+function periodsArrow(rows: PeriodRow[]): Uint8Array {
+  const table = new Table({
+    period: vectorFromArray(rows.map((r) => r.period), new Int32()),
+    is_projected: vectorFromArray(rows.map((r) => r.is_projected), new Bool()),
+  });
+  return tableToIPC(table, "stream");
+}
+
+function fetchImpl(kind: string, gate?: Promise<void>, datasetGate?: Promise<void>, projection?: Harness["projection"], tiles: unknown = tilejson) {
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     requests.push(url);
+    if (url.endsWith("/v1/datasets/proj_wards")) {
+      return json({ id: "proj_wards", name: "Wards 2030", kind: "projection", geometry_ref: "ds_wards" });
+    }
+    if (url.endsWith("/v1/tiles/proj_wards.json")) return json(tiles);
+    if (url.endsWith("/v1/query")) {
+      const req = JSON.parse(String(init?.body)) as { sql: string };
+      // Only the projection's periods query is answered; the mock server rejects anything else.
+      if (!req.sql.includes("proj_wards") || projection === undefined || projection === "fail") {
+        return json({ error: { code: "query_rejected", message: "This projection can't be read yet" } }, 400);
+      }
+      const bytes = periodsArrow(projection);
+      const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      return new Response(body, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
+    }
     if (url.endsWith("/v1/datasets/ds_wards")) {
       if (datasetGate) await datasetGate;
       return json(dataset(kind));
@@ -252,7 +281,7 @@ function tree(h: Harness) {
   ];
   return createElement(
     GeoProvider,
-    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate, h.tiles) as typeof fetch },
+    { endpoint: "http://geo.test", fetch: fetchImpl(h.kind ?? "vector", h.gate, h.datasetGate, h.projection, h.tiles) as typeof fetch },
     createElement(GeoMap, { basemap: h.basemap }, ...children),
   );
 }
@@ -495,5 +524,54 @@ describe("GeoMap shared layer props", () => {
       await flush();
       expect(registry!.entry("change")?.version).toBe(version);
     });
+  });
+});
+
+describe("VectorLayer on a projection", () => {
+  // The projection's tiles carry the period column the TimeSlider filters on.
+  const withPeriodColumn = {
+    ...tilejson,
+    vector_layers: [{ id: "wards", fields: { ...tilejson.vector_layers[0].fields, period: "String" } }],
+  };
+  const PROJECTION = { ...BASE_VECTOR, dataset: "proj_wards" };
+  const mixed: PeriodRow[] = [
+    ...[2019, 2020, 2021, 2022, 2023, 2024].map((period) => ({ period, is_projected: false })),
+    ...[2025, 2026, 2027, 2028, 2029, 2030].map((period) => ({ period, is_projected: true })),
+  ];
+  const dashed = (map: FakeMapLike) => map.specs.get("change-line")?.paint?.["line-dasharray"] !== undefined;
+  const setMapPeriod = async (period: number | undefined) => {
+    await act(async () => registry!.setPeriod("proj_wards", period === undefined ? undefined : { field: "period", value: String(period) }));
+    await flush();
+  };
+
+  it("still draws from the tiles when the periods query fails, with the kind rule and no error", async () => {
+    const map = await render({ vector: PROJECTION, projection: "fail" });
+    expect(map.layers).toContain("change-fill");
+    expect(seenMeta).toMatchObject({ projected: true });
+    expect(dashed(map)).toBe(true);
+    expect(registry!.statuses().get("change")?.status).toBe("ready");
+    expect(document.body.textContent).not.toContain("can't be read yet");
+  });
+
+  it("with the periods known and no map period, the latest period decides", async () => {
+    const map = await render({ vector: PROJECTION, projection: [{ period: 2024, is_projected: false }] });
+    // The kind is "projection", but the only period is observed, so the layer is not projected.
+    expect(seenMeta).toMatchObject({ projected: false });
+    expect(dashed(map)).toBe(false);
+    expect(document.body.textContent).not.toContain("Projected");
+  });
+
+  it("an observed map period removes every projected mark, and a projected one puts them back", async () => {
+    const map = await render({ vector: PROJECTION, projection: mixed, tiles: withPeriodColumn });
+    await setMapPeriod(2030);
+    expect(seenMeta).toMatchObject({ projected: true });
+    expect(dashed(map)).toBe(true);
+    expect(document.body.textContent).toContain("Projected");
+
+    await setMapPeriod(2024);
+    expect(seenMeta).toMatchObject({ projected: false });
+    expect(dashed(map)).toBe(false);
+    expect(map.specs.get("change-line")?.paint).toMatchObject({ "line-color": "#ffffff" });
+    expect(document.body.textContent).not.toContain("Projected");
   });
 });
