@@ -29,6 +29,8 @@ pub struct ApiError {
     pub code: &'static str,
     pub message: String,
     pub detail: Option<serde_json::Value>,
+    /// Seconds to wait before retrying; sent as `Retry-After` on a 429.
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -38,7 +40,18 @@ impl ApiError {
             code,
             message: message.into(),
             detail: None,
+            retry_after: None,
         }
+    }
+    /// 429 `rate_limited`: the host's bucket is empty. `retry_after` is in whole seconds.
+    pub fn rate_limited(retry_after: u64) -> Self {
+        let mut e = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many requests for this host. Wait and try again.",
+        );
+        e.retry_after = Some(retry_after.max(1));
+        e
     }
     pub fn unauthorized() -> Self {
         Self::new(
@@ -142,6 +155,13 @@ impl IntoResponse for ApiError {
                 detail: self.detail,
             },
         };
-        (self.status, Json(body)).into_response()
+        let retry_after = self.retry_after;
+        let mut res = (self.status, Json(body)).into_response();
+        if let Some(secs) = retry_after
+            && let Ok(v) = axum::http::HeaderValue::from_str(&secs.to_string())
+        {
+            res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+        }
+        res
     }
 }

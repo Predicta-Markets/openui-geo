@@ -1,0 +1,11 @@
+# A crate that must fail the licence gate (OUG-19). It is excluded from the workspace and only
+# `cargo deny ... check licenses` reads it: the CI audit job expects that run to fail, which proves
+# the gate refuses a copyleft licence. Do not add dependencies or build it.
+[package]
+name = "deny-fixture"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]

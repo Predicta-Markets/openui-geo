@@ -30,6 +30,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_SERVER_BIND` | required | For example `0.0.0.0:8080`. |
 | `GEO_SERVER_TOKEN` | required | Comma-separated tokens, see below. |
 | `GEO_DATABASE_URL` | required | Postgres with PostGIS. |
+| `GEO_TILE_SIGNING_SECRET` | required | HMAC key that signs tile URLs (see `docs/tiles.md`). |
 | `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage in `GEO_S3_BUCKET`: dataset files under `datasets/`, boundary tiles under `boundaries/`. Setting the bucket requires both keys; without the bucket, registrations that store files answer 503. The endpoint is operator configuration and is never taken from a request. |
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
@@ -61,6 +62,7 @@ sidecar, GDAL and tini. Build it from the repository root, because the build rea
 docker build -f server/Dockerfile -t geo-server .
 docker run --rm -p 127.0.0.1:8080:8080 \
   -e GEO_SERVER_TOKEN=levdex=<token> \
+  -e GEO_TILE_SIGNING_SECRET=<random secret> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_PUBLIC_URL=https://geo.example.com \
   geo-server

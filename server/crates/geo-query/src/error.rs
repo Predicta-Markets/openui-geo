@@ -14,6 +14,10 @@ pub enum QueryError {
     Timeout(u64),
     #[error("The result has more than {0} rows.")]
     RowLimit(u32),
+    #[error(
+        "The query is estimated to read more than {0} rows. Narrow it with filters or a smaller join."
+    )]
+    EstimateTooLarge(u64),
     #[error("{0}")]
     Engine(String),
 }
@@ -27,6 +31,7 @@ impl QueryError {
             QueryError::DatasetUnsupportedLocation(_) => "dataset_unsupported_location",
             QueryError::Timeout(_) => "query_timeout",
             QueryError::RowLimit(_) => "row_limit",
+            QueryError::EstimateTooLarge(_) => "query_estimate_too_large",
             QueryError::Engine(_) => "query_failed",
         }
     }

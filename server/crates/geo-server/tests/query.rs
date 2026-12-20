@@ -172,16 +172,27 @@ async fn row_limit_error_and_timeout_shapes() {
     assert_eq!(json(&body)["error"]["detail"]["max_rows"], 10);
     db.drop_db().await;
 
+    let slow = "SELECT count(*) FROM ds_stages a, ds_stages b, ds_stages c, ds_stages d WHERE ST_Distance(a.geometry, d.geometry) + a.registrations < -1";
+
+    // Under the default cost guard (OUG-19) this runaway join is refused before it runs.
     let (db, app, dir2) = setup(&[("GEO_QUERY_TIMEOUT_MS", "300")]).await;
-    let (res, body) = send(
-        &app,
-        post("tok-levdex", json!({"sql": "SELECT count(*) FROM ds_stages a, ds_stages b, ds_stages c, ds_stages d WHERE ST_Distance(a.geometry, d.geometry) + a.registrations < -1"})),
-    )
+    let (res, body) = send(&app, post("tok-levdex", json!({ "sql": slow }))).await;
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_error_shape(&body, "query_estimate_too_large");
+    db.drop_db().await;
+
+    // With the cost guard lifted, the timeout is still the backstop.
+    let (db, app, dir3) = setup(&[
+        ("GEO_QUERY_TIMEOUT_MS", "300"),
+        ("GEO_QUERY_MAX_ESTIMATED_ROWS", "18446744073709551615"),
+    ])
     .await;
+    let (res, body) = send(&app, post("tok-levdex", json!({ "sql": slow }))).await;
     assert_eq!(res.status(), StatusCode::GATEWAY_TIMEOUT);
     assert_error_shape(&body, "query_timeout");
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(dir2);
+    let _ = std::fs::remove_dir_all(dir3);
     db.drop_db().await;
 }
 
