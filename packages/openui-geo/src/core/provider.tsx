@@ -41,7 +41,7 @@ function checkEndpointOnce(client: GeoClient): Promise<ContractMismatch | null> 
         const result = checkContractVersion(info.contract_version);
         if (result.compatible) return null;
         console.warn(
-          `${client.endpoint} speaks contract ${result.server}, but @predicta-markets/openui-geo expects ${result.expected}. Update the server or the package.`,
+          `${client.endpoint} speaks contract ${result.server}, but @levdex/openui-geo expects ${result.expected}. Update the server or the package.`,
         );
         return { server: result.server, expected: result.expected };
       },

@@ -102,7 +102,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Empty when npm trusted publishing is configured instead; npm then uses the OIDC token.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      # changeset publish tags @predicta-markets/openui-geo@X.Y.Z. The image and release jobs use vX.Y.Z,
+      # changeset publish tags @levdex/openui-geo@X.Y.Z. The image and release jobs use vX.Y.Z,
       # so this pushes it, read from the action's publishedPackages output and not guessed.
       - name: Tag vX.Y.Z on the release commit
         id: tag
@@ -110,7 +110,7 @@ jobs:
         env:
           PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
         run: |
-          version="$(node -e 'const p = JSON.parse(process.env.PUBLISHED).find((x) => x.name === "@predicta-markets/openui-geo"); if (!p) { process.exit(1); } process.stdout.write(p.version);')"
+          version="$(node -e 'const p = JSON.parse(process.env.PUBLISHED).find((x) => x.name === "@levdex/openui-geo"); if (!p) { process.exit(1); } process.stdout.write(p.version);')"
           tag="v$version"
           if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
             echo "$tag already exists on origin; refusing to move it" >&2
