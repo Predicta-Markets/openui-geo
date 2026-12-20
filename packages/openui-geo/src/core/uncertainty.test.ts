@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GeoError } from "./errors";
 import { pivotRanges, projectionRangeSql, type AreaRange } from "./projection-adapter";
-import { quantile, defaultThreshold, fadeOpacity, hatchImage, hatchedKeys, relativeWidth, relativeWidths, buildUncertaintyBundle, HATCH_IMAGE_ID, FADE_MAX_OPACITY } from "./uncertainty";
+import { quantile, defaultThreshold, fadeOpacity, hatchImage, hatchedKeys, relativeWidth, relativeWidths, buildUncertaintyBundle, HATCH_IMAGE_ID, HATCH_ALPHA, FADE_MAX_OPACITY } from "./uncertainty";
 import type { TileJson } from "./tilejson";
 
 const tilejson = JSON.parse(readFileSync(join(__dirname, "../../../../testdata/tilejson/wards_change.json"), "utf8")) as TileJson;
@@ -88,7 +88,7 @@ describe("the fade opacity", () => {
 });
 
 describe("the hatch image", () => {
-  it("is an 8 by 8 RGBA tile of 45-degree strokes in #1f2937 at 50% alpha", () => {
+  it("is an 8 by 8 RGBA tile of 45-degree strokes in #1f2937 at the hatch alpha", () => {
     const img = hatchImage();
     expect(img.width).toBe(8);
     expect(img.height).toBe(8);
@@ -99,7 +99,7 @@ describe("the hatch image", () => {
         const i = (y * 8 + x) * 4;
         const px = [...img.data.slice(i, i + 4)];
         if (px[3] !== 0) {
-          expect(px).toEqual([31, 41, 55, 128]);
+          expect(px).toEqual([31, 41, 55, Math.round(HATCH_ALPHA * 255)]);
           set.add(`${x},${y}`);
         }
       }

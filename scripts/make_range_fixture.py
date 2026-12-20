@@ -1,7 +1,9 @@
 """Write the 2030 range fixture for UncertaintyLayer tests as an Arrow IPC stream.
 
-Reads projection_sample.parquet and writes the `baseline` rows of period 2030: `feature_id`,
-`value`, `low`, `high` and `is_projected`, 12 rows, the shape of a `/v1/query` Arrow response.
+Reads projection_sample.parquet and writes the `baseline` rows of period 2030, 12 rows, in the shape
+of the range query's `/v1/query` Arrow response (projection-adapter.ts projectionRangeSql): `feature_id`,
+`value`, `low`, `high`, `has_low`, `has_high` and `is_projected`. has_low and has_high are the
+`IS NOT NULL` flags the query adds; here every bound is set, so both are true.
 
 The sample's own range is the same width everywhere (2 x 0.30), so it cannot show a wide and a
 narrow split. This script rewrites only `low` and `high`, by a fixed rule (not by a random
@@ -42,7 +44,7 @@ def main(src: str, dst: str) -> None:
     if len(rows) != 12:
         raise SystemExit(f"expected 12 baseline {PERIOD} rows, found {len(rows)}")
 
-    out = {"feature_id": [], "value": [], "low": [], "high": [], "is_projected": []}
+    out = {"feature_id": [], "value": [], "low": [], "high": [], "has_low": [], "has_high": [], "is_projected": []}
     for r in rows:
         spread = WIDE_SPREAD if r["feature_id"] in WIDE else NARROW_SPREAD
         v = float(r["value"])
@@ -50,6 +52,8 @@ def main(src: str, dst: str) -> None:
         out["value"].append(v)
         out["low"].append(round(v * (1 - spread / 2), 2))
         out["high"].append(round(v * (1 + spread / 2), 2))
+        out["has_low"].append(True)
+        out["has_high"].append(True)
         out["is_projected"].append(bool(r["is_projected"]))
 
     table = pa.table({
@@ -57,6 +61,8 @@ def main(src: str, dst: str) -> None:
         "value": pa.array(out["value"], pa.float64()),
         "low": pa.array(out["low"], pa.float64()),
         "high": pa.array(out["high"], pa.float64()),
+        "has_low": pa.array(out["has_low"], pa.bool_()),
+        "has_high": pa.array(out["has_high"], pa.bool_()),
         "is_projected": pa.array(out["is_projected"], pa.bool_()),
     })
     with pa.OSFile(dst, "wb") as sink:

@@ -4,7 +4,7 @@
 // images it is given and the events it fires.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Bool, Float64, Table, Utf8, tableFromIPC, tableToIPC, vectorFromArray } from "apache-arrow";
+import { Bool, Float64, Table, Utf8, tableToIPC, vectorFromArray } from "apache-arrow";
 import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -135,22 +135,6 @@ function arrow(columns: Record<string, { type: "utf8" | "f64" | "bool"; values: 
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-/**
- * The range query's answer for the fixture: its rows, with the has_low / has_high flags the SQL adds.
- * The client decodes a null bound to 0, so the flags are what say a bound is set.
- */
-function fixtureRanges(): ArrayBuffer {
-  const rows = [...tableFromIPC(new Uint8Array(RANGE_FIXTURE))].map((r) => r.toJSON() as Record<string, unknown>);
-  return arrow({
-    feature_id: { type: "utf8", values: rows.map((r) => r.feature_id as string) },
-    value: { type: "f64", values: rows.map((r) => r.value as number) },
-    low: { type: "f64", values: rows.map((r) => r.low as number) },
-    high: { type: "f64", values: rows.map((r) => r.high as number) },
-    has_low: { type: "bool", values: rows.map(() => true) },
-    has_high: { type: "bool", values: rows.map(() => true) },
-  });
-}
-
 /** Ranges with no bound: what an observed period returns. */
 function observedRanges(): ArrayBuffer {
   return arrow({
@@ -160,6 +144,7 @@ function observedRanges(): ArrayBuffer {
     high: { type: "f64", values: WARDS.map(() => 0) },
     has_low: { type: "bool", values: WARDS.map(() => false) },
     has_high: { type: "bool", values: WARDS.map(() => false) },
+    is_projected: { type: "bool", values: WARDS.map(() => false) },
   });
 }
 
@@ -172,6 +157,7 @@ function equalRanges(): ArrayBuffer {
     high: { type: "f64", values: WARDS.map(() => 105) },
     has_low: { type: "bool", values: WARDS.map(() => true) },
     has_high: { type: "bool", values: WARDS.map(() => true) },
+    is_projected: { type: "bool", values: WARDS.map(() => true) },
   });
 }
 
@@ -203,7 +189,7 @@ function fetchImpl(opts: Opts = {}) {
       }
       if (sql.includes("AS low")) {
         if (sql.includes("period = '2030'")) {
-          return arrowResponse(opts.ranges === "equal" ? equalRanges() : fixtureRanges());
+          return arrowResponse(opts.ranges === "equal" ? equalRanges() : RANGE_FIXTURE.buffer.slice(RANGE_FIXTURE.byteOffset, RANGE_FIXTURE.byteOffset + RANGE_FIXTURE.byteLength) as ArrayBuffer);
         }
         return arrowResponse(observedRanges());
       }

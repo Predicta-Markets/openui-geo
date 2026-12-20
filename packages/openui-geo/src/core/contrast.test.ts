@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { composite, contrastRatio, hexToRgb, relativeLuminance, textColorFor } from "./contrast";
 import { DIVERGING_NEGATIVE_BY_COUNT, DIVERGING_POSITIVE_BY_COUNT, MAP_BACKGROUND, TEXT_DARK, TEXT_LIGHT } from "./palette";
+import { HATCH_ALPHA, HATCH_COLOR, HATCH_COVERAGE } from "./uncertainty";
 
 /** Every colour a diverging scale can draw: the darkest blue to the darkest orange. */
 const DIVERGING = [...DIVERGING_NEGATIVE_BY_COUNT[2], ...DIVERGING_POSITIVE_BY_COUNT[4]];
@@ -72,5 +73,27 @@ describe("label contrast on the diverging ramp", () => {
   it("would fail white text on the darkest fills, which is why the labels are dark", () => {
     expect(contrastRatio(TEXT_LIGHT, composite("#2f6fae", 0.8))).toBeLessThan(4.5);
     expect(contrastRatio(TEXT_LIGHT, composite("#b4501d", 0.8))).toBeLessThan(4.5);
+  });
+});
+
+describe("label contrast under the uncertainty hatch", () => {
+  // UncertaintyLayer draws above ChangeLayer's labels, so its hatch strokes cross them. A stroke covers
+  // HATCH_COVERAGE of the tile, so the eye sees the tile's average colour: that is what is measured here.
+  // The label colour is ChangeLayer's (textColorFor at its fill opacity, 0.8). The halo cannot help: it
+  // sits under the glyph, and the hatch is drawn over both.
+  const CHANGE_FILL_OPACITY = 0.8;
+  for (const fill of DIVERGING) {
+    it(`keeps the label on ${fill} at least 4.5:1 under the hatch's tile average`, () => {
+      const label = textColorFor(fill, CHANGE_FILL_OPACITY);
+      const average = composite(HATCH_COLOR, HATCH_ALPHA * HATCH_COVERAGE, composite(fill, CHANGE_FILL_OPACITY));
+      expect(contrastRatio(label, average)).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+
+  it("shows why the hatch alpha is below the mockup's 0.5: at 0.5 the darkest blue falls below 4.5:1", () => {
+    const darkest = "#2f6fae";
+    const base = composite(darkest, CHANGE_FILL_OPACITY);
+    const atMockup = composite(HATCH_COLOR, 0.5 * HATCH_COVERAGE, base);
+    expect(contrastRatio(textColorFor(darkest, CHANGE_FILL_OPACITY), atMockup)).toBeLessThan(4.5);
   });
 });

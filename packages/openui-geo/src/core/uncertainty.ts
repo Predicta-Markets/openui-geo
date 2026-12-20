@@ -2,6 +2,7 @@
 // that makes an area "wide", the hatch image, and the MapLibre bundle. No React, no network. The
 // ranges come from projection-adapter.ts (rule 3); the model never sends them (rule 1).
 import type * as maplibregl from "maplibre-gl";
+import { hexToRgb } from "./contrast";
 import { GeoError } from "./errors";
 import type { AreaRange, GeometryRef } from "./projection-adapter";
 import { missingColumn, tileLayerInfo, toSource, type TileJson, type TileSourceSpec } from "./tilejson";
@@ -15,11 +16,19 @@ export const DEFAULT_QUANTILE = 0.75;
 export const FADE_MAX_OPACITY = 0.6;
 /** The hatch image's name in the MapLibre style. The layer's `fill-pattern` refers to it. */
 export const HATCH_IMAGE_ID = "openui-geo-uncertainty-hatch";
-/** The hatch stroke colour (`#1f2937`, as in the mockup) at 50% alpha. */
-export const HATCH_RGBA = [31, 41, 55, 128] as const;
+/** The hatch stroke colour, as in the mockup. */
+export const HATCH_COLOR = "#1f2937";
+/**
+ * The stroke's alpha. The mockup uses 0.5, but then the dark label on the darkest blue fill falls to
+ * 4.27:1 averaged over the tile, under the 4.5:1 bar. 0.3 still misses it on the darkest orange (4.47:1),
+ * and 0.25 is the strongest that clears every ramp fill (4.55:1). See contrast.test.ts.
+ */
+export const HATCH_ALPHA = 0.25;
 /** The hatch tile, in pixels, and the width of each diagonal stroke within it. */
 export const HATCH_TILE = 8;
 export const HATCH_STROKE = 2;
+/** The share of the tile the strokes cover. The eye sees the tile's average colour, not a single stroke. */
+export const HATCH_COVERAGE = HATCH_STROKE / HATCH_TILE;
 
 /** Legend metadata a visible UncertaintyLayer registers. MapLegend reads it for the key. */
 export interface UncertaintyMeta {
@@ -96,12 +105,13 @@ export function fadeColor(opacity: number): string {
  */
 export function hatchImage(): { width: number; height: number; data: Uint8Array } {
   const size = HATCH_TILE;
+  const [r, g, b] = hexToRgb(HATCH_COLOR);
+  const rgba = [r, g, b, Math.round(HATCH_ALPHA * 255)];
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       if ((x + y) % size >= HATCH_STROKE) continue;
-      const i = (y * size + x) * 4;
-      data.set(HATCH_RGBA, i);
+      data.set(rgba, (y * size + x) * 4);
     }
   }
   return { width: size, height: size, data };
