@@ -879,6 +879,162 @@
                         "null"
                       ]
                     },
+                    "dataset": {
+                      "description": "Projection ID to draw, for example proj_wards_2030. Never coordinates.",
+                      "pattern": "^proj_[a-z0-9_]{1,64}$",
+                      "type": "string"
+                    },
+                    "highField": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The projection column with each area's high bound. Default high."
+                    },
+                    "id": {
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                      "type": "string"
+                    },
+                    "lowField": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The projection column with each area's low bound. Default low."
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "period": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The period shown. Default: the map's period (a TimeSlider sets it), else the latest period."
+                    },
+                    "scenario": {
+                      "anyOf": [
+                        {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Projection scenario, for example baseline, low or high. Default baseline."
+                    },
+                    "style": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "hatch",
+                            "fade"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "hatch: diagonal lines over the wide areas. fade: the wide areas fade out in proportion to their width. Default hatch."
+                    },
+                    "threshold": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The relative width, (high − low) / value, above which an area counts as wide. Default: the 75th percentile of the areas' widths."
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "dataset"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "colorBy": {
                       "anyOf": [
                         {
@@ -1832,6 +1988,167 @@
           }
         },
         "required": [
+          "dataset"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Shows where a projection is uncertain: areas whose low-to-high range is wide relative to their value are hatched (style hatch) or faded (style fade). threshold sets what counts as wide; the default is the 75th percentile of the areas' widths. Follows the period and scenario. Draws nothing for an observed period with no range. Dataset is a projection ID (proj_), never coordinates. Its key, Wide scenario range, appears in MapLegend.",
+      "name": "UncertaintyLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dataset": {
+            "description": "Projection ID to draw, for example proj_wards_2030. Never coordinates.",
+            "pattern": "^proj_[a-z0-9_]{1,64}$",
+            "type": "string"
+          },
+          "highField": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The projection column with each area's high bound. Default high."
+          },
+          "id": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "lowField": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The projection column with each area's low bound. Default low."
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "period": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period shown. Default: the map's period (a TimeSlider sets it), else the latest period."
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Projection scenario, for example baseline, low or high. Default baseline."
+          },
+          "style": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hatch",
+                  "fade"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "hatch: diagonal lines over the wide areas. fade: the wide areas fade out in proportion to their width. Default hatch."
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The relative width, (high − low) / value, above which an area counts as wide. Default: the 75th percentile of the areas' widths."
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
           "dataset"
         ],
         "type": "object"
