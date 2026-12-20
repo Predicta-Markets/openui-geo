@@ -34,6 +34,9 @@ function D({ id }: { id: string }) {
   const r = useDataset(id);
   return createElement("span", { "data-s": r.status, "data-e": r.error?.code ?? "" });
 }
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 const status = (h: HTMLElement) => Array.from(h.querySelectorAll("span")).map((s) => s.dataset.s);
 
 describe("GeoProvider", () => {
@@ -46,7 +49,7 @@ describe("GeoProvider", () => {
     expect(status(host)).toEqual(["loading", "loading"]);
     await flush();
     expect(status(host)).toEqual(["success", "success"]);
-    expect(f).toHaveBeenCalledTimes(1);
+    expect(dataCalls(f)).toHaveLength(1);
   });
 
   it("reports errors", async () => {
@@ -66,8 +69,8 @@ describe("GeoProvider", () => {
     await flush();
     act(() => root.render(el("http://y")));
     await flush();
-    expect(f).toHaveBeenCalledTimes(2);
-    expect((f.mock.calls[1] as unknown as [string])[0]).toBe("http://y/v1/datasets/a");
+    expect(dataCalls(f)).toHaveLength(2);
+    expect(dataCalls(f).map((c) => String(c[0]))).toEqual(["http://x/v1/datasets/a", "http://y/v1/datasets/a"]);
   });
 
   it("throws outside a provider", () => {

@@ -90,6 +90,16 @@ pub fn tiles_key(id: &str) -> String {
     format!("boundaries/{id}-{}.pmtiles", uuid::Uuid::new_v4().simple())
 }
 
+/// The location of one boundary's zone polygons (GeoParquet), next to its tiles: the tiles
+/// location with `.pmtiles` replaced by `.zones.parquet`. Boundaries registered before the zones
+/// file existed have none; the stats endpoint refuses those until they are registered again.
+/// Returns `None` when `tiles_location` does not end in `.pmtiles`.
+pub fn zones_location(tiles_location: &str) -> Option<String> {
+    tiles_location
+        .strip_suffix(".pmtiles")
+        .map(|base| format!("{base}.zones.parquet"))
+}
+
 /// Where the file comes from.
 #[derive(Debug, Clone)]
 pub enum Input {
@@ -181,6 +191,15 @@ async fn commit(
 ) -> Result<Boundary, RegistryError> {
     let key = tiles_key(id);
     let location = store.put(&key, &got.tiles).await?;
+    // The zones file is stored under this attempt's key too, so a failed attempt removes only
+    // its own objects.
+    let zones = match store.put(&zones_key(&key), &got.zones).await {
+        Ok(loc) => loc,
+        Err(e) => {
+            remove_quietly(store, &location, id).await;
+            return Err(e);
+        }
+    };
 
     let mut columns: Vec<serde_json::Value> = got
         .columns
@@ -208,10 +227,20 @@ async fn commit(
     match boundary::insert(pool, &record, &got.codes).await {
         Ok(b) => Ok(b),
         Err(e) => {
-            if let Err(clean) = store.remove_location(&location).await {
-                tracing::warn!(id = %id, location = %location, error = %clean, "could not remove the uploaded tiles after a failed commit");
-            }
+            remove_quietly(store, &location, id).await;
+            remove_quietly(store, &zones, id).await;
             Err(e)
         }
+    }
+}
+
+/// The key of the zones file for a tiles key: `boundaries/<id>-<hex>.zones.parquet`.
+fn zones_key(tiles_key: &str) -> String {
+    format!("{}.zones.parquet", tiles_key.trim_end_matches(".pmtiles"))
+}
+
+async fn remove_quietly(store: &dyn FileStore, location: &str, id: &str) {
+    if let Err(clean) = store.remove_location(location).await {
+        tracing::warn!(id = %id, location = %location, error = %clean, "could not remove the uploaded boundary files after a failed commit");
     }
 }

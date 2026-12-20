@@ -36,6 +36,8 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
 | `GEO_RASTER_URL` | unset (the image sets `http://127.0.0.1:8081`) | Base URL of the TiTiler sidecar used by the tile proxy. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
+| `GEO_RASTER_STATS_MAX_ZONES` | `5000` | Most zones one `POST /v1/raster/{id}/stats` run may cover; more is 413. |
+| `GEO_RASTER_STATS_TIMEOUT_SECS` | `60` | Seconds one statistics run may take. The sidecar stops at this limit; geo-server waits 10 s longer. Over it is 504 `timeout`. |
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; while it is unset, vector TileJSON uses the request `Host` header and raster TileJSON answers 503 naming this setting. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
