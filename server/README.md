@@ -34,6 +34,8 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_DUCKDB_EXTENSION_DIR` | required for `serve` | Folder with the DuckDB spatial extension. The Docker image sets it. `serve` refuses to start without it. |
 | `GEO_EXPIRY_INTERVAL_SECS` | `300` | How often the expiry job removes expired, unpinned datasets. `0` turns it off. |
 | `GEO_QUERY_DERIVED_TTL_DAYS` | `7` | Time to live of a query result written as a dataset (a materialized result or a spatial join). |
+| `GEO_QUERY_DERIVED_DIR` | `./data/derived` | Folder for query results written as datasets (materialized results and spatial joins). The image sets `/var/lib/geo-server/derived`. Mount a volume there: a restart otherwise loses the files while their registry rows remain. |
+| `GEO_BOUNDARY_GEOMETRY_DIR` | `./data/boundary-geometry` | Folder for the GeoParquet copy of each registered boundary, which spatial joins read. The image sets `/var/lib/geo-server/boundary-geometry`. Mount a volume there, or joins and re-registration are lost on restart. A local copy ties joins to the instance that registered the boundary; S3 is a later step. Boundaries registered before the copy existed have none and must be registered again. |
 | `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage in `GEO_S3_BUCKET`: dataset files under `datasets/`, boundary tiles under `boundaries/`. Setting the bucket requires both keys; without the bucket, registrations that store files answer 503. The endpoint is operator configuration and is never taken from a request. |
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
@@ -67,8 +69,8 @@ sidecar, GDAL and tini. Build it from the repository root, because the build rea
 ```sh
 docker build -f server/Dockerfile -t geo-server .
 docker run --rm -p 127.0.0.1:8080:8080 \
+  -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
-  -e GEO_TILE_SIGNING_SECRET=<random secret> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
   -e GEO_PUBLIC_URL=https://geo.example.com \
@@ -83,8 +85,12 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 - **Migrations need a role that may create the PostGIS extension** (see above). The smoke test uses the
   PostGIS superuser.
 - **Non-root.** The image runs as `geo`, uid 10001. The only writable paths are `/var/lib/geo-server`
-  (the working directory, the scratch folder and the derived-results folder). Mount a volume there if you
-  need the files to outlive the container.
+  (the working directory, the scratch folder, `GEO_QUERY_DERIVED_DIR` at `/var/lib/geo-server/derived`
+  and `GEO_BOUNDARY_GEOMETRY_DIR` at `/var/lib/geo-server/boundary-geometry`). Mount a named volume over
+  `/var/lib/geo-server`, as in the example above, so the boundary copies and derived results outlive the
+  container. A named volume copies the image's uid 10001 ownership; a bind mount is root-owned, so
+  `chown 10001` the host folder first. Keep the Postgres data and these volumes together: registry rows
+  that point at a missing copy are broken until the boundary is registered again.
 - **No secrets in the image.** The token, the database URL and any S3 keys come at run time (`-e` or
   `--env-file`). The build context excludes `.env*` and `.git` (`server/Dockerfile.dockerignore`).
 - **Base image.** `ghcr.io/osgeo/gdal:ubuntu-full-3.13.3`, pinned by its index digest. It has Python 3.14
