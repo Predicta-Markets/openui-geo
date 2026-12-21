@@ -34,6 +34,12 @@ export const OBSERVED_OUTLINE = "#ffffff";
 export const TEXT_DARK = "#111827";
 /** Label halo, and the text colour where it wins on a dark fill (see contrast.ts). */
 export const TEXT_LIGHT = "#ffffff";
+/**
+ * Last-resort label colour for mid-dark sequential fills, where neither TEXT_DARK nor TEXT_LIGHT
+ * reaches 4.5:1 (the darkest blue at 0.8). Used only by `sequentialLabelColor` in contrast.ts, which
+ * pairs it with a white halo.
+ */
+export const TEXT_BLACK = "#000000";
 /** The map card's background. Fills are composited over it for the contrast checks. */
 export const MAP_BACKGROUND = "#ffffff";
 
