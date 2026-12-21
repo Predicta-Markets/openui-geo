@@ -363,10 +363,10 @@ async fn rebuild(
         Ok(outcome) => outcome,
         Err(e) => Outcome::Failed(e.to_string()),
     };
-    if outcome != Outcome::Filled {
-        if let Err(e) = remove_geometry(&location) {
-            tracing::warn!(id = %id, error = %e, "could not remove the geometry copy of an unused backfill");
-        }
+    if outcome != Outcome::Filled
+        && let Err(e) = remove_geometry(&location)
+    {
+        tracing::warn!(id = %id, error = %e, "could not remove the geometry copy of an unused backfill");
     }
     Ok(outcome)
 }
@@ -382,7 +382,7 @@ async fn record(pool: &PgPool, id: &str, location: &str) -> Result<Outcome, Regi
         tx.rollback().await?;
         return Ok(Outcome::Gone);
     }
-    if !boundary::set_geometry_location(&mut *tx, id, location).await? {
+    if !boundary::set_geometry_location(&mut tx, id, location).await? {
         tx.rollback().await?;
         return Ok(Outcome::AlreadyHad);
     }
