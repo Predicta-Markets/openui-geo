@@ -84,6 +84,12 @@ row cannot hide a leak behind a successful call from A. The test fails when:
 Creation rows are judged differently: each host may create, and the object it creates must then be
 private to its creator.
 
+A PostGIS connection (`GEO_PG_CONNECTIONS`) can be limited to a list of hosts. A host outside the list
+gets the same 400 as for an unknown connection, and the check runs before the connection's role is
+tried, so a refused host learns nothing about the database. The tests are in
+`server/crates/geo-server/tests/postgis_sources.rs`. The check runs at registration only: tiles and
+queries of datasets already registered keep working for a host removed from the list.
+
 Projections (`POST /v1/projections`) have no row yet because that route does not exist. The
 completeness test fails when the route lands without one.
 
@@ -181,6 +187,7 @@ CC0-1.0 (`tiny-keccak`), CDLA-Permissive-2.0 (the `webpki` root certificate data
 | `GEO_RATE_LIMIT_TILE_RPM` | 0 (off) | Tile requests per minute per host, in a separate bucket. |
 | `GEO_RATE_LIMIT_QUERY_SECONDS` | 0 (off) | Guarded-query seconds per minute per host. Geography matching is charged here. |
 | `GEO_CORS_ORIGINS` | empty | Browser origins allowed to call the API. A `*` entry is refused. |
+| `GEO_PG_CONNECTIONS` | empty | Named PostGIS connections for live sources. Each entry may carry `hosts`, the token hosts allowed to register on it. Unset means any host, so set it once there is more than one host. The scope is checked at registration only; datasets already registered, and their grants, stay readable after a host is removed from `hosts`. |
 
 ## Out of scope and follow-ups
 
