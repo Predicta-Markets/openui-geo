@@ -5,8 +5,8 @@
 //! same `GEO_BOUNDARY_GEOMETRY_DIR`. Boundaries with no zones file are reported and stay on the
 //! `boundary_no_geometry` answer until they are registered again.
 
-use geo_registry::boundary_register::{Outcome, backfill_all};
 use geo_registry::S3FileStore;
+use geo_registry::boundary_register::{Outcome, backfill_all};
 
 use crate::config::Config;
 use crate::db;
@@ -24,8 +24,7 @@ pub async fn run(config: Config) -> Result<(), String> {
             dir.display()
         ));
     }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     println!("geometry directory: {}", dir.display());
 
     let store = S3FileStore::new(settings).map_err(|e| e.to_string())?;

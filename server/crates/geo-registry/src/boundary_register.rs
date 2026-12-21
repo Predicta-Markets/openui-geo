@@ -270,10 +270,10 @@ struct WorkDir(PathBuf);
 
 impl WorkDir {
     fn new() -> Result<Self, RegistryError> {
-        let dir = std::env::temp_dir().join(format!("geo-backfill-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            RegistryError::Store(format!("cannot create {}: {e}", dir.display()))
-        })?;
+        let dir =
+            std::env::temp_dir().join(format!("geo-backfill-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| RegistryError::Store(format!("cannot create {}: {e}", dir.display())))?;
         Ok(Self(dir))
     }
 }
@@ -397,11 +397,10 @@ pub async fn backfill_all(
     store: &dyn FileStore,
     cfg: &RegisterConfig,
 ) -> Result<Vec<(String, Outcome)>, RegistryError> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM boundaries WHERE geometry_location IS NULL ORDER BY id",
-    )
-    .fetch_all(pool)
-    .await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM boundaries WHERE geometry_location IS NULL ORDER BY id")
+            .fetch_all(pool)
+            .await?;
     let mut report = Vec::with_capacity(ids.len());
     for id in ids {
         let outcome = backfill_geometry(pool, store, cfg, &id).await;

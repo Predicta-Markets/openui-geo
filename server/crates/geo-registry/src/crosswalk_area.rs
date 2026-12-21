@@ -51,13 +51,10 @@ pub async fn fetch_tiles(
 ) -> Result<PathBuf, RegistryError> {
     if location.contains("://") {
         // A missing tiles object is a store problem here, not a missing boundary: keep it 503.
-        store
-            .fetch(location, dest)
-            .await
-            .map_err(|e| match e {
-                RegistryError::NotFound(m) => RegistryError::Unavailable(m),
-                other => other,
-            })?;
+        store.fetch(location, dest).await.map_err(|e| match e {
+            RegistryError::NotFound(m) => RegistryError::Unavailable(m),
+            other => other,
+        })?;
         Ok(dest.to_path_buf())
     } else {
         Ok(PathBuf::from(location))

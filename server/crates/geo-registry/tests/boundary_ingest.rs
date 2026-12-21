@@ -776,7 +776,11 @@ async fn register_legacy(db: &TestDb, store: &dyn FileStore, cfg: &RegisterConfi
     )
     .await
     .unwrap();
-    let old = PathBuf::from(b.spec.geometry_location.expect("registration records a copy"));
+    let old = PathBuf::from(
+        b.spec
+            .geometry_location
+            .expect("registration records a copy"),
+    );
     sqlx::query("UPDATE boundaries SET geometry_location = NULL WHERE id = $1")
         .bind(id)
         .execute(&db.pool)
@@ -815,11 +819,19 @@ async fn a_boundary_registered_before_the_copy_gets_a_joinable_one() {
     assert_eq!(report, vec![(id.clone(), Outcome::Filled)]);
 
     let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
-    let copy = PathBuf::from(b.spec.geometry_location.clone().expect("the copy is recorded"));
+    let copy = PathBuf::from(
+        b.spec
+            .geometry_location
+            .clone()
+            .expect("the copy is recorded"),
+    );
     assert!(copy.is_absolute() && copy.exists(), "{copy:?}");
     assert_eq!(feature_count(&copy), b.dataset.row_count.unwrap());
     let (text, mut codes) = ogr_codes(&copy);
-    assert!(text.contains("code: String"), "code must be a string column:\n{text}");
+    assert!(
+        text.contains("code: String"),
+        "code must be a string column:\n{text}"
+    );
     assert!(text.contains("Geometry Column = geometry"), "{text}");
     let mut expected = boundary::codes_of(&db.pool, &id).await.unwrap();
     expected.sort();
@@ -839,8 +851,16 @@ async fn a_second_backfill_finds_nothing_to_do() {
     let before = geometry_files_for(&cfg.geometry_dir, &id);
     assert_eq!(before.len(), 1);
 
-    assert!(backfill_all(&db.pool, &store, &cfg).await.unwrap().is_empty());
-    assert_eq!(backfill_geometry(&db.pool, &store, &cfg, &id).await, Outcome::AlreadyHad);
+    assert!(
+        backfill_all(&db.pool, &store, &cfg)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::AlreadyHad
+    );
     assert_eq!(geometry_files_for(&cfg.geometry_dir, &id), before);
     db.drop().await;
 }
@@ -858,7 +878,10 @@ async fn a_boundary_without_a_zones_file_is_reported_and_stays_unjoinable() {
         .await
         .unwrap();
 
-    assert_eq!(backfill_geometry(&db.pool, &store, &cfg, &id).await, Outcome::NoZones);
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::NoZones
+    );
     let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
     assert!(b.spec.geometry_location.is_none());
     assert!(geometry_files_for(&cfg.geometry_dir, &id).is_empty());
@@ -872,13 +895,18 @@ async fn a_location_that_is_not_pmtiles_has_no_zones_file_to_read() {
     let cfg = reg_config(&db, Duration::from_secs(300));
     let id = format!("bnd_ke_{}_adm3_2022", unique());
     register_legacy(&db, &store, &cfg, &id).await;
-    sqlx::query("UPDATE datasets SET location = 's3://openui-geo/not-tiles.geoparquet' WHERE id = $1")
-        .bind(&id)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE datasets SET location = 's3://openui-geo/not-tiles.geoparquet' WHERE id = $1",
+    )
+    .bind(&id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
 
-    assert_eq!(backfill_geometry(&db.pool, &store, &cfg, &id).await, Outcome::NoZones);
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::NoZones
+    );
     db.drop().await;
 }
 
@@ -891,7 +919,12 @@ async fn a_zones_file_that_is_not_geoparquet_fails_and_changes_nothing() {
     register_legacy(&db, &store, &cfg, &id).await;
     let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
     let zones = zones_location(&b.dataset.location).unwrap();
-    let key = zones.strip_prefix("s3://").unwrap().split_once('/').unwrap().1;
+    let key = zones
+        .strip_prefix("s3://")
+        .unwrap()
+        .split_once('/')
+        .unwrap()
+        .1;
     let junk = tempfile::tempdir().unwrap();
     let junk_file = junk.path().join("junk.parquet");
     std::fs::write(&junk_file, b"not a parquet file").unwrap();
@@ -970,10 +1003,19 @@ async fn a_copy_recorded_during_the_backfill_is_kept_and_the_new_file_removed() 
         path: "/elsewhere/recorded-first.parquet".into(),
     };
 
-    assert_eq!(backfill_geometry(&db.pool, &racing, &cfg, &id).await, Outcome::AlreadyHad);
+    assert_eq!(
+        backfill_geometry(&db.pool, &racing, &cfg, &id).await,
+        Outcome::AlreadyHad
+    );
     let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
-    assert_eq!(b.spec.geometry_location.as_deref(), Some("/elsewhere/recorded-first.parquet"));
-    assert!(geometry_files_for(&cfg.geometry_dir, &id).is_empty(), "the new file must be removed");
+    assert_eq!(
+        b.spec.geometry_location.as_deref(),
+        Some("/elsewhere/recorded-first.parquet")
+    );
+    assert!(
+        geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
+        "the new file must be removed"
+    );
     db.drop().await;
 }
 
@@ -990,8 +1032,14 @@ async fn a_boundary_deleted_during_the_backfill_leaves_no_file_or_row() {
         id: id.clone(),
     };
 
-    assert_eq!(backfill_geometry(&db.pool, &deleting, &cfg, &id).await, Outcome::Gone);
-    assert!(geometry_files_for(&cfg.geometry_dir, &id).is_empty(), "the new file must be removed");
+    assert_eq!(
+        backfill_geometry(&db.pool, &deleting, &cfg, &id).await,
+        Outcome::Gone
+    );
+    assert!(
+        geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
+        "the new file must be removed"
+    );
     assert!(boundary::get(&db.pool, &id).await.unwrap().is_none());
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM datasets WHERE id = $1")
         .bind(&id)
