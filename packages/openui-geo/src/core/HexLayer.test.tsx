@@ -65,6 +65,9 @@ afterEach(() => {
 });
 
 
+// The provider also reads /v1/version once per endpoint; these tests count the data calls only.
+const dataCalls = (f: { mock: { calls: unknown[][] } }) =>
+  f.mock.calls.filter((c) => !String(c[0]).endsWith("/v1/version"));
 /** Mount a map with one PointLayer. Returns the host and a root to unmount. */
 async function mount(node: ReturnType<typeof createElement>, fetchImpl: typeof fetch) {
   const host = document.createElement("div");
@@ -129,8 +132,8 @@ describe("HexLayer", () => {
     const f = vi.fn(async () => aggregatedResponse(8));
     await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample" }), f as never);
     await vi.waitFor(() => expect(layer()?.props.data.length).toBeGreaterThan(0));
-    expect(f).toHaveBeenCalledTimes(1);
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(dataCalls(f)).toHaveLength(1);
+    const [url, init] = dataCalls(f)[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://geo.test/v1/query");
     const body = JSON.parse(init.body as string);
     expect(body.sql).toContain("GROUP BY 1");
@@ -156,7 +159,7 @@ describe("HexLayer", () => {
     const f = vi.fn(async () => new Response(bytes.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/vnd.apache.arrow.stream" } }));
     await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample", metric: "registrations", aggregation: "sum" }), f as never);
     await vi.waitFor(() => expect(layer()?.props.data.length).toBe(expected.size));
-    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    const body = JSON.parse((dataCalls(f)[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.sql).toContain('CAST(sum("registrations") AS DOUBLE) AS value');
     const drawn = layer()!.props.data as unknown as { h3: string; value: number }[];
     expect(drawn.every((c) => c.value === expected.get(c.h3)! * 1.5)).toBe(true);
@@ -179,7 +182,7 @@ describe("HexLayer", () => {
     const f = vi.fn(async () => aggregatedResponse(8));
     const { host } = await mount(createElement(HexLayer, { id: "h", dataset: "ds_stages_sample", resolution: 11 }), f as never);
     await vi.waitFor(() => expect(host.textContent).toContain("resolution must be a whole number from 4 to 10"));
-    expect(f).not.toHaveBeenCalled();
+    expect(dataCalls(f)).toHaveLength(0);
   });
 
   it("reads only the h3 and value columns and rejects a result without them", () => {
