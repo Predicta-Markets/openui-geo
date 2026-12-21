@@ -74,16 +74,28 @@ fn serve(bytes: &[u8], method: &Method, headers: &HeaderMap) -> Response {
 /// A local HTTP server: `/wards.pmtiles` is the fixture, `/redirect.pmtiles` redirects to it.
 /// Returns the base URL, `http://127.0.0.1:<port>`.
 async fn fixture_server() -> String {
+    fixture_server_counted().await.0
+}
+
+/// As `fixture_server`, and also counts every request that reaches `/wards.pmtiles`, the redirect
+/// target. A redirect that was not followed leaves the count at 0.
+async fn fixture_server_counted() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     let bytes = std::sync::Arc::new(std::fs::read(fixture_path()).unwrap());
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let target = format!("{base}/wards.pmtiles");
+    let counter = hits.clone();
     let app = axum::Router::new()
         .route(
             "/wards.pmtiles",
             any(move |method: Method, headers: HeaderMap| {
                 let bytes = bytes.clone();
-                async move { serve(&bytes, &method, &headers) }
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    serve(&bytes, &method, &headers)
+                }
             }),
         )
         .route(
@@ -100,7 +112,7 @@ async fn fixture_server() -> String {
             }),
         );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    base
+    (base, hits)
 }
 
 fn pmtiles(id: &str, location: &str) -> NewDataset {
@@ -212,9 +224,10 @@ async fn a_host_on_the_private_sources_list_opens_and_serves_tiles() {
 
 #[tokio::test]
 async fn redirects_are_not_followed_for_pmtiles_sources() {
-    let base = fixture_server().await;
+    let (base, target_hits) = fixture_server_counted().await;
     // The fixture is listed, so the redirect would reach an allowed host. It must still not be
-    // followed: the source answers with a redirect, which is an error.
+    // followed: the source answers with a redirect, which is an error, and the target is never
+    // requested.
     let (db, app) = app_with(&base, true).await;
     let (res, _) = send(
         &app,
@@ -222,6 +235,11 @@ async fn redirects_are_not_followed_for_pmtiles_sources() {
     )
     .await;
     assert_ne!(res.status(), StatusCode::OK);
+    assert_eq!(
+        target_hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the redirect target was requested"
+    );
     db.drop_db().await;
 }
 
