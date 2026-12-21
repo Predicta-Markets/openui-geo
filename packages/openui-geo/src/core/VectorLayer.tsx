@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
 import type { BoundaryEntry, DatasetRecord, Row } from "./api-types";
-import { useBoundaries, useDataset, useLevelRows, useProjectionPeriods, useTileJson, type LevelRowsInput } from "./hooks";
+import { useBoundaries, useDataset, useLevelRows, useProjectionPeriods, useTileJson, type AsyncState, type LevelRowsInput } from "./hooks";
 import {
   colorByCodeExpression,
   levelIndexAt,
   opacityExpression,
   planLevels,
+  planSingleLevel,
   rowPasses,
   type LevelInfo,
   type LevelPlan,
@@ -165,18 +166,45 @@ export function buildVectorBundle(
 }
 
 /**
- * A VectorLayer. Without `levels` it draws one dataset from its tiles. With `levels` it draws each
- * boundary of the chain and switches between them by zoom (see LevelsVectorLayer).
+ * A VectorLayer. With `levels` it draws each boundary of the chain and switches between them by zoom
+ * (see LevelsVectorLayer). Without `levels` it draws one dataset from its tiles, except a keyed table
+ * (a spatial-join output, OUG-43): that is drawn on its boundary's tiles as one level.
  */
 export function VectorLayer(callerProps: VectorLayerProps) {
   if (callerProps.levels !== undefined) return <LevelsVectorLayer {...callerProps} levels={callerProps.levels} />;
-  return <DatasetVectorLayer {...callerProps} />;
+  return <InferredVectorLayer {...callerProps} />;
 }
 
-function DatasetVectorLayer(callerProps: VectorLayerProps) {
-  const map = useGeoMap();
+/** The boundary a keyed table is joined to, or undefined for any other dataset. */
+export function keyedTableBoundary(dataset: DatasetRecord | undefined): string | undefined {
+  if (dataset?.kind !== "table") return undefined;
+  const boundary = (dataset.geometry_ref as { boundary?: unknown } | null | undefined)?.boundary;
+  return typeof boundary === "string" ? boundary : undefined;
+}
+
+/**
+ * Chooses how a VectorLayer without `levels` is drawn. The dataset is read first and handed to
+ * DatasetVectorLayer, which stays mounted from the first render (so the layer keeps its place in the
+ * stack from the start). A keyed table switches to one level on its boundary's tiles: the join
+ * output has no tiles of its own, so DatasetVectorLayer never asks for them (see the tile gate there).
+ */
+function InferredVectorLayer(callerProps: VectorLayerProps) {
   const dataset = useDataset(callerProps.dataset);
-  const tiles = useTileJson(callerProps.dataset);
+  const boundary = keyedTableBoundary(dataset.data);
+  if (boundary !== undefined) {
+    return <LevelsVectorLayer {...callerProps} levels={[boundary]} singleLevel />;
+  }
+  return <DatasetVectorLayer {...callerProps} record={dataset} />;
+}
+
+/**
+ * `record` is the dataset as InferredVectorLayer read it. Its TileJSON is asked for only once the
+ * dataset is known and is not a keyed table, so no tile request is made while the kind is unknown.
+ */
+function DatasetVectorLayer(callerProps: VectorLayerProps & { record: AsyncState<DatasetRecord> }) {
+  const map = useGeoMap();
+  const { record: dataset } = callerProps;
+  const tiles = useTileJson(dataset.status === "success" ? callerProps.dataset : null);
   const period = usePeriod(callerProps.dataset);
   // Projected styling follows `is_projected` for the period shown. The periods query only feeds
   // styling: the tiles still draw if it fails, and then the dataset kind decides (see projected.ts).
@@ -348,7 +376,12 @@ export function tooltip(name: unknown, value: unknown, scale: Scale, projected =
  * host can read, the dataset is keyed to the finest level, and the chain is valid (see planLevels).
  * Throws GeoError `invalid_props` otherwise.
  */
-export function planLevelsFor(p: VectorLayerProps, catalog: readonly BoundaryEntry[], dataset: DatasetRecord): LevelPlan[] {
+export function planLevelsFor(
+  p: VectorLayerProps,
+  catalog: readonly BoundaryEntry[],
+  dataset: DatasetRecord,
+  singleLevel = false,
+): LevelPlan[] {
   const ids = p.levels ?? [];
   if (p.extraFilter) {
     throw new GeoError("invalid_props", "A scenario or period filter cannot be combined with levels yet. Use one or the other.");
@@ -378,7 +411,7 @@ export function planLevelsFor(p: VectorLayerProps, catalog: readonly BoundaryEnt
       `The dataset is keyed to ${typeof keyed === "string" ? keyed : "no boundary"}, not to the finest level ${finest}.`,
     );
   }
-  return planLevels(infos);
+  return singleLevel ? [planSingleLevel(infos[0]!)] : planLevels(infos);
 }
 
 /**
@@ -458,7 +491,11 @@ export function levelValues(p: VectorLayerProps, plans: readonly LevelPlan[], ro
   });
 }
 
-function LevelsVectorLayer(callerProps: VectorLayerProps & { levels: string[] }) {
+/**
+ * `singleLevel` is set only by the inferred path (a keyed table): one level, drawn at full opacity,
+ * with no level title or roll-up in its legend meta. Explicit `levels` always take 2 to 4 levels.
+ */
+function LevelsVectorLayer(callerProps: VectorLayerProps & { levels: string[]; singleLevel?: boolean }) {
   const map = useGeoMap();
   const ids = callerProps.levels;
   const dataset = useDataset(callerProps.dataset);
@@ -471,7 +508,7 @@ function LevelsVectorLayer(callerProps: VectorLayerProps & { levels: string[] })
   let problem: GeoError | undefined;
   if (catalog.data && dataset.data) {
     try {
-      plans = planLevelsFor(callerProps, catalog.data, dataset.data);
+      plans = planLevelsFor(callerProps, catalog.data, dataset.data, callerProps.singleLevel);
     } catch (e) {
       problem = e instanceof GeoError ? e : new GeoError("invalid_props", String(e));
     }
@@ -543,8 +580,8 @@ function LevelsVectorLayer(callerProps: VectorLayerProps & { levels: string[] })
         colorBy: callerProps.colorBy,
         scale: bundle.scale,
         projected: false,
-        levelTitle: current.title,
-        rolledUp: current.coarse,
+        // A single level keeps the layer's own title in the legend (MapLegend shows `title` without these).
+        ...(callerProps.singleLevel ? {} : { levelTitle: current.title, rolledUp: current.coarse }),
       }
     : undefined;
 
