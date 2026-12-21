@@ -70,6 +70,21 @@ export function pairSwitchZoom(coarse: LevelInfo, fine: LevelInfo): number {
 }
 
 /**
+ * The plan of a single level, for a keyed table drawn on its own boundary (OUG-43). No switch and
+ * no cross-fade: the layer is drawn over the level's own zoom window, at full opacity.
+ */
+export function planSingleLevel(info: LevelInfo): LevelPlan {
+  return {
+    ...info,
+    coarse: false,
+    fadeIn: undefined,
+    fadeOut: undefined,
+    minzoom: info.minZoom,
+    maxzoom: undefined,
+  };
+}
+
+/**
  * Orders the levels coarse to fine and plans their switches and windows. `levels` must be a parent
  * chain of 2 to 4 boundaries of one vintage, given coarsest first. Throws GeoError `invalid_props`
  * for anything else, including a switch whose cross-fade would pass the fine level's max zoom.
@@ -129,15 +144,20 @@ export function opacityStops(plan: LevelPlan): [number, number][] {
 /**
  * The opacity of one level as a MapLibre expression over zoom. The stops are strictly ascending:
  * a level's fade-in ends before its fade-out starts, because each switch is at least 1 above the last.
+ * A level with no stops (a single level, see planSingleLevel) has a constant opacity: MapLibre rejects
+ * an `interpolate` with no stops, so the number is returned instead.
  */
-export function opacityExpression(plan: LevelPlan): unknown[] {
-  return ["interpolate", ["linear"], ["zoom"], ...opacityStops(plan).flat()];
+export function opacityExpression(plan: LevelPlan): unknown {
+  const stops = opacityStops(plan);
+  if (stops.length === 0) return BASE_OPACITY;
+  return ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 }
 
 /** The opacity of one level at a zoom, as the expression gives it. Zero outside the layer window. */
 export function opacityAt(plan: LevelPlan, zoom: number): number {
   if (zoom < plan.minzoom || (plan.maxzoom !== undefined && zoom >= plan.maxzoom)) return 0;
   const stops = opacityStops(plan);
+  if (stops.length === 0) return BASE_OPACITY;
   if (zoom <= stops[0]![0]) return stops[0]![1];
   for (let i = 1; i < stops.length; i++) {
     const [z1, o1] = stops[i]!;

@@ -49,6 +49,8 @@ host's data into codes:
 - **Assigning points to areas.** `POST /v1/geographies/spatial-join` takes a points dataset (a file in EPSG:4326)
   and a target boundary, and counts the points in each area, with optional aggregates. The result is a table
   dataset keyed by the boundary's code, and it expires after `GEO_QUERY_DERIVED_TTL_DAYS` (7 days by default).
+  The table can be passed straight to `VectorLayer` as its `dataset`, with the count column as `colorBy`: the
+  areas of the boundary are drawn and coloured by the counts, with no tiles of the table itself.
 
 A model reaches the same routes through the tools in [LLM surface](llm-surface.md#tools). Its `spatial_join` tool
 is the same join as `POST /v1/geographies/spatial-join`.

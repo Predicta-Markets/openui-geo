@@ -10,6 +10,7 @@ import {
   opacityExpression,
   pairSwitchZoom,
   planLevels,
+  planSingleLevel,
   rowPasses,
   type LevelInfo,
   type LevelPlan,
@@ -207,5 +208,32 @@ describe("rowPasses", () => {
     expect(rowPasses({ column: "name", op: "in", value: ["A", "B"] }, { name: "B" })).toBe(true);
     expect(rowPasses({ column: "name", op: "ne", value: "A" }, { name: "A" })).toBe(false);
     expect(rowPasses({ column: "pop", op: "lt", value: 10 }, { pop: null })).toBe(false);
+  });
+});
+
+describe("a single level (the inferred path for a keyed table, OUG-43)", () => {
+  const one = planSingleLevel(WARDS_FROM_8);
+
+  it("planLevels still takes 2 to 4 levels, so a single level is refused there", () => {
+    expect(() => planLevels([WARDS_FROM_8])).toThrow(/2 to 4/);
+  });
+
+  it("the plan has its own window and no switches: minzoom is the catalog min, no maxzoom, not coarse", () => {
+    expect(one).toMatchObject({ minzoom: 8, coarse: false, fadeIn: undefined, fadeOut: undefined });
+    expect(one.maxzoom).toBeUndefined();
+  });
+
+  it("the opacity is a constant number, never an empty interpolate, and is full at zoom 0, 10 and 20 inside its window", () => {
+    expect(opacityExpression(one)).toBe(BASE_OPACITY);
+    for (const zoom of [8, 10, 20]) {
+      expect(opacityAt(one, zoom)).toBe(BASE_OPACITY);
+    }
+    expect(opacityAt(one, 0)).toBe(0);
+  });
+
+  it("the level index is 0 for one plan at any zoom", () => {
+    for (const zoom of [0, 10, 20]) {
+      expect(levelIndexAt([one], zoom)).toBe(0);
+    }
   });
 });
