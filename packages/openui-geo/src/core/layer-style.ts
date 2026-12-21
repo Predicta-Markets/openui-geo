@@ -37,11 +37,35 @@ export function opacityProperty(type: string): "fill-opacity" | "line-opacity" |
   return undefined;
 }
 
+/** A base opacity: a number, or a MapLibre expression (a levels layer's cross-fade over zoom). */
+export type OpacityValue = number | unknown[];
+
 /** The base opacity a layer was built with (fill 0.8 in VectorLayer, lines 1 by default). */
-export function baseOpacity(layer: maplibregl.LayerSpecification): number {
+export function baseOpacity(layer: maplibregl.LayerSpecification): OpacityValue {
   const prop = opacityProperty(layer.type);
   const value = prop ? (layer.paint as Record<string, unknown> | undefined)?.[prop] : undefined;
-  return typeof value === "number" ? value : 1;
+  if (typeof value === "number") return value;
+  if (Array.isArray(value)) return value;
+  return 1;
+}
+
+/**
+ * The base opacity scaled by the shared opacity. An expression is multiplied, so a cross-fade keeps
+ * its shape: `["*", expression, factor]`.
+ */
+export function scaledOpacity(base: OpacityValue, factor: number): OpacityValue {
+  if (typeof base === "number") return base * factor;
+  return factor === 1 ? base : ["*", base, factor];
+}
+
+/**
+ * A zoom bound of a layer: its own window (a levels layer's switch zooms) intersected with the
+ * shared state's. Where the layer has no window of its own, the state's bound is used as before.
+ */
+export function effectiveZoom(own: number | undefined, state: number | undefined, pick: "min" | "max"): number | undefined {
+  if (own === undefined) return state;
+  if (state === undefined) return own;
+  return pick === "min" ? Math.max(own, state) : Math.min(own, state);
 }
 
 /**
@@ -54,11 +78,17 @@ export function styleLayers(layers: readonly maplibregl.LayerSpecification[], st
     return {
       ...layer,
       layout: { ...(layer.layout ?? {}), visibility: state.visible ? "visible" : "none" },
-      ...(state.minZoom !== undefined ? { minzoom: state.minZoom } : {}),
-      ...(state.maxZoom !== undefined ? { maxzoom: state.maxZoom } : {}),
-      ...(prop ? { paint: { ...layer.paint, [prop]: baseOpacity(layer) * state.opacity } } : {}),
+      ...zoomWindow(layer.minzoom, layer.maxzoom, state),
+      ...(prop ? { paint: { ...layer.paint, [prop]: scaledOpacity(baseOpacity(layer), state.opacity) } } : {}),
     } as maplibregl.LayerSpecification;
   });
+}
+
+/** The zoom bounds a layer's spec gets from the shared state, keeping its own window where it has one. */
+function zoomWindow(own: number | undefined, ownMax: number | undefined, state: LayerState): { minzoom?: number; maxzoom?: number } {
+  const minzoom = effectiveZoom(own, state.minZoom, "min");
+  const maxzoom = effectiveZoom(ownMax, state.maxZoom, "max");
+  return { ...(minzoom !== undefined ? { minzoom } : {}), ...(maxzoom !== undefined ? { maxzoom } : {}) };
 }
 
 /** Whether two states draw the same way. */
@@ -81,18 +111,28 @@ export function zoomInRange(zoom: number, state: LayerState): boolean {
 export interface DrawnLayer {
   id: string;
   prop: "fill-opacity" | "line-opacity" | "raster-opacity" | undefined;
-  base: number;
+  base: OpacityValue;
+  /** The layer's own zoom window, if its spec has one (a levels layer does). */
+  minzoom?: number;
+  maxzoom?: number;
 }
 
 export function drawnLayers(layers: readonly maplibregl.LayerSpecification[]): DrawnLayer[] {
-  return layers.map((l) => ({ id: l.id, prop: opacityProperty(l.type), base: baseOpacity(l) }));
+  return layers.map((l) => ({
+    id: l.id,
+    prop: opacityProperty(l.type),
+    base: baseOpacity(l),
+    minzoom: l.minzoom,
+    maxzoom: l.maxzoom,
+  }));
 }
 
 /** Applies a state to layers already on the map, with setters only (no rebuild). */
 export function restyle(map: maplibregl.Map, layers: readonly DrawnLayer[], state: LayerState): void {
   for (const l of layers) {
     map.setLayoutProperty(l.id, "visibility", state.visible ? "visible" : "none");
-    if (l.prop) map.setPaintProperty(l.id, l.prop, l.base * state.opacity);
-    map.setLayerZoomRange(l.id, state.minZoom ?? 0, state.maxZoom ?? 24);
+    if (l.prop) map.setPaintProperty(l.id, l.prop, scaledOpacity(l.base, state.opacity) as maplibregl.DataDrivenPropertyValueSpecification<number>);
+    const window = zoomWindow(l.minzoom, l.maxzoom, state);
+    map.setLayerZoomRange(l.id, window.minzoom ?? 0, window.maxzoom ?? 24);
   }
 }

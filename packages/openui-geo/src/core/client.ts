@@ -3,12 +3,15 @@ import type {
   BriefDetail,
   CodeList,
   DatasetBrief,
+  BoundaryList,
   DatasetRecord,
   MatchAction,
   MatchView,
   QueryOptions,
   QueryResult,
   Row,
+  RollupRequest,
+  RollupResult,
   RowsOptions,
   VersionInfo,
 } from "./api-types";
@@ -49,6 +52,13 @@ export interface GeoClient {
   patchMatch(joinId: string, action: MatchAction): Promise<MatchView>;
   /** The server's version and the contract version it embeds (`GET /v1/version`). */
   getVersion(): Promise<VersionInfo>;
+  /** The boundary catalog this key can see, with zoom windows, code and name fields and parents. */
+  listBoundaries(): Promise<BoundaryList>;
+  /**
+   * Sums a dataset's counts from a finer boundary up to `boundaryId` by parent links (OUG-32). The
+   * result is a new derived dataset; it is not cached, so the caller keys the call on its inputs.
+   */
+  rollup(boundaryId: string, body: RollupRequest): Promise<RollupResult>;
   /** Codes of a boundary whose code or name contains `q`, for the picker. */
   searchCodes(boundaryId: string, q: string, limit?: number): Promise<CodeList>;
   clearCache(): void;
@@ -121,7 +131,8 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
           return Promise.reject(new GeoError("query_rejected", `"${d}" is not a dataset ID`));
         }
       }
-      return cache.get("rows", `${queryKey(sql, datasets)}\nformat=json\n${o.limit ?? ""}`, async () => {
+      const materialize = o.materialize === undefined ? "" : `\nmaterialize=${o.materialize}`;
+      return cache.get("rows", `${queryKey(sql, datasets)}\nformat=json\n${o.limit ?? ""}${materialize}`, async () => {
         const res = await request(
           "/v1/query",
           {
@@ -132,6 +143,7 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
               datasets,
               format: "json",
               ...(o.limit ? { limit: o.limit } : {}),
+              ...(o.materialize === undefined ? {} : { materialize: o.materialize }),
             }),
             signal: o.signal,
           },
@@ -168,6 +180,15 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(action),
+        }),
+      ),
+    listBoundaries: async () => json<BoundaryList>(await request("/v1/boundaries")),
+    rollup: async (boundaryId, body) =>
+      json<RollupResult>(
+        await request(`/v1/boundaries/${encodeURIComponent(boundaryId)}/rollup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
         }),
       ),
     searchCodes: async (boundaryId, q, limit = 20) => {

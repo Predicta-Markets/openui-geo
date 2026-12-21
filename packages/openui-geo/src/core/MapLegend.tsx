@@ -21,6 +21,10 @@ export interface LegendMeta extends LayerProjectedMeta {
   scale: Scale;
   /** Reserved for the "No data" row; a layer sets it only when it has areas without a value. */
   hasNoData?: boolean;
+  /** A levels layer: the title of the level on show ("Wards", "Counties"), in place of `title`. */
+  levelTitle?: string;
+  /** A levels layer: true when the level on show is a roll-up of the finest dataset. */
+  rolledUp?: boolean;
 }
 
 /** The card width in pixels. */
@@ -91,6 +95,7 @@ export function useWideRangeKey(): UncertaintyMeta | undefined {
 const titleRow: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" };
 const swatchRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6 };
 const swatch: CSSProperties = { width: 12, height: 12, borderRadius: 2, flex: "none" };
+const rolledUpTag: CSSProperties = { fontSize: 11, color: "#374151", border: "1px solid #d1d5db", borderRadius: 4, padding: "1px 6px" };
 
 export function MapLegend({ title, layer, units }: MapLegendProps) {
   const stack = useGeoMapLayers();
@@ -112,7 +117,8 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
   return (
     <div role="region" aria-label={title} style={frame}>
       <div style={titleRow}>
-        <span style={{ fontWeight: 600 }}>{title}</span>
+        <span style={{ fontWeight: 600 }}>{meta.kind === "vector" && meta.levelTitle ? meta.levelTitle : title}</span>
+        {meta.kind === "vector" && meta.rolledUp && <span style={rolledUpTag}>Rolled up</span>}
         {meta.kind === "vector" && meta.projected && <ProjectedTag />}
       </div>
       {meta.kind === "raster" ? (

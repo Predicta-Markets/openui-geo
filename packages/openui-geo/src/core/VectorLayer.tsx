@@ -1,10 +1,20 @@
 // VectorLayer: colours a vector dataset by a column, drawn from geo-server's vector tiles.
 // The props arrive here already checked by the OpenUI schema; this file checks them again against
 // the tiles. The dataset is an ID (rule 1): this file never sees coordinates.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { GeoError } from "./errors";
-import { useDataset, useProjectionPeriods, useTileJson } from "./hooks";
+import type { BoundaryEntry, DatasetRecord, Row } from "./api-types";
+import { useBoundaries, useDataset, useLevelRows, useProjectionPeriods, useTileJson, type LevelRowsInput } from "./hooks";
+import {
+  colorByCodeExpression,
+  levelIndexAt,
+  opacityExpression,
+  planLevels,
+  rowPasses,
+  type LevelInfo,
+  type LevelPlan,
+} from "./levels";
 import { filterExpression, highlightFilter, NO_MATCH, withPeriod, type PeriodSelection, type VectorFilter } from "./filter";
 import { useGeoMap, usePeriod, useRegisterLayer, useReportLayerStatus, useScenario, type LayerOptions, type LayerStatus } from "./layer-registry";
 import {
@@ -43,6 +53,11 @@ export interface VectorLayerProps extends LayerOptions {
    * with `filter`. Its columns must be in the tiles, or the layer reports `invalid_props`.
    */
   extraFilter?: ScenarioFilter;
+  /**
+   * Boundary IDs, coarse to fine (OUG-32). Zoom switches between them. `dataset` is then the data at
+   * the finest level, keyed to it; each coarser level is a roll-up of it by parent links.
+   */
+  levels?: string[];
 }
 
 /**
@@ -57,6 +72,10 @@ export interface VectorLayerMeta extends LayerProjectedMeta {
   colorBy: string;
   scale: Scale;
   hasNoData?: boolean;
+  /** With `levels`: the title of the level on show now, such as "Wards". MapLegend shows it. */
+  levelTitle?: string;
+  /** With `levels`: true when the level on show is a roll-up of the finest dataset. */
+  rolledUp?: boolean;
 }
 
 /** The MapLibre source and layers for one VectorLayer, and the scale its colours come from. */
@@ -145,7 +164,16 @@ export function buildVectorBundle(
   return { sources: { [p.id]: toSource(tilejson) }, layers, scale };
 }
 
+/**
+ * A VectorLayer. Without `levels` it draws one dataset from its tiles. With `levels` it draws each
+ * boundary of the chain and switches between them by zoom (see LevelsVectorLayer).
+ */
 export function VectorLayer(callerProps: VectorLayerProps) {
+  if (callerProps.levels !== undefined) return <LevelsVectorLayer {...callerProps} levels={callerProps.levels} />;
+  return <DatasetVectorLayer {...callerProps} />;
+}
+
+function DatasetVectorLayer(callerProps: VectorLayerProps) {
   const map = useGeoMap();
   const dataset = useDataset(callerProps.dataset);
   const tiles = useTileJson(callerProps.dataset);
@@ -313,4 +341,287 @@ export function tooltip(name: unknown, value: unknown, scale: Scale, projected =
   root.append(title, row);
   root.setAttribute("aria-label", projectedLabel(`${title.textContent}, ${raw}`, projected));
   return root;
+}
+
+/**
+ * The levels of a layer, checked against the catalog and the dataset: every ID is a boundary the
+ * host can read, the dataset is keyed to the finest level, and the chain is valid (see planLevels).
+ * Throws GeoError `invalid_props` otherwise.
+ */
+export function planLevelsFor(p: VectorLayerProps, catalog: readonly BoundaryEntry[], dataset: DatasetRecord): LevelPlan[] {
+  const ids = p.levels ?? [];
+  if (p.extraFilter) {
+    throw new GeoError("invalid_props", "A scenario or period filter cannot be combined with levels yet. Use one or the other.");
+  }
+  if (dataset.kind === "projection") {
+    throw new GeoError("invalid_props", "Projected data cannot be drawn with levels yet. Draw the projection as one level.");
+  }
+  const infos: LevelInfo[] = ids.map((id) => {
+    const b = catalog.find((c) => c.id === id);
+    if (!b) throw new GeoError("invalid_props", `${id} is not a boundary you can read.`);
+    return {
+      id: b.id,
+      minZoom: b.min_zoom,
+      maxZoom: b.max_zoom,
+      codeField: b.code_field,
+      nameField: b.name_field,
+      title: b.level_title,
+      vintage: b.vintage,
+      parent: b.parent,
+    };
+  });
+  const finest = ids[ids.length - 1];
+  const keyed = (dataset.geometry_ref as { boundary?: unknown } | null | undefined)?.boundary;
+  if (keyed !== finest) {
+    throw new GeoError(
+      "invalid_props",
+      `The dataset is keyed to ${typeof keyed === "string" ? keyed : "no boundary"}, not to the finest level ${finest}.`,
+    );
+  }
+  return planLevels(infos);
+}
+
+/**
+ * The MapLibre source and layers of a levels VectorLayer: one boundary source per level, each with
+ * a fill, an outline and a highlight. A level's opacity is its cross-fade (levels.ts); its colours
+ * come from the rows of that level, joined on its code field. Throws GeoError `invalid_props` when a
+ * level's tiles lack its code column, and `row_limit` when a level has too many areas.
+ */
+export function buildLevelsBundle(
+  p: VectorLayerProps,
+  plans: readonly LevelPlan[],
+  tiles: readonly TileJson[],
+  rows: readonly Row[][],
+): VectorBundle {
+  let scale: Scale;
+  try {
+    scale = scaleFor(p);
+  } catch (e) {
+    throw new GeoError("invalid_props", e instanceof Error ? e.message : String(e));
+  }
+  const values = levelValues(p, plans, rows);
+  const sources: Record<string, TileSourceSpec> = {};
+  const layers: maplibregl.LayerSpecification[] = [];
+  plans.forEach((plan, k) => {
+    const tilejson = tiles[k]!;
+    const info = tileLayerInfo(tilejson);
+    const problem = missingColumn(info, [plan.codeField]);
+    if (problem) throw new GeoError("invalid_props", problem);
+
+    const id = `${p.id}-L${k}`;
+    const opacity = opacityExpression(plan) as maplibregl.ExpressionSpecification;
+    const common = { source: id, "source-layer": info.sourceLayer, minzoom: plan.minzoom, maxzoom: plan.maxzoom };
+    sources[id] = toSource(tilejson);
+    layers.push(
+      {
+        id: `${id}-fill`,
+        type: "fill",
+        ...common,
+        paint: {
+          "fill-color": colorByCodeExpression(plan.codeField, values[k]!, scale) as maplibregl.ExpressionSpecification,
+          "fill-opacity": opacity,
+        },
+      },
+      {
+        id: `${id}-line`,
+        type: "line",
+        ...common,
+        paint: { ...OBSERVED_LINE_PAINT, "line-opacity": opacity },
+      },
+      {
+        id: `${id}-highlight`,
+        type: "line",
+        ...common,
+        filter: NO_MATCH as maplibregl.FilterSpecification,
+        paint: { "line-color": "#111827", "line-width": 2.5, "line-opacity": opacity },
+      },
+    );
+  });
+  return { sources, layers, scale };
+}
+
+/** The per-level values of a levels layer, by code, after the filter (the same map buildLevelsBundle colours by). */
+export function levelValues(p: VectorLayerProps, plans: readonly LevelPlan[], rows: readonly Row[][]): Map<string, unknown>[] {
+  return plans.map((plan, k) => {
+    const values = new Map<string, unknown>();
+    for (const row of rows[k] ?? []) {
+      const code = row[plan.codeField];
+      if (code === undefined || code === null || !rowPasses(p.filter, row)) continue;
+      values.set(String(code), row[p.colorBy]);
+    }
+    return values;
+  });
+}
+
+function LevelsVectorLayer(callerProps: VectorLayerProps & { levels: string[] }) {
+  const map = useGeoMap();
+  const ids = callerProps.levels;
+  const dataset = useDataset(callerProps.dataset);
+  const catalog = useBoundaries();
+  // One TileJSON per level, and none for the dataset: the finest level draws its own boundary tiles
+  // too, because a file dataset has no tiles (rule 1 and the plan's Decisions).
+  const levelTiles = [useTileJson(ids[0]), useTileJson(ids[1]), useTileJson(ids[2]), useTileJson(ids[3])];
+
+  let plans: LevelPlan[] | undefined;
+  let problem: GeoError | undefined;
+  if (catalog.data && dataset.data) {
+    try {
+      plans = planLevelsFor(callerProps, catalog.data, dataset.data);
+    } catch (e) {
+      problem = e instanceof GeoError ? e : new GeoError("invalid_props", String(e));
+    }
+  }
+
+  const finest = ids[ids.length - 1]!;
+  const rowsInput: LevelRowsInput | null =
+    plans && !problem
+      ? {
+          dataset: callerProps.dataset,
+          from: finest,
+          levels: plans.map((p) => ({ id: p.id, codeField: p.codeField, coarse: p.coarse })),
+          column: callerProps.colorBy,
+          filterColumn: callerProps.filter?.column,
+        }
+      : null;
+  const rows = useLevelRows(rowsInput);
+
+  const tileData = levelTiles.slice(0, ids.length).map((t) => t.data);
+  const tilesReady = tileData.every((t): t is TileJson => t !== undefined);
+  const tileError = levelTiles.slice(0, ids.length).find((t) => t.status === "error")?.error;
+
+  // The level on show follows the zoom, on zoomend (see the MapLegend title).
+  const [zoom, setZoom] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!map) return;
+    const read = () => setZoom(map.getZoom());
+    read();
+    map.on("zoomend", read);
+    return () => {
+      map.off("zoomend", read);
+    };
+  }, [map]);
+  const shown = plans ? levelIndexAt(plans, zoom ?? map?.getZoom?.() ?? 0) : 0;
+
+  let bundle: VectorBundle | undefined;
+  if (plans && !problem && tilesReady && rows.data) {
+    try {
+      bundle = buildLevelsBundle(callerProps, plans, tileData as TileJson[], rows.data);
+    } catch (e) {
+      problem = e instanceof GeoError ? e : new GeoError("invalid_props", String(e));
+    }
+  }
+
+  const failed =
+    problem ??
+    (dataset.status === "error" ? dataset.error : catalog.status === "error" ? catalog.error : tileError ?? (rows.status === "error" ? rows.error : undefined));
+  const status: LayerStatus = failed
+    ? {
+        status: "error",
+        component: "VectorLayer",
+        dataset: callerProps.dataset,
+        error: { code: failed.code, message: failed.message, httpStatus: failed.status },
+      }
+    : bundle
+      ? { status: "ready", component: "VectorLayer", dataset: callerProps.dataset }
+      : { status: "loading", component: "VectorLayer", dataset: callerProps.dataset };
+  useReportLayerStatus(callerProps.id, status);
+
+  // The props and the TileJSON URLs decide what is drawn. The rows follow from the props (the
+  // dataset, the levels, the column and the filter column), so they need no key of their own.
+  const version = bundle
+    ? JSON.stringify([callerProps.colorBy, callerProps.scale, callerProps.breaks, callerProps.classes, callerProps.categories, callerProps.filter, ids, tileData.map((t) => t?.tiles)])
+    : "pending";
+  const current = plans?.[shown];
+  const meta: VectorLayerMeta | undefined = bundle && current
+    ? {
+        kind: "vector",
+        colorBy: callerProps.colorBy,
+        scale: bundle.scale,
+        projected: false,
+        levelTitle: current.title,
+        rolledUp: current.coarse,
+      }
+    : undefined;
+
+  const latest = useRef({ bundle, props: callerProps, plans, rows: rows.data, shown });
+  latest.current = { bundle, props: callerProps, plans, rows: rows.data, shown };
+
+  useRegisterLayer({
+    id: callerProps.id,
+    kind: "maplibre",
+    order: callerProps.order,
+    version,
+    meta,
+    style: {
+      visible: callerProps.visible,
+      opacity: callerProps.opacity,
+      minZoom: callerProps.minZoom,
+      maxZoom: callerProps.maxZoom,
+      beforeLabels: callerProps.beforeLabels,
+    },
+    create: () => latest.current.bundle ?? NO_LAYERS,
+  });
+
+  useLevelHover(map, callerProps.id, () => latest.current);
+  return null;
+}
+
+interface LevelsHoverState {
+  bundle: VectorBundle | undefined;
+  props: VectorLayerProps;
+  plans: LevelPlan[] | undefined;
+  rows: Row[][] | undefined;
+  shown: number;
+}
+
+/**
+ * Highlights the hovered area of the level on show, and gives its tooltip: the level's name (or the
+ * level title when the catalog has no name field), and the value from the rows. Hovers of levels
+ * that are faded out are ignored, so one area gets one tooltip.
+ */
+function useLevelHover(map: maplibregl.Map | null, id: string, state: () => LevelsHoverState): void {
+  useEffect(() => {
+    if (!map) return;
+    let popup: maplibregl.Popup | undefined;
+    const levelCount = () => state().plans?.length ?? 0;
+    const highlightIds = (k: number) => `${id}-L${k}-highlight`;
+    const clear = () => {
+      for (let k = 0; k < 4; k++) {
+        const layer = highlightIds(k);
+        if (map.getLayer(layer)) map.setFilter(layer, NO_MATCH as maplibregl.FilterSpecification);
+      }
+      popup?.remove();
+      popup = undefined;
+    };
+    const handlers: [string, (e: maplibregl.MapLayerMouseEvent) => void][] = [];
+    for (let k = 0; k < 4; k++) {
+      const fill = `${id}-L${k}-fill`;
+      const onMove = (e: maplibregl.MapLayerMouseEvent) => {
+        const s = state();
+        const plan = s.plans?.[k];
+        const feature = e.features?.[0];
+        if (!plan || !feature || !s.bundle || s.shown !== k) return;
+        const code = feature.properties?.[plan.codeField];
+        if (code === undefined || code === null) return;
+        for (let j = 0; j < levelCount(); j++) {
+          const layer = highlightIds(j);
+          if (map.getLayer(layer)) {
+            map.setFilter(layer, (j === k ? ["==", ["get", plan.codeField], code] : NO_MATCH) as maplibregl.FilterSpecification);
+          }
+        }
+        const value = levelValues(s.props, s.plans!, s.rows ?? [])[k]?.get(String(code));
+        const name = plan.nameField ? feature.properties?.[plan.nameField] : plan.title;
+        popup ??= new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
+        popup.setLngLat(e.lngLat).setDOMContent(tooltip(name, value, s.bundle.scale, false)).addTo(map);
+      };
+      handlers.push([fill, onMove]);
+      map.on("mousemove", fill, onMove);
+    }
+    for (let k = 0; k < 4; k++) map.on("mouseleave", `${id}-L${k}-fill`, clear);
+    return () => {
+      for (const [fill, fn] of handlers) map.off("mousemove", fill, fn);
+      for (let k = 0; k < 4; k++) map.off("mouseleave", `${id}-L${k}-fill`, clear);
+      clear();
+    };
+  }, [map, id]);
 }

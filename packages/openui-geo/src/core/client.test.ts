@@ -355,3 +355,61 @@ describe("hostile identifiers never reach a request", () => {
     expect(c).toBeDefined();
   });
 });
+
+describe("levels: catalog, roll-up and tile-less rows (OUG-32)", () => {
+  it("reads the boundary catalog with its zoom, field and title entries", async () => {
+    const entry = {
+      id: "bnd_ke_adm3_2022",
+      brief: "bnd_ke_adm3_2022: 12 wards, code=pcode, parent=bnd_ke_adm2_2022",
+      min_zoom: 8,
+      max_zoom: 12,
+      code_field: "pcode",
+      name_field: "ward_name",
+      parent: "bnd_ke_adm2_2022",
+      vintage: "2022",
+      level_title: "Wards",
+    };
+    const f = vi.fn(async () => jsonRes({ boundaries: [entry] }));
+    const c = createGeoClient({ endpoint: "http://x/", fetch: f as never });
+    expect(await c.listBoundaries()).toStrictEqual({ boundaries: [entry] });
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("http://x/v1/boundaries");
+  });
+
+  it("posts a roll-up to the coarse boundary and returns the derived dataset", async () => {
+    const result = {
+      dataset_id: "ds_rolled",
+      row_count: 2,
+      expires_at: "2030-01-01T00:00:00Z",
+      label: "Rolled up",
+      method: "parent_sum",
+      from: "bnd_ke_adm3_2022",
+      to: "bnd_ke_adm2_2022",
+    };
+    const f = vi.fn(async () => jsonRes(result, 201));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    const body = { dataset: "ds_wards", from: "bnd_ke_adm3_2022", columns: ["pop"] };
+    expect(await c.rollup("bnd_ke_adm2_2022", body)).toStrictEqual(result);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/v1/boundaries/bnd_ke_adm2_2022/rollup");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toStrictEqual(body);
+  });
+
+  it("sends materialize false on a rows request, so an over-limit read is refused and writes nothing", async () => {
+    const f = vi.fn(async () => jsonRes({ rows: [{ pcode: "KE047A" }] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.rows("SELECT pcode FROM ds_a", ["ds_a"], { materialize: false });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({ format: "json", materialize: false });
+  });
+
+  it("leaves materialize out of the request when the caller does not set it, and keys the cache on it", async () => {
+    const f = vi.fn(async () => jsonRes({ rows: [] }));
+    const c = createGeoClient({ endpoint: "http://x", fetch: f as never });
+    await c.rows("SELECT pcode FROM ds_a", ["ds_a"]);
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).not.toHaveProperty("materialize");
+    await c.rows("SELECT pcode FROM ds_a", ["ds_a"], { materialize: false });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+});

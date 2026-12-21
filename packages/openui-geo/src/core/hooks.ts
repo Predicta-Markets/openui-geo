@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { DatasetRecord, QueryResult, Row } from "./api-types";
+import type { BoundaryEntry, DatasetRecord, QueryResult, Row } from "./api-types";
 import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
@@ -16,7 +16,8 @@ import {
 import type { PeriodFlag } from "./projected";
 import { useGeoClient } from "./provider";
 import { PERIODS_BRIEF_DETAIL, parsePeriods, type PeriodSet } from "./periods";
-import { datasetRowsSql, queryKey } from "./sql";
+import { datasetRowsSql, queryKey, quoteIdent } from "./sql";
+import type { GeoClient } from "./client";
 import { tileJsonQuery, type RasterTileJsonParams, type TileJson } from "./tilejson";
 
 export type Status = "idle" | "loading" | "success" | "error";
@@ -72,6 +73,60 @@ export function useTileJson(id: string | null | undefined, params?: RasterTileJs
   const client = useGeoClient();
   return useAsync(!!id, `${client.endpoint}|tilejson|${id}|${tileJsonQuery(params)}`, () =>
     client.getTileJson(id as string, params),
+  );
+}
+
+/** The boundary catalog this key can see (`GET /v1/boundaries`), read once per endpoint. */
+export function useBoundaries(): AsyncState<BoundaryEntry[]> {
+  const client = useGeoClient();
+  return useAsync(true, `${client.endpoint}|boundaries`, async () => (await client.listBoundaries()).boundaries);
+}
+
+/** One level of a levels layer: its boundary, its code column, and whether it is a roll-up. */
+export interface LevelRowsLevel {
+  id: string;
+  codeField: string;
+  /** True for every level but the finest: its values come from a roll-up of the finest dataset. */
+  coarse: boolean;
+}
+
+export interface LevelRowsInput {
+  /** The dataset at the finest level. */
+  dataset: string;
+  /** The finest boundary the dataset is keyed to. Every roll-up sums up from it. */
+  from: string;
+  /** Coarse to fine. */
+  levels: LevelRowsLevel[];
+  /** The column coloured by (a count for a roll-up). */
+  column: string;
+  /** The filter's column, if the layer has a filter; read per level so the filter can apply. */
+  filterColumn?: string;
+}
+
+/**
+ * The rows of every level of a levels layer, coarse to fine. A coarse level is first rolled up by
+ * parent links (one POST per coarse level), then read as rows with `materialize: false`, so an
+ * over-limit level is refused instead of written. The whole load is keyed on its input: a re-render
+ * with the same input, or a zoom change, never repeats the roll-ups or the reads.
+ */
+export function useLevelRows(input: LevelRowsInput | null): AsyncState<Row[][]> {
+  const client = useGeoClient();
+  const key = input ? `${client.endpoint}|levelrows|${JSON.stringify(input)}` : "";
+  return useAsync(!!input, key, () => loadLevelRows(client, input!));
+}
+
+async function loadLevelRows(client: GeoClient, input: LevelRowsInput): Promise<Row[][]> {
+  const columns = [...new Set([input.column, ...(input.filterColumn ? [input.filterColumn] : [])])];
+  return Promise.all(
+    input.levels.map(async (level) => {
+      let dataset = input.dataset;
+      if (level.coarse) {
+        const rolled = await client.rollup(level.id, { dataset: input.dataset, from: input.from, columns });
+        dataset = rolled.dataset_id;
+      }
+      const select = [level.codeField, ...columns].map(quoteIdent).join(", ");
+      return client.rows(`SELECT ${select} FROM ${dataset}`, [dataset], { materialize: false });
+    }),
   );
 }
 

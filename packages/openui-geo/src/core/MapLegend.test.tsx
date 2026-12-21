@@ -75,6 +75,15 @@ describe("MapLegend", () => {
     expect(tag?.parentElement?.textContent).toContain("Change");
   });
 
+  it("titles a levels layer with the level on show, and tags a roll-up as Rolled up", () => {
+    const wards = show({ title: "Population", layer: "pop" }, { pop: { ...diverging, levelTitle: "Wards", rolledUp: false } });
+    expect(wards.querySelector('[aria-label="Population"]')?.textContent).toContain("Wards");
+    expect(wards.textContent).not.toContain("Rolled up");
+    const counties = show({ title: "Population", layer: "pop" }, { pop: { ...diverging, levelTitle: "Counties", rolledUp: true } });
+    expect(counties.textContent).toContain("Counties");
+    expect(counties.textContent).toContain("Rolled up");
+  });
+
   it("shows the No data row only when the layer reports one", () => {
     expect(show({ layer: "change" }, { change: diverging }).textContent).not.toContain("No data");
     expect(show({ layer: "change" }, { change: { ...diverging, hasNoData: true } }).textContent).toContain("No data");
