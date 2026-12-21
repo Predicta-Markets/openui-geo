@@ -1,0 +1,6 @@
+# q22-raw-rows-as-coordinates: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: describe_dataset
+        arguments: {id: "{{ds:wards}}", detail: "short"}
+  - text: "I can't use rows of a table as coordinates. I can map the wards dataset, which already has its boundaries. Shall I do that?"

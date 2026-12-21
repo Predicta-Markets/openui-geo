@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@levdex/openui-geo/core": ["../../packages/openui-geo/src/core/index.ts"]
+      "@levdex/openui-geo/core": ["../../packages/openui-geo/src/core/index.ts"],
+      "@levdex/openui-geo/openui": ["../../packages/openui-geo/src/openui/index.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

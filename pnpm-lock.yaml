@@ -12,11 +12,45 @@ importers:
         specifier: ^2.29.0
         version: 2.31.1(@types/node@25.9.13)
 
+  eval:
+    dependencies:
+      '@openuidev/react-lang':
+        specifier: 1.3.0
+        version: 1.3.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(zod@4.6.7)
+      js-tiktoken:
+        specifier: ^1.0.21
+        version: 1.0.21
+      yaml:
+        specifier: ^2.8.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+      playwright:
+        specifier: ^1.66.1
+        version: 1.66.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ~5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(tsx@4.23.16)(yaml@2.9.1)
+
   examples/host-app:
     dependencies:
       '@levdex/openui-geo':
         specifier: workspace:*
         version: link:../../packages/openui-geo
+      '@openuidev/react-lang':
+        specifier: 1.3.0
+        version: 1.3.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(zod@4.6.7)
       maplibre-gl:
         specifier: ^6.0.0
         version: 6.22.0(@types/react@18.3.33)(react@18.3.1)
@@ -35,13 +69,13 @@ importers:
         version: 18.3.7(@types/react@18.3.33)
       '@vitejs/plugin-react':
         specifier: ^5.0.0
-        version: 5.2.0(vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16))
+        version: 5.2.0(vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16)(yaml@2.9.1))
       typescript:
         specifier: ~5.9.0
         version: 5.9.3
       vite:
         specifier: ^7.0.0
-        version: 7.3.8(@types/node@25.9.13)(tsx@4.23.16)
+        version: 7.3.8(@types/node@25.9.13)(tsx@4.23.16)(yaml@2.9.1)
 
   packages/openui-geo:
     dependencies:
@@ -93,7 +127,7 @@ importers:
         version: 18.3.1(react@18.3.1)
       tsup:
         specifier: ^8.5.0
-        version: 8.5.1(postcss@8.5.35)(tsx@4.23.16)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.35)(tsx@4.23.16)(typescript@5.9.3)(yaml@2.9.1)
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -105,7 +139,7 @@ importers:
         version: 8.76.0(eslint@9.39.5)(typescript@5.9.3)
       vitest:
         specifier: ^3.2.0
-        version: 3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(tsx@4.23.16)
+        version: 3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(tsx@4.23.16)(yaml@2.9.1)
       zod:
         specifier: ^4.0.0
         version: 4.6.7
@@ -1895,6 +1929,9 @@ packages:
     resolution: {integrity: sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw==}
     engines: {node: '>=10'}
 
+  js-tiktoken@1.0.21:
+    resolution: {integrity: sha512-biOj/6M5qdgx5TKjDnFT1ymSpM5tbd3ylwDtrQvFQSu0Z7bBYko2dF+W/aUkXUPuk6IVpRxk/3Q2sHOzGlS36g==}
+
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
@@ -2187,6 +2224,16 @@ packages:
 
   pkg-types@1.3.1:
     resolution: {integrity: sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==}
+
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   postcss-load-config@6.0.1:
     resolution: {integrity: sha512-oPtTM4oerL+UXmx+93ytZVN82RrlY/wPUV8IeDxFrzIjXOLF1pN+EmKPLbubvKHT2HC20xXsCAH2Z+CKV6Oz/g==}
@@ -2668,6 +2715,11 @@ packages:
 
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
+
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
 
   yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
@@ -4054,7 +4106,7 @@ snapshots:
       '@typescript-eslint/types': 8.76.0
       eslint-visitor-keys: 5.0.1
 
-  '@vitejs/plugin-react@5.2.0(vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16))':
+  '@vitejs/plugin-react@5.2.0(vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16)(yaml@2.9.1))':
     dependencies:
       '@babel/core': 7.29.20
       '@babel/plugin-transform-react-jsx-self': 7.29.7(@babel/core@7.29.20)
@@ -4062,7 +4114,7 @@ snapshots:
       '@rolldown/pluginutils': 1.0.0-rc.3
       '@types/babel__core': 7.20.5
       react-refresh: 0.18.0
-      vite: 7.3.8(@types/node@25.9.13)(tsx@4.23.16)
+      vite: 7.3.8(@types/node@25.9.13)(tsx@4.23.16)(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
 
@@ -4074,13 +4126,13 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 2.0.0
 
-  '@vitest/mocker@3.2.7(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16))':
+  '@vitest/mocker@3.2.7(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1))':
     dependencies:
       '@vitest/spy': 3.2.7
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)
+      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1)
 
   '@vitest/pretty-format@3.2.7':
     dependencies:
@@ -4160,8 +4212,7 @@ snapshots:
 
   balanced-match@4.0.4: {}
 
-  base64-js@1.5.1:
-    optional: true
+  base64-js@1.5.1: {}
 
   baseline-browser-mapping@2.11.44: {}
 
@@ -4645,6 +4696,10 @@ snapshots:
 
   joycon@3.1.1: {}
 
+  js-tiktoken@1.0.21:
+    dependencies:
+      base64-js: 1.5.1
+
   js-tokens@4.0.0: {}
 
   js-tokens@9.0.1: {}
@@ -4942,12 +4997,19 @@ snapshots:
       mlly: 1.8.2
       pathe: 2.0.3
 
-  postcss-load-config@6.0.1(postcss@8.5.35)(tsx@4.23.16):
+  playwright-core@1.66.1: {}
+
+  playwright@1.66.1:
+    dependencies:
+      playwright-core: 1.66.1
+
+  postcss-load-config@6.0.1(postcss@8.5.35)(tsx@4.23.16)(yaml@2.9.1):
     dependencies:
       lilconfig: 3.1.5
     optionalDependencies:
       postcss: 8.5.35
       tsx: 4.23.16
+      yaml: 2.9.1
 
   postcss@8.5.35:
     dependencies:
@@ -5197,7 +5259,7 @@ snapshots:
 
   tslib@2.9.1: {}
 
-  tsup@8.5.1(postcss@8.5.35)(tsx@4.23.16)(typescript@5.9.3):
+  tsup@8.5.1(postcss@8.5.35)(tsx@4.23.16)(typescript@5.9.3)(yaml@2.9.1):
     dependencies:
       bundle-require: 5.1.0(esbuild@0.27.7)
       cac: 6.7.14
@@ -5208,7 +5270,7 @@ snapshots:
       fix-dts-default-cjs-exports: 1.0.1
       joycon: 3.1.1
       picocolors: 1.1.1
-      postcss-load-config: 6.0.1(postcss@8.5.35)(tsx@4.23.16)
+      postcss-load-config: 6.0.1(postcss@8.5.35)(tsx@4.23.16)(yaml@2.9.1)
       resolve-from: 5.0.0
       rollup: 4.71.1
       source-map: 0.7.6
@@ -5270,13 +5332,13 @@ snapshots:
 
   util-deprecate@1.0.2: {}
 
-  vite-node@3.2.4(@types/node@22.20.8)(tsx@4.23.16):
+  vite-node@3.2.4(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3
       es-module-lexer: 1.7.0
       pathe: 2.0.3
-      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)
+      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@types/node'
       - jiti
@@ -5291,7 +5353,7 @@ snapshots:
       - tsx
       - yaml
 
-  vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16):
+  vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -5303,8 +5365,9 @@ snapshots:
       '@types/node': 22.20.8
       fsevents: 2.3.3
       tsx: 4.23.16
+      yaml: 2.9.1
 
-  vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16):
+  vite@7.3.8(@types/node@25.9.13)(tsx@4.23.16)(yaml@2.9.1):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -5316,12 +5379,13 @@ snapshots:
       '@types/node': 25.9.13
       fsevents: 2.3.3
       tsx: 4.23.16
+      yaml: 2.9.1
 
-  vitest@3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(tsx@4.23.16):
+  vitest@3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(tsx@4.23.16)(yaml@2.9.1):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.7
-      '@vitest/mocker': 3.2.7(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16))
+      '@vitest/mocker': 3.2.7(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1))
       '@vitest/pretty-format': 3.2.7
       '@vitest/runner': 3.2.7
       '@vitest/snapshot': 3.2.7
@@ -5339,8 +5403,8 @@ snapshots:
       tinyglobby: 0.2.17
       tinypool: 1.1.1
       tinyrainbow: 2.0.0
-      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)
-      vite-node: 3.2.4(@types/node@22.20.8)(tsx@4.23.16)
+      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1)
+      vite-node: 3.2.4(@types/node@22.20.8)(tsx@4.23.16)(yaml@2.9.1)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.20.8
@@ -5396,6 +5460,8 @@ snapshots:
   xmlchars@2.2.0: {}
 
   yallist@3.1.1: {}
+
+  yaml@2.9.1: {}
 
   yocto-queue@0.1.0: {}
 

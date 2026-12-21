@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
   - "examples/*"
+  - "eval"
 onlyBuiltDependencies:
   - '@openuidev/lang-core'
   - esbuild

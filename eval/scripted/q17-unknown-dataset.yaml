@@ -1,0 +1,6 @@
+# q17-unknown-dataset: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: list_datasets
+        arguments: {}
+  - text: "There is no dataset called roads_2019. The datasets I can use are wards, counties, stages, rainfall and parcels. Which one should the map show?"
