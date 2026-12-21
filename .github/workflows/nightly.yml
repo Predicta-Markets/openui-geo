@@ -8,9 +8,7 @@ on:
 permissions:
   contents: read
 
-# Every job runs on the organization's self-hosted runners (any Linux x64 one with Docker; no sudo
-# needed). To pick others, set the repository variable CI_RUNS_ON to a JSON list of labels, for
-# example ["self-hosted", "geo"], or ["ubuntu-latest"] to go back to GitHub's runners.
+# Every job runs on GitHub-hosted runners (ubuntu-latest). The repository is public, so they are free.
 
 env:
   GEO_DATABASE_URL: postgres://geo:geo@localhost:5432/geo
@@ -25,7 +23,7 @@ env:
 # A failed job fails the run; GitHub notifies the people watching the workflow.
 jobs:
   ts:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -40,7 +38,7 @@ jobs:
   # boundary ingest, root for the build packages, so the runner needs only Docker. PostGIS and the
   # S3 store (RustFS) are service containers reached by name.
   rust:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
     env:
@@ -130,7 +128,7 @@ jobs:
         run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE"
 
   python:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     env:
       UV_PYTHON: "3.14"
     steps:
@@ -151,7 +149,7 @@ jobs:
   # Advisories fail loudly here, every night: a new advisory on an unchanged dependency is reported
   # on pull requests (ci.yml, audit job) and failed here.
   audit:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2

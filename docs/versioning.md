@@ -60,9 +60,13 @@ Releases are driven by `.github/workflows/release.yml`, which runs on every push
    It pushes `ghcr.io/predicta-markets/geo-server:X.Y.Z` with an SBOM and provenance attached.
 5. **GitHub release.** The release job creates a GitHub release for `vX.Y.Z` with the changelog notes.
 
-The publish job runs on `ubuntu-latest`, not on the self-hosted runners: npm provenance and npm
-trusted publishing do not work there. The image and release jobs run on `vars.CI_RUNS_ON`. The
-reason is also recorded in a comment at the top of `release.yml`.
+Every job in `release.yml` runs on GitHub-hosted `ubuntu-latest` runners: npm provenance and npm
+trusted publishing need them, and the repository is public, so they are free.
+
+**Rebuilding the image for a published version.** If the image or GitHub release job failed or was
+cancelled, run the `release` workflow by hand from `main` (Actions, release, Run workflow) and enter the
+version, for example `0.2.0`. The tag `vX.Y.Z` must already exist. This builds and pushes the image and
+creates the GitHub release. It never publishes to npm.
 
 A pull request that touches the package, the server, the Dockerfile, `scripts/` or `release.yml` runs
 a dry run of the same steps: `pnpm pack` and an amd64 `docker buildx build`, with no push, no cache
@@ -70,12 +74,18 @@ writes and no secrets.
 
 ### Limit: the "Version packages" PR and CI
 
-The "Version packages" PR is opened with `GITHUB_TOKEN`. GitHub does not start workflow runs for
-events made with `GITHUB_TOKEN`, so that PR gets no CI run of its own. Merging it still publishes
-straight away, in parallel with main's CI. Options, for a person to choose:
+The "Version packages" PR is opened with `GITHUB_TOKEN` unless the `RELEASE_PR_TOKEN` secret is
+set. With `GITHUB_TOKEN`, the repository setting "Allow GitHub Actions to create and approve pull
+requests" (Settings, Actions, General, Workflow permissions) must be on, or the release job fails
+with "GitHub Actions is not permitted to create or approve pull requests".
 
-- Pass a GitHub App token or a fine-grained PAT to `changesets/action` (as a secret), so the PR
-  gets CI runs.
+GitHub does not start workflow runs for events made with `GITHUB_TOKEN`, so that PR gets no CI run
+of its own. Merging it still publishes straight away, in parallel with main's CI. Options, for a
+person to choose:
+
+- Store a GitHub App token or a fine-grained PAT (contents and pull requests: read and write) as the
+  `RELEASE_PR_TOKEN` secret. `release.yml` passes it to `changesets/action`, so the PR gets CI runs
+  and the repository setting above is not needed.
 - Close and reopen the PR before merging. Reopening is a `pull_request` event, which does start CI.
 
 Until one of these is chosen, a person reviews the "Version packages" PR by hand and checks that
@@ -98,7 +108,7 @@ release:
 | npm trusted publishing (preferred), or `NPM_TOKEN` | Publishing to npm | Trusted publishing: add this repository and `release.yml` as a trusted publisher on npmjs.com. The publish job has `id-token: write`. `NPM_TOKEN` is the fallback: an npm automation token stored as a repository secret. |
 | `GITHUB_TOKEN` with `packages: write` | Pushing `ghcr.io/predicta-markets/geo-server` | No secret to add. The image job asks for `packages: write`. Check that the organisation allows the workflow to write packages, and that the GHCR package is linked to this repository. |
 | npm provenance | `--provenance` on publish | Needs a **public** repository. On a private repository the first publish fails. |
-| Token for the "Version packages" PR (optional) | CI on that PR | See the limit above. A person chooses. |
+| "Allow GitHub Actions to create and approve pull requests", or `RELEASE_PR_TOKEN` | Opening the "Version packages" PR | One of the two is required, or every push to `main` fails the release job. The token also gives that PR CI runs. See the limit above. |
 
 ## Publishing v0.1.0 (manual)
 
