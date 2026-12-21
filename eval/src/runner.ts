@@ -7,7 +7,7 @@ import { type GeoConnection, callTool, fetchBrief, fetchFragment, fetchTools, li
 import type { ChatMessage, Recording, ToolCallRecord, Usage } from "./recording";
 import type { Question } from "./questions";
 import { countTokens } from "./tokens";
-import { inputTokens, outputTokens } from "./transcript";
+import { BRIEFS_MARKER, inputTokens, outputTokens } from "./transcript";
 import type { Snapshots } from "./snapshots";
 
 /** The components the eval sends: one per line in testdata/llm/eval-components.txt. */
@@ -57,7 +57,7 @@ export async function startSession(
     briefLines.push(`- ${id} (${name}): ${brief.brief ?? ""}`);
   }
   const system = briefLines.length
-    ? `${fragment}\nDatasets you can use. Refer to one by its ID:\n${briefLines.join("\n")}\n`
+    ? `${fragment}${BRIEFS_MARKER}${briefLines.join("\n")}\n`
     : fragment;
 
   return {

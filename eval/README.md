@@ -107,3 +107,10 @@ pnpm -C eval run replay --write-baseline
 
 Commit the snapshots, the baseline and the report together. A snapshot that grows without a
 baseline refresh fails `replay --check`.
+
+The recordings do not need to be made again for this. Replay counts the fragment and the tool JSON
+from the snapshots, and takes only the dataset briefs and the rest of the conversation from each
+recording (the part of the system message from "Datasets you can use" on). So the refreshed
+`mean_input_tokens` is the new prompt's size, even though the recordings were made with the old
+fragment. The answers themselves are still the old model's, so re-record (scripted or live) when the
+change could alter what a model writes.

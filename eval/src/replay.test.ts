@@ -67,6 +67,41 @@ describe("the gate", () => {
     expect(failures.some((f) => f.startsWith("mean_input_tokens grew"))).toBe(true);
   });
 
+  it("passes when the fragment snapshot shrinks, though the recordings were made with the old one", () => {
+    const snap = loadSnapshots(SNAPSHOTS_DIR);
+    const sentence = "Refer to a child by its variable name.";
+    expect(snap.fragment).toContain(sentence);
+    const shrunk = { ...snap, fragment: snap.fragment.replace(sentence, "Refer to a child by name.") };
+    const before = committed().metrics;
+    const result = replay({
+      questionsFile: QUESTIONS_FILE,
+      recordingsDir: RECORDINGS_DIR,
+      snapshotsDir: SNAPSHOTS_DIR,
+      snapshots: shrunk,
+    });
+    expect(result.metrics.fragment_tokens).toBeLessThan(before.fragment_tokens);
+    expect(result.metrics.mean_input_tokens).toBeLessThan(before.mean_input_tokens);
+    expect(checkAgainstBaseline(result.metrics, readBaseline(BASELINE_FILE))).toEqual([]);
+  });
+
+  it("counts a changed fragment once per answer, not on top of the recorded one", () => {
+    const snap = loadSnapshots(SNAPSHOTS_DIR);
+    const grown = { ...snap, fragment: `${snap.fragment}Keep answers short.` };
+    const before = committed();
+    const after = replay({
+      questionsFile: QUESTIONS_FILE,
+      recordingsDir: RECORDINGS_DIR,
+      snapshotsDir: SNAPSHOTS_DIR,
+      snapshots: grown,
+    });
+    const delta = after.metrics.fragment_tokens - before.metrics.fragment_tokens;
+    expect(delta).toBeGreaterThan(0);
+    for (const row of after.rows) {
+      const old = before.rows.find((r) => r.id === row.id);
+      expect(row.input_tokens - (old?.input_tokens ?? 0)).toBe(delta);
+    }
+  });
+
   it("passes growth of exactly 5% or less", () => {
     const baseline = readBaseline(BASELINE_FILE);
     const current = { ...committed().metrics, fragment_tokens: Math.floor(baseline.fragment_tokens * 1.05) };
