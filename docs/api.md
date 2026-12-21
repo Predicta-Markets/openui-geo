@@ -19,6 +19,7 @@ Authentication: bearer tokens (OpenAPI `bearer` scheme). Operations marked "Need
 | GET | [`/v1/boundaries`](#get-v1boundaries) | List boundaries |
 | POST | [`/v1/boundaries`](#post-v1boundaries) | Register a boundary |
 | GET | [`/v1/boundaries/{id}/codes`](#get-v1boundariesidcodes) | Search the codes of a boundary |
+| POST | [`/v1/crosswalks`](#post-v1crosswalks) | Register a crosswalk |
 | GET | [`/v1/datasets`](#get-v1datasets) | List datasets |
 | POST | [`/v1/datasets`](#post-v1datasets) | Register a dataset from an upload, a URL or a PostGIS source |
 | GET | [`/v1/datasets/{id}`](#get-v1datasetsid) | Get a dataset |
@@ -28,6 +29,7 @@ Authentication: bearer tokens (OpenAPI `bearer` scheme). Operations marked "Need
 | POST | [`/v1/geographies/match`](#post-v1geographiesmatch) | Match a column to a boundary |
 | GET | [`/v1/geographies/match/{join_id}`](#get-v1geographiesmatchjoin_id) | Get a match join |
 | PATCH | [`/v1/geographies/match/{join_id}`](#patch-v1geographiesmatchjoin_id) | Resolve rows of a match join |
+| POST | [`/v1/geographies/reaggregate`](#post-v1geographiesreaggregate) | Move a dataset to another geography |
 | POST | [`/v1/geographies/spatial-join`](#post-v1geographiesspatial-join) | Assign points to areas |
 | GET | [`/v1/jobs/{id}`](#get-v1jobsid) | Get a registration job |
 | GET | [`/v1/llm/prompt`](#get-v1llmprompt) | Prompt fragment for map components |
@@ -35,6 +37,7 @@ Authentication: bearer tokens (OpenAPI `bearer` scheme). Operations marked "Need
 | POST | [`/v1/llm/tools/{name}`](#post-v1llmtoolsname) | Run a tool call |
 | POST | [`/v1/projections`](#post-v1projections) | Register a projection |
 | POST | [`/v1/query`](#post-v1query) | Run a read-only query |
+| POST | [`/v1/raster/{id}/stats`](#post-v1rasteridstats) | Zonal statistics of a raster over zones |
 | GET | [`/v1/tiles/{id}`](#get-v1tilesid) | TileJSON |
 | GET | [`/v1/tiles/{id}/{z}/{x}/{y}`](#get-v1tilesidzxy) | Tile |
 | GET | [`/v1/version`](#get-v1version) | Server version |
@@ -117,6 +120,27 @@ Needs a bearer token: `Authorization: Bearer <token>`.
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 403 | The boundary belongs to another host. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such boundary. | [ErrorEnvelope](#errorenvelope) |
+
+### POST /v1/crosswalks
+
+Register a crosswalk.
+
+Send multipart/form-data with from, to, weights (population or custom) and a file part of from_code,to_code,weight rows, or application/json with from, to and weights: area.
+
+Needs a bearer token: `Authorization: Bearer <token>`.
+
+Request body:
+
+- `multipart/form-data`: object
+
+| Status | Meaning | Body |
+| --- | --- | --- |
+| 201 | The registered crosswalk. | [CrosswalkResponse](#crosswalkresponse) |
+| 400 | Invalid weights, codes, file or boundary size. | [ErrorEnvelope](#errorenvelope) |
+| 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
+| 404 | No such boundary (not visible to the host). | [ErrorEnvelope](#errorenvelope) |
+| 413 | The file is larger than the limit. | [ErrorEnvelope](#errorenvelope) |
+| 503 | Storage or GDAL is not available, or timed out. | [ErrorEnvelope](#errorenvelope) |
 
 ### GET /v1/datasets
 
@@ -289,6 +313,28 @@ Request body:
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such join, not owned by this host, or no such value. | [ErrorEnvelope](#errorenvelope) |
 
+### POST /v1/geographies/reaggregate
+
+Move a dataset to another geography.
+
+Sums counts and takes area-weighted means of rates through a crosswalk. The result is a new dataset keyed to the target boundary, flagged estimated.
+
+Needs a bearer token: `Authorization: Bearer <token>`.
+
+Request body:
+
+- `application/json`: [ReaggregateRequest](#reaggregaterequest)
+
+| Status | Meaning | Body |
+| --- | --- | --- |
+| 201 | The estimated dataset. | [ReaggregateResponse](#reaggregateresponse) |
+| 400 | Invalid request, method or crosswalk. | [ErrorEnvelope](#errorenvelope) |
+| 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
+| 404 | No such dataset, boundary or crosswalk. | [ErrorEnvelope](#errorenvelope) |
+| 413 | The crosswalk is over the row limit. | [ErrorEnvelope](#errorenvelope) |
+| 422 | The dataset cannot be reaggregated this way (not a local file, not keyed to from, non-numeric column, or a mean without areas). | [ErrorEnvelope](#errorenvelope) |
+| 503 | DuckDB or GDAL is not available, or timed out. | [ErrorEnvelope](#errorenvelope) |
+
 ### POST /v1/geographies/spatial-join
 
 Assign points to areas.
@@ -361,13 +407,13 @@ Needs a bearer token: `Authorization: Bearer <token>`.
 
 Run a tool call.
 
-Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql and spatial_join answer with a result object; register_projection answers 501 until the projections card lands.
+Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate and raster_stats answer with a result object; register_projection answers 501 until the projections card lands.
 
 Needs a bearer token: `Authorization: Bearer <token>`.
 
 | Name | In | Required | Type | Notes |
 | --- | --- | --- | --- | --- |
-| `name` | path | yes | string | list_datasets, describe_dataset, run_sql, spatial_join or register_projection. |
+| `name` | path | yes | string | list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate, raster_stats or register_projection. |
 
 Request body:
 
@@ -375,7 +421,7 @@ Request body:
 
 | Status | Meaning | Body |
 | --- | --- | --- |
-| 200 | The tool result (kind: datasets, dataset, brief, rows, over_limit or spatial_join). | object |
+| 200 | The tool result (kind: datasets, dataset, brief, rows, over_limit, spatial_join, geography_match or reaggregated). | object |
 | 400 | Bad arguments, or a query that is rejected. | [ErrorEnvelope](#errorenvelope) |
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 403 | A dataset belongs to another host. | [ErrorEnvelope](#errorenvelope) |
@@ -420,6 +466,34 @@ Request body:
 | 413 | Over the row limit (code row_limit). | [ErrorEnvelope](#errorenvelope) |
 | 422 | Dataset location not supported (code dataset_unsupported_location). | [ErrorEnvelope](#errorenvelope) |
 | 504 | Timeout (code query_timeout). | [ErrorEnvelope](#errorenvelope) |
+
+### POST /v1/raster/{id}/stats
+
+Zonal statistics of a raster over zones.
+
+Computes the chosen statistics of one band per zone (a boundary, or a vector layer stored as GeoParquet) and registers the result as a table dataset keyed by the zones' code field. Limits: the zone count (GEO_RASTER_STATS_MAX_ZONES) and the run time (GEO_RASTER_STATS_TIMEOUT_SECS). Raster and zones must both be in EPSG:4326.
+
+Needs a bearer token: `Authorization: Bearer <token>`.
+
+| Name | In | Required | Type | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | path | yes | string | Raster dataset ID. |
+
+Request body:
+
+- `application/json`: object
+
+| Status | Meaning | Body |
+| --- | --- | --- |
+| 201 | The result table: { id, summary }. | object |
+| 400 | Bad request, or the zones or raster cannot be used. | [ErrorEnvelope](#errorenvelope) |
+| 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
+| 403 | A dataset is not visible to this host. | [ErrorEnvelope](#errorenvelope) |
+| 404 | No such dataset. | [ErrorEnvelope](#errorenvelope) |
+| 413 | Too many zones, or the raster is too large. | [ErrorEnvelope](#errorenvelope) |
+| 502 | The statistics service failed. | [ErrorEnvelope](#errorenvelope) |
+| 503 | The statistics service is not reachable or not configured. | [ErrorEnvelope](#errorenvelope) |
+| 504 | The run took longer than the limit. | [ErrorEnvelope](#errorenvelope) |
 
 ### GET /v1/tiles/{id}
 
@@ -545,6 +619,21 @@ One line per boundary the host can see.
 | `id` | string | yes |  |
 | `kind` | string | yes |  |
 
+### CrosswalkResponse
+
+The registered crosswalk.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `approximate` | boolean | yes | True when the weights came from tiles, so areas are quantised to `zoom`. |
+| `created_at` | string | yes |  |
+| `from` | string | yes |  |
+| `id` | string | yes |  |
+| `rows` | integer | yes | Number of weight rows stored. at least 0 |
+| `to` | string | yes |  |
+| `weights` | string | yes | `area`, `population` or `custom`. |
+| `zoom` | integer or null | no |  |
+
 ### DatasetList
 
 | Property | Type | Required | Notes |
@@ -656,6 +745,35 @@ A join: its header counts, the target, and every row.
 | `format` | string or null | no | `arrow` (default, Arrow IPC stream) or `json`. |
 | `materialize` | boolean or null | no | `true` always writes a derived dataset; `false` fails when over the row limit; unset writes a derived dataset only when the result is over the row limit. |
 | `sql` | string | yes | One SELECT. Datasets are tables named by ID, for example `FROM ds_wards_2022`. |
+
+### ReaggregateRequest
+
+The reaggregation request. Unknown keys are refused.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `columns` | array of string or null | no | Numeric columns to reaggregate. Omit it to use every numeric column except the key. |
+| `crosswalk` | string or null | no | A crosswalk to use. Omit it to use the area crosswalk for the pair (computed when missing). |
+| `dataset` | string | yes | A file dataset keyed to `from` through its `geometry_ref`. |
+| `from` | string | yes | The boundary the dataset is keyed to now. |
+| `method` | string | yes | `sum` for counts, `mean` for rates (area crosswalks only). |
+| `to` | string | yes | The boundary to move the values to. |
+
+### ReaggregateResponse
+
+The result: the new dataset and how it was estimated.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `crosswalk` | string | yes |  |
+| `dataset_id` | string | yes |  |
+| `estimated` | boolean | yes | Always true: the values are estimates. |
+| `expires_at` | string | yes |  |
+| `label` | string | yes | The label to show, such as `Estimated (area-weighted)`. |
+| `method` | string | yes |  |
+| `row_count` | integer (int64) | yes |  |
+| `uncovered` | object | yes | Per column: the part of the source values that landed in no target. |
+| `unmatched` | integer (int64) | yes | Source rows whose key has no crosswalk row. |
 
 ### RegisterResponse
 

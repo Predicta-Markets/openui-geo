@@ -298,6 +298,93 @@
         ]
       }
     },
+    "/v1/crosswalks": {
+      "post": {
+        "tags": [
+          "crate::crosswalks"
+        ],
+        "summary": "Register a crosswalk",
+        "description": "Send multipart/form-data with from, to, weights (population or custom) and a file part of from_code,to_code,weight rows, or application/json with from, to and weights: area.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The registered crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrosswalkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid weights, codes, file or boundary size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such boundary (not visible to the host)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is larger than the limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage or GDAL is not available, or timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/datasets": {
       "get": {
         "tags": [
@@ -975,6 +1062,103 @@
         ]
       }
     },
+    "/v1/geographies/reaggregate": {
+      "post": {
+        "tags": [
+          "crate::reaggregate"
+        ],
+        "summary": "Move a dataset to another geography",
+        "description": "Sums counts and takes area-weighted means of rates through a crosswalk. The result is a new dataset keyed to the target boundary, flagged estimated.",
+        "operationId": "reaggregate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReaggregateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The estimated dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaggregateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, method or crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset, boundary or crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The crosswalk is over the row limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The dataset cannot be reaggregated this way (not a local file, not keyed to from, non-numeric column, or a mean without areas)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DuckDB or GDAL is not available, or timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/geographies/spatial-join": {
       "post": {
         "tags": [
@@ -1250,13 +1434,13 @@
           "crate::llm"
         ],
         "summary": "Run a tool call",
-        "description": "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql and spatial_join answer with a result object; register_projection answers 501 until the projections card lands.",
+        "description": "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate and raster_stats answer with a result object; register_projection answers 501 until the projections card lands.",
         "operationId": "call_tool",
         "parameters": [
           {
             "name": "name",
             "in": "path",
-            "description": "list_datasets, describe_dataset, run_sql, spatial_join or register_projection",
+            "description": "list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate, raster_stats or register_projection",
             "required": true,
             "schema": {
               "type": "string"
@@ -1275,7 +1459,7 @@
         },
         "responses": {
           "200": {
-            "description": "The tool result (kind: datasets, dataset, brief, rows, over_limit or spatial_join)",
+            "description": "The tool result (kind: datasets, dataset, brief, rows, over_limit, spatial_join, geography_match or reaggregated)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1502,6 +1686,135 @@
           },
           "504": {
             "description": "Timeout (code query_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/raster/{id}/stats": {
+      "post": {
+        "tags": [
+          "crate::raster"
+        ],
+        "summary": "Zonal statistics of a raster over zones",
+        "description": "Computes the chosen statistics of one band per zone (a boundary, or a vector layer stored as GeoParquet) and registers the result as a table dataset keyed by the zones' code field. Limits: the zone count (GEO_RASTER_STATS_MAX_ZONES) and the run time (GEO_RASTER_STATS_TIMEOUT_SECS). Raster and zones must both be in EPSG:4326.",
+        "operationId": "stats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Raster dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "{\"zones\": \"<boundary or vector dataset id>\", \"stats\": [\"mean\", ...], \"band\": 1, \"zone_field\": \"<vector layers only>\"}",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The result table: { id, summary }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request, or the zones or raster cannot be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A dataset is not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too many zones, or the raster is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The statistics service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The statistics service is not reachable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The run took longer than the limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -2055,6 +2368,53 @@
           }
         }
       },
+      "CrosswalkResponse": {
+        "type": "object",
+        "description": "The registered crosswalk.",
+        "required": [
+          "id",
+          "from",
+          "to",
+          "weights",
+          "approximate",
+          "rows",
+          "created_at"
+        ],
+        "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "True when the weights came from tiles, so areas are quantised to `zoom`."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Number of weight rows stored.",
+            "minimum": 0
+          },
+          "to": {
+            "type": "string"
+          },
+          "weights": {
+            "type": "string",
+            "description": "`area`, `population` or `custom`."
+          },
+          "zoom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "DatasetList": {
         "type": "object",
         "required": [
@@ -2392,6 +2752,109 @@
           "sql": {
             "type": "string",
             "description": "One SELECT. Datasets are tables named by ID, for example `FROM ds_wards_2022`."
+          }
+        }
+      },
+      "ReaggregateRequest": {
+        "type": "object",
+        "description": "The reaggregation request. Unknown keys are refused.",
+        "required": [
+          "dataset",
+          "from",
+          "to",
+          "method"
+        ],
+        "properties": {
+          "columns": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Numeric columns to reaggregate. Omit it to use every numeric column except the key."
+          },
+          "crosswalk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A crosswalk to use. Omit it to use the area crosswalk for the pair (computed when missing)."
+          },
+          "dataset": {
+            "type": "string",
+            "description": "A file dataset keyed to `from` through its `geometry_ref`."
+          },
+          "from": {
+            "type": "string",
+            "description": "The boundary the dataset is keyed to now."
+          },
+          "method": {
+            "type": "string",
+            "description": "`sum` for counts, `mean` for rates (area crosswalks only)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The boundary to move the values to."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReaggregateResponse": {
+        "type": "object",
+        "description": "The result: the new dataset and how it was estimated.",
+        "required": [
+          "dataset_id",
+          "row_count",
+          "expires_at",
+          "estimated",
+          "label",
+          "method",
+          "crosswalk",
+          "unmatched",
+          "uncovered"
+        ],
+        "properties": {
+          "crosswalk": {
+            "type": "string"
+          },
+          "dataset_id": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "Always true: the values are estimates."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "The label to show, such as `Estimated (area-weighted)`."
+          },
+          "method": {
+            "type": "string"
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uncovered": {
+            "type": "object",
+            "description": "Per column: the part of the source values that landed in no target.",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source rows whose key has no crosswalk row."
           }
         }
       },
