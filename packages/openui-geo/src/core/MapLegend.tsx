@@ -1,14 +1,16 @@
 // MapLegend: a 212px card at the bottom-right of GeoMap that explains one VectorLayer's colours.
 // It reads the layer's scale from the layer registry (`meta`), so it never calls the model or
 // the server, and it draws from the same palette as the map fill.
-import type { CSSProperties } from "react";
-import { useGeoMapLayers, useLayerMeta } from "./layer-registry";
+import { useSyncExternalStore, type CSSProperties } from "react";
+import { useGeoMapContext, useGeoMapLayers, useLayerMeta } from "./layer-registry";
 import { ProjectedTag } from "./ProjectedTag";
 import { LEGEND_TEXT, LEGEND_TEXT_STRONG, NO_DATA, PROJECTED_OUTLINE } from "./palette";
 import type { LayerProjectedMeta } from "./projected";
 import { colormapGradient } from "./raster-colormaps";
 import type { RasterLayerMeta } from "./RasterLayer";
 import { breakLabels, formatValue, type NumericScale, type Scale } from "./scale";
+import { hexToRgb } from "./contrast";
+import { HATCH_ALPHA, HATCH_COLOR, isUncertaintyMeta, type UncertaintyMeta, type UncertaintyStyle } from "./uncertainty";
 
 /**
  * What the legend reads from a class-coloured layer's meta (VectorLayer, ChangeLayer): its scale,
@@ -28,6 +30,7 @@ export const LEGEND_BOTTOM = 40;
 /** The attribution button's height that the legend clears. */
 export const ATTRIBUTION_HEIGHT = 24;
 
+/** What a MapLegend can read from a layer: a class or ramp scale, a raster range, or (for the key) an uncertainty layer. */
 export interface MapLegendProps {
   /** Heading of the card. */
   title: string;
@@ -56,13 +59,43 @@ const frame: CSSProperties = {
   fontFamily: "Inter, system-ui, sans-serif",
 };
 
+/** The wide-range key's swatch: the hatch at the map's strength, or a grey that fades to white. */
+const HATCH_RGB = hexToRgb(HATCH_COLOR).join(", ");
+const WIDE_RANGE_SWATCH: Record<UncertaintyStyle, CSSProperties> = {
+  hatch: {
+    backgroundImage: `repeating-linear-gradient(-45deg, rgba(${HATCH_RGB}, ${HATCH_ALPHA}) 0 2px, transparent 2px 4px)`,
+    backgroundColor: "#ffffff",
+    border: `1px solid ${NO_DATA}`,
+  },
+  fade: { backgroundImage: "linear-gradient(to right, #6b7280, #f3f4f6)" },
+};
+
+/**
+ * The uncertainty meta of a visible layer on the map that has ranges to draw, or undefined. A hidden
+ * layer (LayerControl), one in error and an empty layer (no meta) give none. The legend re-renders on
+ * every registry change, so the key follows a hide or a period change.
+ */
+export function useWideRangeKey(): UncertaintyMeta | undefined {
+  const { registry } = useGeoMapContext();
+  useSyncExternalStore(registry.subscribe, registry.getSnapshot);
+  useSyncExternalStore(registry.subscribe, registry.statuses);
+  for (const [id, meta] of registry.metas()) {
+    if (!isUncertaintyMeta(meta)) continue;
+    if (!registry.effective(id)?.visible) continue;
+    if (registry.statuses().get(id)?.status === "error") continue;
+    return meta;
+  }
+  return undefined;
+}
+
 const titleRow: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" };
 const swatchRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6 };
 const swatch: CSSProperties = { width: 12, height: 12, borderRadius: 2, flex: "none" };
 
 export function MapLegend({ title, layer, units }: MapLegendProps) {
   const stack = useGeoMapLayers();
-  const meta = useLayerMeta<LegendMeta | RasterLayerMeta>(layer);
+  const meta = useLayerMeta<LegendMeta | RasterLayerMeta | UncertaintyMeta>(layer);
+  const wide = useWideRangeKey();
   const onStack = stack.some((item) => item.id === layer);
 
   if (!onStack) {
@@ -72,8 +105,9 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
       </div>
     );
   }
-  // The layer is on the stack, but its scale has not arrived yet: draw nothing until it does.
-  if (!meta) return null;
+  // The layer is on the stack, but its scale has not arrived yet: draw nothing until it does. An
+  // UncertaintyLayer has no scale to explain, so the card has nothing to draw for it.
+  if (!meta || isUncertaintyMeta(meta)) return null;
 
   return (
     <div role="region" aria-label={title} style={frame}>
@@ -94,6 +128,12 @@ export function MapLegend({ title, layer, units }: MapLegendProps) {
         </div>
       ) : (
         <Ramp scale={meta.scale} units={units} />
+      )}
+      {wide && (
+        <span style={swatchRow}>
+          <span aria-hidden="true" style={{ ...WIDE_RANGE_SWATCH[wide.style], width: 22, height: 12, boxSizing: "border-box", borderRadius: 3 }} />
+          Wide scenario range
+        </span>
       )}
       {meta.kind === "vector" && meta.projected && (
         <span style={swatchRow}>

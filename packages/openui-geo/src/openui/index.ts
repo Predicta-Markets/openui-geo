@@ -15,6 +15,7 @@ import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
 import { HexLayerDefinition } from "./HexLayer";
 import { ChangeLayerDefinition } from "./ChangeLayer";
+import { UncertaintyLayerDefinition } from "./UncertaintyLayer";
 import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
@@ -33,6 +34,7 @@ export const geoComponents: DefinedComponent<any>[] = [
   PointLayerDefinition,
   HexLayerDefinition,
   ChangeLayerDefinition,
+  UncertaintyLayerDefinition,
   MapLegend,
   LayerControl,
   TimeSlider,

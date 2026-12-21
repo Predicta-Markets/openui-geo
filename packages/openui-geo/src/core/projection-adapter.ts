@@ -1,7 +1,8 @@
 // The only file that knows OUG-16's projection contract: the projection's rows (`feature_id`,
 // `period`, `scenario`, `value`, `is_projected`) and the `geometry_ref` on its record. Everything
 // else reads projections through here. Rows are read with one read-only query through client.query,
-// so the server's guard and limits apply (rule 3). `low` and `high` are not read.
+// so the server's guard and limits apply (rule 3). `low` and `high` are read only by the range query
+// (UncertaintyLayer); the areas query (ChangeLayer) does not read them.
 import type { DatasetRecord, QueryResult } from "./api-types";
 import type { GeoClient } from "./client";
 import { GeoError } from "./errors";
@@ -70,6 +71,76 @@ export function projectionAreasSql(input: {
   // either a text or an integer column. The values are checked as whole numbers first.
   const [a, b] = input.periods.map((p) => `'${checkPeriod(p)}'`);
   return `SELECT feature_id, period, value, is_projected FROM ${input.dataset} WHERE scenario = '${scenario}' AND period IN (${a}, ${b})`;
+}
+
+/** The value and its low and high bounds for one area (UncertaintyLayer). */
+export interface AreaRange {
+  value: number;
+  low: number;
+  high: number;
+}
+
+/** A boolean flag from a query column: a bool, or 1 where the column came back as a number. */
+const isSet = (flag: unknown): boolean => flag === true || flag === 1;
+
+/** Column names the range query reads when the schema does not name them. */
+export const DEFAULT_LOW_FIELD = "low";
+export const DEFAULT_HIGH_FIELD = "high";
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+
+/** A column name as it goes into SQL: a plain identifier, so nothing else can reach the query. */
+export function checkIdentifier(name: string, label: string): string {
+  if (!IDENTIFIER.test(name)) {
+    throw new GeoError("query_rejected", `${label} "${name}" is not a column name. Use letters, digits and _.`);
+  }
+  return name;
+}
+
+/**
+ * One period's value and range for every area of one scenario. The range columns are named by
+ * `lowField` and `highField` (checked as identifiers) and come back as `low` and `high`.
+ */
+export function projectionRangeSql(input: {
+  dataset: string;
+  scenario?: string;
+  period: number;
+  lowField?: string;
+  highField?: string;
+}): string {
+  checkProjectionId(input.dataset);
+  const scenario = checkScenario(input.scenario ?? DEFAULT_SCENARIO);
+  const low = checkIdentifier(input.lowField ?? DEFAULT_LOW_FIELD, "lowField");
+  const high = checkIdentifier(input.highField ?? DEFAULT_HIGH_FIELD, "highField");
+  // Quoted like projectionAreasSql: the period column is text in the fixtures.
+  const period = `'${checkPeriod(input.period)}'`;
+  // The IS NOT NULL flags carry the nulls across: the client decodes a numeric column to a typed
+  // array, which holds 0 where a value is null.
+  return `SELECT feature_id, value, ${low} AS low, ${high} AS high, (${low} IS NOT NULL) AS has_low, (${high} IS NOT NULL) AS has_high FROM ${input.dataset} WHERE scenario = '${scenario}' AND period = ${period}`;
+}
+
+/**
+ * Ranges per area from the range query. A row whose low or high is null (its has_low or has_high
+ * flag is false) is skipped, so an observed period (no interval) gives an empty map.
+ */
+export function pivotRanges(result: QueryResult): Map<string, AreaRange> {
+  const { numRows, cols } = columnsOf(result, ["feature_id", "value", "low", "high", "has_low", "has_high"]);
+  const out = new Map<string, AreaRange>();
+  for (let i = 0; i < numRows; i++) {
+    if (!isSet(cols.has_low![i]) || !isSet(cols.has_high![i])) continue;
+    const range = { value: Number(cols.value![i]), low: Number(cols.low![i]), high: Number(cols.high![i]) };
+    if (!Number.isFinite(range.value) || !Number.isFinite(range.low) || !Number.isFinite(range.high)) continue;
+    out.set(String(cols.feature_id![i]), range);
+  }
+  return out;
+}
+
+/** Reads the value and range of every area for one period and scenario. */
+export async function readProjectionRanges(
+  client: GeoClient,
+  input: { dataset: string; scenario?: string; period: number; lowField?: string; highField?: string },
+): Promise<Map<string, AreaRange>> {
+  const result = await client.query(projectionRangeSql(input), [input.dataset]);
+  return pivotRanges(result);
 }
 
 function columnsOf(result: QueryResult, names: readonly string[]): { numRows: number; cols: Record<string, ArrayLike<unknown>> } {

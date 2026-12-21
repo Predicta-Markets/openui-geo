@@ -11,6 +11,7 @@ export {
   useLayerData,
   useProjectionAreas,
   useProjectionPeriods,
+  useProjectionRanges,
   usePeriods,
   useQuery,
   useRows,
@@ -26,6 +27,8 @@ export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type Fea
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { HexLayer, type HexLayerProps } from "./HexLayer";
 export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { UncertaintyLayer, type UncertaintyLayerProps } from "./UncertaintyLayer";
+export { isUncertaintyMeta, type UncertaintyMeta, type UncertaintyStyle } from "./uncertainty";
 export { ProjectedTag } from "./ProjectedTag";
 export { isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";

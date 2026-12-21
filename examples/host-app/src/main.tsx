@@ -11,6 +11,7 @@ import {
   MapLegend,
   PointLayer,
   RasterLayer,
+  UncertaintyLayer,
   VectorLayer,
   useFeatureInteraction,
   useLayerData,
@@ -23,6 +24,8 @@ import stagesWhereArrow from "../../../testdata/stages_sample_where_registration
 // The projection's canned answers (OUG-27): the periods and the 2024 and 2030 baseline areas.
 import projectionPeriodsArrow from "../../../testdata/projection_periods_sample.arrow?url";
 import projectionAreasArrow from "../../../testdata/projection_wards_2024_2030_sample.arrow?url";
+// The 2030 low and high bounds of every ward, in the range query's shape (UncertaintyLayer).
+import projectionRangesArrow from "../../../testdata/projection_wards_2030_range_sample.arrow?url";
 // Synthetic TileJSON from testdata/tilejson/, served to the raster and change views below (the tiles themselves are not served).
 import rainfallTileJson from "../../../testdata/tilejson/rainfall.json?url";
 import wardsTileJson from "../../../testdata/tilejson/wards_change.json?url";
@@ -72,7 +75,11 @@ const changeFetch: typeof fetch = async (input, init) => {
   if (url.endsWith("/v1/tiles/ds_wards.json")) return tileJsonFile(wardsTileJson);
   if (!url.endsWith("/v1/query")) return mockFetch(input, init);
   const sql = String((JSON.parse(String(init?.body ?? "{}")) as { sql?: string }).sql ?? "");
-  const file = sql.includes("SELECT period, is_projected") ? projectionPeriodsArrow : projectionAreasArrow;
+  const file = sql.includes("SELECT period, is_projected")
+    ? projectionPeriodsArrow
+    : sql.includes("AS low")
+      ? projectionRangesArrow
+      : projectionAreasArrow;
   const bytes = await (await fetch(file)).arrayBuffer();
   return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
 };
@@ -149,6 +156,20 @@ function App() {
   const view = params.get("view");
   if (view === "tiles") return <TileView />;
   const loading = state === "loading";
+  if (state === "uncertainty") {
+    return (
+      <div style={{ maxWidth: 880, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={changeFetch}>
+          <GeoMap basemap="minimal" height={420}>
+            <ChangeLayer id="change" dataset="proj_wards_2030" baselinePeriod={2024} period={2030} measure="percent" />
+            <UncertaintyLayer id="uncertainty" dataset="proj_wards_2030" period={2030} style="hatch" />
+            <MapLegend title="Change in registrations, 2024 to 2030" layer="change" units="%" />
+            <LayerControl />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
   if (state === "change") {
     return (
       <div style={{ maxWidth: 880, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
