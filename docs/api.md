@@ -352,7 +352,7 @@ Request body:
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 403 | A dataset belongs to another host. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such dataset or boundary. | [ErrorEnvelope](#errorenvelope) |
-| 422 | Points not a file, not in EPSG:4326 or not points, or boundary has no joinable geometry. | [ErrorEnvelope](#errorenvelope) |
+| 422 | Points not a file, not in EPSG:4326 or not points, or boundary has no joinable geometry (`boundary_no_geometry`). The operator can run `geo-server backfill-boundary-geometry` for a boundary that has a zones file; any other boundary must be registered again. | [ErrorEnvelope](#errorenvelope) |
 | 504 | Timeout (code query_timeout). | [ErrorEnvelope](#errorenvelope) |
 
 ### GET /v1/jobs/{id}

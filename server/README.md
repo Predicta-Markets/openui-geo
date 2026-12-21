@@ -21,6 +21,27 @@ ws curl -s -H "Authorization: Bearer $GEO_SERVER_TOKEN" http://localhost:8080/v1
 so the database role needs the right to create extensions (a superuser, or a role the database
 trusts for postgis). If it does not, `migrate` fails with a message naming the extension.
 
+### Backfilling boundary geometry
+
+Boundaries registered before spatial joins existed have no GeoParquet copy of their polygons, so a join
+refuses them. `backfill-boundary-geometry` builds the copy from each boundary's zones file and records it:
+
+```sh
+ws cargo run --manifest-path server/Cargo.toml -- backfill-boundary-geometry
+```
+
+- Run it where `serve` runs, with the same config. The copy is a local file that `serve` reads, so
+  `GEO_BOUNDARY_GEOMETRY_DIR` must be the same absolute path `serve` uses. A relative path is refused
+  before any boundary is read, as is a run without managed storage (the S3 settings).
+- The first output line is `geometry directory: <path>`. Then one line per boundary (`filled`, `already had
+  a copy`, `no zones file; register it again to join it`, `deleted while the copy was built` or `failed: <reason>`)
+  and a summary line.
+- Exit codes: `0` when no boundary failed (boundaries without a zones file are reported, not failures);
+  `1` when a pre-flight check fails or any boundary fails; `2` when the configuration is invalid.
+- It is safe to run again: boundaries that have a copy are skipped.
+- A boundary with no zones file (registered before zone statistics) is not backfilled, and stays on the
+  `boundary_no_geometry` answer until it is registered again.
+
 ## Settings
 
 Missing or invalid values stop the process with one message that lists every problem.
@@ -49,6 +70,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_PROJECTION_MAX_BYTES` | `67108864` | Largest projection file, and largest geometry_ref file read for its join key. |
 | `GEO_PROJECTION_MAX_ROWS` | `1000000` | Most rows in a projection file. |
 | `GEO_LOCAL_DATA_DIR` | unset | Absolute directory for local geometry_ref files. Unset means no local geometry reads. |
+| `GEO_BOUNDARY_GEOMETRY_DIR` | `./data/boundary-geometry` | Local directory for the GeoParquet copies of boundary polygons that spatial joins read. Must survive a restart, and `backfill-boundary-geometry` must use the same absolute path as `serve`. |
 | `GEO_ALLOWED_SOURCE_PREFIXES` | empty | Comma-separated prefixes, each `s3://bucket/path/`, `https://host/path/`, `http://host/path/` or an absolute local directory (`/srv/tiles/`, read only by PMTiles tile sources). Userinfo, query, fragment, dot segments, backslashes and whitespace are refused at startup. Boundary registration may read an `http://` prefix; dataset registration by URL accepts only `s3://` and `https://` URLs. An `s3://` prefix may name any bucket (for example a host's own) and needs `GEO_S3_BUCKET` and the keys, which are used to read it. |
 | `GEO_ASYNC_THRESHOLD_BYTES` | `52428800` (50 MB) | Uploads above this are converted as a background job. Must not exceed `GEO_MAX_UPLOAD_BYTES`. |
 | `GEO_MAX_UPLOAD_BYTES` | `524288000` (500 MB) | Largest upload, and largest source read for registration by URL. |
