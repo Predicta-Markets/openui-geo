@@ -22,7 +22,9 @@ For an `s3://` URL, geo-server reads the object with its own S3 keys (`AWS_ACCES
 `AWS_SECRET_ACCESS_KEY`), so those keys need read access to every bucket you register from. An `s3://`
 prefix may name any bucket, for example your own, and it needs `GEO_S3_BUCKET` and both keys to be set.
 A signed `https://` URL works too, as long as it stays under an allowed prefix (for datasets) and is a
-public `https://` URL (for projections).
+public `https://` URL (for projections). The exception is a raster (COG) dataset: the tile sidecar reads only
+local files and `s3://` objects, so register a raster as an `s3://` URL. An `https://` COG is refused when
+it is served.
 
 The dataset points at your file and holds no copy of it, so keep the file for as long as the dataset is
 registered.

@@ -76,6 +76,40 @@ def test_url_scheme_is_rejected(client: TestClient) -> None:
     assert response.status_code == 400
 
 
+def test_https_url_is_rejected_by_the_route(client: TestClient) -> None:
+    # Registered http(s) rasters never reach GDAL: the sidecar refuses them before any read.
+    response = client.get(TILE_PATH, params={"url": "https://example.com/rainfall.tif"})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/rainfall.tif",
+        "https://example.com/rainfall.tif",
+        "https://127.0.0.1/rainfall.tif",
+        "/vsicurl/http://example.com/rainfall.tif",
+        "/vsicurl/https://example.com/rainfall.tif",
+        "/vsicurl/https://localhost/rainfall.tif",
+        "/vsicurl/" + str(FIXTURE),
+        f"file://{FIXTURE}",
+    ],
+)
+def test_resolve_source_refuses_http_and_gdal_virtual_urls(url: str) -> None:
+    # Any `://` other than an allow-listed s3:// prefix is refused, so GDAL is never given an
+    # http(s) URL or a /vsicurl/ path and never follows a redirect or resolves a host itself.
+    # If this scheme check is loosened, these cases must fail and pinning must be added first.
+    with pytest.raises(HTTPException) as excinfo:
+        resolve_source(url, [str(FIXTURE.parent)])
+    assert excinfo.value.status_code == 400
+
+
+def test_resolve_source_refuses_s3_outside_its_prefix() -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        resolve_source("s3://other-bucket/rainfall.tif", ["s3://openui-geo/"])
+    assert excinfo.value.status_code == 400
+
+
 @pytest.mark.parametrize(
     "expression",
     [

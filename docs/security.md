@@ -106,9 +106,12 @@ Every server-side fetch of a host-registered `http(s)` URL goes through one addr
   literals are checked without a lookup.
 - **Connect to what was checked.** Dataset, boundary and projection fetches resolve with `geo_net::resolve_checked`
   and pin the checked addresses for their one connection (reqwest's `resolve_to_addrs`). Tile fetches
-  resolve through a checking DNS resolver, so each connection goes to addresses that passed that check.
+  check each connection's DNS answer: every new connection resolves its host through a checking DNS resolver,
+  and connects only to the addresses that passed that check. The open-time check also runs, to give an early,
+  clear error; it is not what pins the connection.
 - **Redirects are not followed.** A redirect is an error for dataset, boundary and projection
-  registration and for tile sources. Raster reads: see the sidecar note below.
+  registration and for tile sources (the tile clients are built with redirects off). Raster reads: see
+  the sidecar note below.
 - **One opt-in: `GEO_ALLOW_PRIVATE_SOURCES`.** A comma-separated list of `host` or `host:port`
   entries, empty by default. Only a host on this list may resolve to a private address. Every fetcher
   reads the list, so an operator opts in once. Entries are validated at start-up: a scheme, a path,
@@ -123,8 +126,8 @@ Where each rule is applied and tested:
 | Dataset registration by URL (`POST /v1/datasets`) | Before any byte is read | `tests/ingest.rs` (`private_and_metadata_urls_on_the_prefix_list_are_refused_with_422`) |
 | Boundary registration by URL | Before any byte is read | `tests/boundaries.rs` (`private_and_metadata_urls_are_refused_for_boundary_registration`) |
 | Projection registration (`POST /v1/projections`) | Before any byte is read: the URL rules in `projection_source.rs::check_url`, then the address check in the fetch | `projection_source.rs` unit tests (`the_http_source_refuses_private_addresses` and the `rejects_*` cases) |
-| PMTiles tile source (`/v1/tiles/{id}…`) | Every time the source is opened, and on every connection it makes | `crates/geo-tiles` unit tests; `tests/tile_fetch.rs` |
-| Raster source (`/v1/tiles/{id}/…`, TileJSON) | Every request, before the sidecar is called | `tests/raster.rs` (`private_raster_sources_are_refused_before_the_sidecar_is_called`) |
+| PMTiles tile source (`/v1/tiles/{id}…`) | Every time the source is opened, and on every connection it makes | `crates/geo-tiles` (`checked_resolver_refuses_private_names_and_pins_allowed_ones`, `private_http_locations_are_refused_before_any_connection`); `tests/tile_fetch.rs` (`redirects_are_not_followed_for_pmtiles_sources` counts hits on the redirect target and asserts none) |
+| Raster source (`/v1/tiles/{id}/…`, TileJSON) | Every request, before the sidecar is called | `tests/raster.rs` (`private_raster_sources_are_refused_before_the_sidecar_is_called`); the sidecar refuses http(s) sources in `server/raster/tests/test_app.py` (`test_resolve_source_refuses_http_and_gdal_virtual_urls`, `test_https_url_is_rejected_by_the_route`) |
 | Zonal statistics sources (`POST /v1/raster/{id}/stats`, the `raster_stats` tool): the raster and the zones | Every request, before the sidecar is called | `tests/raster_stats.rs` (`private_raster_and_zone_sources_are_refused_before_the_sidecar_is_called`) |
 
 The address rules are unit-tested in `crates/geo-net` (`private_loopback_link_local_and_metadata_are_blocked`, and the NAT64 and mapped forms).
@@ -133,10 +136,15 @@ The address rules are unit-tested in `crates/geo-net` (`private_loopback_link_lo
 
 - **DNS rebinding between a check and a later connection.** Dataset, boundary and projection fetches pin the
   checked addresses for their one connection, so a second DNS answer is not used. Tile fetches check
-  on every connection, but a name's answer can still change between two connections.
-- **The sidecar's own requests (GDAL).** The raster sidecar gives GDAL the URL. The server checks the
-  host before the call, but GDAL does its own DNS lookup, follows redirects itself, and is not pinned.
-  A redirect from an allowed host to a private address is not caught. This is open; see Follow-ups.
+  each connection, so every connection is pinned to the addresses it checked, but two connections can
+  see different answers for one name. This residual risk is accepted.
+- **Raster http(s) sources are refused by the sidecar, not pinned.** The raster sidecar never gives GDAL an
+  http(s) or `/vsicurl/` URL. `validation.resolve_source` refuses every `://` other than an allow-listed
+  `s3://` prefix, and refuses any path outside an allowed prefix. So GDAL does not look up a registered
+  host, follow its redirects, or connect to it. The tests in `server/raster/tests/test_app.py` are the guard:
+  if `resolve_source` is ever loosened to allow http(s), they must fail, and that change must add address
+  pinning before it lands. geo-server's `check_source` still resolves http(s) hosts before each raster request;
+  that check does not pin the sidecar.
 - **Literal hosts that the URL parser accepts in unusual spellings.** The parser normalises IPv4
   spellings (such as decimal or hex forms); a spelling it does not normalise reaches the address
   check as a name, which is then resolved and checked.
@@ -192,4 +200,5 @@ CC0-1.0 (`tiny-keccak`), CDLA-Permissive-2.0 (the `webpki` root certificate data
 ## Out of scope and follow-ups
 
 - `/v1/projections` route; true CPU-time accounting; DNS rebinding beyond resolve-once pinning; npm and Python licence checkers.
-- Pin addresses and disable redirects for request-time fetches (object_store tiles, GDAL in raster sidecar). Tile fetches already refuse redirects and check each connection; the sidecar is not changed by this work.
+- Sidecar http(s) support and its address pinning: the sidecar refuses http(s) sources today, so pinning belongs in the card that adds http(s) support there. The tests named in the table above lock in both current behaviours: the sidecar refusal, and tile connections that are pinned and never redirected.
+- A raster (COG) dataset registered at an `https://` location passes geo-server's `check_source` but the sidecar refuses it. Register rasters at `s3://` until that gap is closed.
