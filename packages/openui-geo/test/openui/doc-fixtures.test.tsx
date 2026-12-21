@@ -58,8 +58,8 @@ describe("doc fixtures", () => {
   });
 
   it("reports a contract component that has no fixture", () => {
-    const fixtures = readFixtures().filter((f) => f.name !== "TimeSlider");
+    const fixtures = readFixtures().filter((f) => f.name !== "HexLayer");
     const errors = checkFixtures(fixtures, contractComponentNames());
-    expect(errors).toContain("TimeSlider has no fixture in examples/host-app/fixtures");
+    expect(errors).toContain("HexLayer has no fixture in examples/host-app/fixtures");
   });
 });

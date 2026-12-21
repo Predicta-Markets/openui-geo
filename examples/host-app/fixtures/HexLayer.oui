@@ -1,0 +1,2 @@
+density = HexLayer("density", "ds_stages_sample", null, 8, "registrations", "sum")
+root = GeoMap([36.8, -1.3], 10, "light", [density])

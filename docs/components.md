@@ -9,6 +9,33 @@ and each example is a fixture that the test suite validates. The component sheet
 
 ![Component sheet](design/mockups/component-sheet.png)
 
+## ChangeLayer
+
+Colours each area of a projection by its change between baselinePeriod and period (or the map's period), on a blue-orange ramp centred on 0, with signed labels. measure is absolute or percent. Dataset is a projection ID (proj_), never coordinates. Projected values are dashed and marked Projected.
+
+| Prop | Type | Required | Limits | Notes |
+| --- | --- | --- | --- | --- |
+| `baselinePeriod` | integer | yes | -9007199254740991 to 9007199254740991 | The period changes are measured from, for example 2024. |
+| `beforeLabels` | boolean or null | no |  | Draw under the basemap's place labels. Default false. |
+| `dataset` | string | yes | pattern `^proj_[a-z0-9_]{1,64}$` | Projection ID to draw, for example proj_wards_2030. Never coordinates. |
+| `id` | string | yes | pattern `^[a-z][a-z0-9_-]{0,63}$` |  |
+| `maxZoom` | number or null | no |  | Highest zoom the layer shows at, 0 to 22. |
+| `measure` | one of `"absolute"`, `"percent"` | yes |  | absolute: the change in the value's units. percent: the change as a share of the baseline. |
+| `minZoom` | number or null | no |  | Lowest zoom the layer shows at, 0 to 22. |
+| `opacity` | number or null | no |  | Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too. |
+| `order` | number or null | no |  | Position in the stack, lowest first. Without it, layers draw in the order they are listed. |
+| `period` | integer or null | no |  | The period shown. Default: the map's period (a TimeSlider sets it), else the latest period. |
+| `scenario` | string or null | no |  | Projection scenario, for example baseline, low or high. Default baseline. |
+| `visible` | boolean or null | no |  | Show the layer. Default true. Users can hide it too. |
+
+Example, from `examples/host-app/fixtures/ChangeLayer.oui`:
+
+```text
+change = ChangeLayer("change", "proj_population", 2024, 2030, "baseline", "percent")
+years = TimeSlider("proj_population", "period", false, "year", 2030)
+root = GeoMap([36.9, -1.3], 9, "light", [change, years])
+```
+
 ## FeatureTable
 
 A table of numbers behind a map: a dataset or a SQL query, with formatted columns, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer: hovering one highlights the other. A click on a map feature sends the action geo.select: event.type is "geo.select" and event.params is {dataset, feature_id, period?, scenario?}, with period and scenario absent until those controls exist.
@@ -59,6 +86,32 @@ Example, from `examples/host-app/fixtures/GeographyMatchReview.oui`:
 
 ```text
 root = GeographyMatchReview("ds_3f2a9c")
+```
+
+## HexLayer
+
+Points aggregated into H3 hexagon cells, from a dataset (dataset ID) or a SQL query (query). Set resolution (4 to 10, default 8), metric and aggregation (count, sum, mean or max). Give exactly one of dataset or query. Never pass coordinates.
+
+| Prop | Type | Required | Limits | Notes |
+| --- | --- | --- | --- | --- |
+| `aggregation` | one of `"count"`, `"sum"`, `"mean"`, `"max"` or null | no |  | How the points in a cell combine: count, sum, mean or max. Default count. |
+| `beforeLabels` | boolean or null | no |  | Draw under the basemap's place labels. Default false. |
+| `dataset` | string or null | no |  | Dataset ID to aggregate, for example ds_stages_sample. Use this or query, not both. Must be a file dataset with a WGS84 geometry point column; PostGIS datasets are not supported for HexLayer yet. |
+| `id` | string | yes | at least 1 characters | Layer ID, unique within the map. |
+| `maxZoom` | number or null | no |  | Highest zoom the layer shows at, 0 to 22. |
+| `metric` | string or null | no |  | Numeric column to aggregate, or count for the number of points. Default count. |
+| `minZoom` | number or null | no |  | Lowest zoom the layer shows at, 0 to 22. |
+| `opacity` | number or null | no |  | Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too. |
+| `order` | number or null | no |  | Position in the stack, lowest first. Without it, layers draw in the order they are listed. |
+| `query` | string or null | no |  | Read-only SQL SELECT that returns a WGS84 geometry point column, for example to filter points first. Use this or dataset, not both. PostGIS datasets are not supported for HexLayer yet. |
+| `resolution` | integer or null | no |  | H3 cell size, from 4 (largest cells) to 10 (smallest). Default 8. |
+| `visible` | boolean or null | no |  | Show the layer. Default true. Users can hide it too. |
+
+Example, from `examples/host-app/fixtures/HexLayer.oui`:
+
+```text
+density = HexLayer("density", "ds_stages_sample", null, 8, "registrations", "sum")
+root = GeoMap([36.8, -1.3], 10, "light", [density])
 ```
 
 ## LayerControl
@@ -210,6 +263,35 @@ Example, from `examples/host-app/fixtures/TimeSlider.oui`:
 change = VectorLayer("change", "proj_population", "change_pct", "diverging", [-5, 0, 10, 20])
 years = TimeSlider("proj_population", "period", false, "year", 2030)
 root = GeoMap([36.9, -1.3], 9, "light", [change, years])
+```
+
+## UncertaintyLayer
+
+Shows where a projection is uncertain: areas whose low-to-high range is wide relative to their value are hatched (style hatch) or faded (style fade). threshold sets what counts as wide; the default is the 75th percentile of the areas' widths. Follows the period and scenario. Draws nothing for an observed period with no range. Dataset is a projection ID (proj_), never coordinates. Its key, Wide scenario range, appears in MapLegend.
+
+| Prop | Type | Required | Limits | Notes |
+| --- | --- | --- | --- | --- |
+| `beforeLabels` | boolean or null | no |  | Draw under the basemap's place labels. Default false. |
+| `dataset` | string | yes | pattern `^proj_[a-z0-9_]{1,64}$` | Projection ID to draw, for example proj_wards_2030. Never coordinates. |
+| `highField` | string or null | no |  | The projection column with each area's high bound. Default high. |
+| `id` | string | yes | pattern `^[a-z][a-z0-9_-]{0,63}$` |  |
+| `lowField` | string or null | no |  | The projection column with each area's low bound. Default low. |
+| `maxZoom` | number or null | no |  | Highest zoom the layer shows at, 0 to 22. |
+| `minZoom` | number or null | no |  | Lowest zoom the layer shows at, 0 to 22. |
+| `opacity` | number or null | no |  | Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too. |
+| `order` | number or null | no |  | Position in the stack, lowest first. Without it, layers draw in the order they are listed. |
+| `period` | integer or null | no |  | The period shown. Default: the map's period (a TimeSlider sets it), else the latest period. |
+| `scenario` | string or null | no |  | Projection scenario, for example baseline, low or high. Default baseline. |
+| `style` | one of `"hatch"`, `"fade"` or null | no |  | hatch: diagonal lines over the wide areas. fade: the wide areas fade out in proportion to their width. Default hatch. |
+| `threshold` | number or null | no |  | The relative width, (high − low) / value, above which an area counts as wide. Default: the 75th percentile of the areas' widths. |
+| `visible` | boolean or null | no |  | Show the layer. Default true. Users can hide it too. |
+
+Example, from `examples/host-app/fixtures/UncertaintyLayer.oui`:
+
+```text
+change = ChangeLayer("change", "proj_population", 2024, 2030, "baseline", "percent")
+range = UncertaintyLayer("range", "proj_population", "low", "high", "hatch")
+root = GeoMap([36.9, -1.3], 9, "light", [change, range])
 ```
 
 ## VectorLayer

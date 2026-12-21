@@ -1,0 +1,3 @@
+change = ChangeLayer("change", "proj_population", 2024, 2030, "baseline", "percent")
+range = UncertaintyLayer("range", "proj_population", "low", "high", "hatch")
+root = GeoMap([36.9, -1.3], 9, "light", [change, range])
