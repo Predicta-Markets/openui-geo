@@ -11,3 +11,4 @@ __pycache__/
 .env
 .DS_Store
 server/crates/geo-server/data/
+eval/screenshots/

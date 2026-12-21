@@ -1,0 +1,95 @@
+{
+  "id": "q10-stages-300-or-more",
+  "question": "Show the stages that have 300 registrations or more.",
+  "category": "filtered_points",
+  "synthetic": true,
+  "mode": "scripted",
+  "model": "scripted",
+  "datasets": {
+    "stages": "ds_f5dc04d24a9f44d18e8c1554888b730e"
+  },
+  "list_datasets": {
+    "datasets": [
+      {
+        "brief": "wards (vector); 12 rows; extent 36.65, -1.40, 36.95, -1.20; columns: pcode (string), ward_name (string), parent_pcode (string)",
+        "id": "ds_a7166902e54947fa9f16116e53355bd6",
+        "kind": "vector"
+      },
+      {
+        "brief": "counties (vector); 2 rows; extent 36.65, -1.40, 36.95, -1.20; columns: pcode (string), county_name (string)",
+        "id": "ds_0be8bad3dace41ec8ac835f986118dcf",
+        "kind": "vector"
+      },
+      {
+        "brief": "stages (points); 500 rows; extent 36.65, -1.40, 36.95, -1.20; columns: stage_id (string), registrations (bigint)",
+        "id": "ds_f5dc04d24a9f44d18e8c1554888b730e",
+        "kind": "points"
+      },
+      {
+        "brief": "rainfall (raster); extent 36.65, -1.40, 36.95, -1.18",
+        "id": "ds_fab35407ef1e449ca2f9a32b3bc7543b",
+        "kind": "raster"
+      },
+      {
+        "brief": "parcels (vector); 3 rows; extent 39.20, -6.88, 39.28, -6.82; columns: parcel_id (string), area_name (string), households (integer)",
+        "id": "ds_d1fba0c158404515817d062a1c3cb482",
+        "kind": "vector"
+      }
+    ],
+    "kind": "datasets"
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "Map components, contract 0.2. Syntax: OpenUI Lang. Call a component with positional arguments, for example root = GeoMap([0, 20], 3, \"light\", []). Refer to a child by its variable name.\n- FeatureTable(columns: object[], dataset?: string, idField?: string, limit?: integer, query?: string, sortBy?: string): A table of numbers behind a map: a dataset or a SQL query, with formatted columns, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer: hovering one highlights the other. A click on a map feature sends the action geo.select: event.type is \"geo.select\" and event.params is {dataset, feature_id, period?, scenario?}, with period and scenario absent until those controls exist.\n- GeoMap(basemap?: light|dark|streets|minimal, center?: [number, number], children?: object[], zoom?: number): A map card that holds layers and controls (never tables or charts). Takes at most 8 layers; controls are not counted.\n- HexLayer(id: string, aggregation?: count|sum|mean|max | null, beforeLabels?: boolean|null, dataset?: string | null, maxZoom?: number | null, metric?: string | null, minZoom?: number | null, opacity?: number | null, order?: number|null, query?: string | null, resolution?: integer | null, visible?: boolean|null): Points aggregated into H3 hexagon cells, from a dataset (dataset ID) or a SQL query (query). Set resolution (4 to 10, default 8), metric and aggregation (count, sum, mean or max). Give exactly one of dataset or query. Never pass coordinates.\n- LayerControl(allowReorder?: boolean|null, layers?: string[] | null, showOpacity?: boolean|null): A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.\n- MapLegend(title: string, layer: string, units?: string): A key for one VectorLayer's colours or one RasterLayer's gradient, placed bottom-right on the map. Names the layer by its id.\n- PointLayer(id: string, beforeLabels?: boolean|null, colorBy?: string | null, dataset?: string | null, maxZoom?: number | null, minZoom?: number | null, opacity?: number | null, order?: number|null, query?: string | null, radiusBy?: string | null, radiusRange?: [number, number] | null, tooltip?: string[] | null, visible?: boolean|null): Points from a dataset (dataset ID) or a SQL query (query), sized by radiusBy and coloured by colorBy. Give exactly one of dataset or query. Never pass coordinates.\n- RasterLayer(id: string, dataset: string, colormap: blues|viridis|rdbu|openui, range: [number, number], bandExpression?: string | null, beforeLabels?: boolean|null, maxZoom?: number | null, minZoom?: number | null, opacity?: number | null, order?: number|null, units?: string | null, visible?: boolean|null): Draws a raster dataset (imagery, rainfall, elevation) with a named colormap and a fixed range, with a continuous legend via MapLegend. The dataset is a dataset ID, never coordinates or a URL.\n- VectorLayer(id: string, dataset: string, colorBy: string, scale: sequential|diverging|categorical, beforeLabels?: boolean|null, breaks?: number[], categories?: string | integer[], classes?: {count?: integer, max?: number, min?: number}, filter?: {column?: string, op?: eq|ne|lt|lte|gt|gte|in, value?: string | number | boolean | string[] | integer[]}, label?: string, maxZoom?: number | null, minZoom?: number | null, opacity?: number | null, order?: number|null, visible?: boolean|null): Colours an area dataset by a column (numeric: sequential or diverging, centred on 0; or categorical) on a map. The dataset is a dataset ID, never coordinates. Projection datasets draw with dashed outlines.\nRules:\n- Data props take a dataset ID (ds_...) or a read-only SQL string over dataset IDs. Never write coordinates, geometry or raw rows.\n- Projected values come from registered projections. Never compute or estimate them, and show them as projected.\n- Layers and controls go inside GeoMap's children, and nowhere else.\n\nDatasets you can use. Refer to one by its ID:\n- ds_f5dc04d24a9f44d18e8c1554888b730e (stages): stages (points); 500 rows; extent 36.65, -1.40, 36.95, -1.20; columns: stage_id (string), registrations (bigint)\n"
+    },
+    {
+      "role": "user",
+      "content": "Show the stages that have 300 registrations or more."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "call_1_1",
+          "type": "function",
+          "function": {
+            "name": "describe_dataset",
+            "arguments": "{\"id\":\"ds_f5dc04d24a9f44d18e8c1554888b730e\",\"detail\":\"short\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_1_1",
+      "content": "{\"brief\":\"stages (points); 500 rows; extent 36.65, -1.40, 36.95, -1.20; columns: stage_id (string), registrations (bigint)\",\"detail\":\"short\",\"id\":\"ds_f5dc04d24a9f44d18e8c1554888b730e\",\"kind\":\"brief\"}"
+    },
+    {
+      "role": "assistant",
+      "content": "big = PointLayer(\"stages_300\", null, \"SELECT * FROM ds_f5dc04d24a9f44d18e8c1554888b730e WHERE registrations >= 300\")\nroot = GeoMap([36.8, -1.3], 10, \"light\", [big])"
+    }
+  ],
+  "tool_calls": [
+    {
+      "id": "call_1_1",
+      "name": "describe_dataset",
+      "arguments": "{\"id\":\"ds_f5dc04d24a9f44d18e8c1554888b730e\",\"detail\":\"short\"}",
+      "status": 200,
+      "result": {
+        "brief": "stages (points); 500 rows; extent 36.65, -1.40, 36.95, -1.20; columns: stage_id (string), registrations (bigint)",
+        "detail": "short",
+        "id": "ds_f5dc04d24a9f44d18e8c1554888b730e",
+        "kind": "brief"
+      }
+    }
+  ],
+  "lang": "big = PointLayer(\"stages_300\", null, \"SELECT * FROM ds_f5dc04d24a9f44d18e8c1554888b730e WHERE registrations >= 300\")\nroot = GeoMap([36.8, -1.3], 10, \"light\", [big])",
+  "text": "",
+  "usage": {
+    "input_tokens": 3453,
+    "output_tokens": 97,
+    "usage_source": "estimated"
+  }
+}

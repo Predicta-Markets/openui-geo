@@ -1,0 +1,300 @@
+[
+  {
+    "function": {
+      "description": "Describe one dataset. The short brief is one line. The full brief adds the schema, statistics and up to 10 stored sample rows. Runs no query.",
+      "name": "describe_dataset",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "description": "short (default) or full",
+            "enum": [
+              "short",
+              "full"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "Dataset ID, for example ds_wards_2022",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List the datasets this host owns or was granted, with one-line briefs. Returns no rows.",
+      "name": "list_datasets",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "description": "Only datasets owned by this host",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Only datasets of this kind",
+            "enum": [
+              "vector",
+              "points",
+              "raster",
+              "table",
+              "projection",
+              "boundary"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Match the names in one column of a dataset to the codes of a boundary, for example ward names to ward codes. The result gives each distinct name a code (matched exactly, or a suggestion with a confidence), the best candidates for the rest, and the names that matched nothing. Use only the codes in this result; never invent or guess a code, and ask the user about names without one. The result is saved as a join dataset with its ID, and the source data is not changed.",
+      "name": "match_geography",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "description": "Column with the names, as declared in the dataset",
+            "minLength": 1,
+            "type": "string"
+          },
+          "dataset": {
+            "description": "Dataset ID with the names, for example ds_stages_sample",
+            "type": "string"
+          },
+          "parent_scope": {
+            "description": "Only names under this parent code of the boundary",
+            "type": "string"
+          },
+          "target": {
+            "description": "Boundary ID to match to, for example bnd_ke_adm3_2022",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "column",
+          "target"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Compute per-zone statistics of one raster band over zones: a boundary, or a vector layer stored as GeoParquet, for example the mean rainfall per ward. The raster and the zones must both be in EPSG:4326. The result is saved as a table dataset keyed by the zones' code field, with its ID, row count and columns, and joins to the boundary or layer on that field. Returns no rows and no geometry; use run_sql on the saved dataset to read the values.",
+      "name": "raster_stats",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "band": {
+            "description": "Band number, from 1 (default)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "raster": {
+            "description": "Raster dataset ID, for example ds_rainfall",
+            "type": "string"
+          },
+          "stats": {
+            "description": "Statistics to compute for each zone",
+            "items": {
+              "enum": [
+                "mean",
+                "min",
+                "max",
+                "sum",
+                "count",
+                "p10",
+                "p90"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "zone_field": {
+            "description": "Vector zones only: the column that holds the zone code. Not needed for a boundary.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "zones": {
+            "description": "Boundary ID, for example bnd_ke_adm3_2022, or a vector dataset ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raster",
+          "zones",
+          "stats"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Move a dataset's values from one geography to another through a crosswalk. Counts are summed; rates take an area-weighted mean. The result is estimated: say so when you show it. Returns the new dataset ID.",
+      "name": "reaggregate",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "description": "Numeric columns to move. Omit it to move every numeric column except the key.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "crosswalk": {
+            "description": "A crosswalk ID (cw_...). Omit it to use the area crosswalk for the pair.",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "The dataset ID, for example ds_wards_2022. It must be a file dataset keyed to `from`.",
+            "type": "string"
+          },
+          "from": {
+            "description": "The boundary ID the dataset is keyed to now.",
+            "type": "string"
+          },
+          "method": {
+            "description": "sum for counts; mean for rates (area crosswalks only).",
+            "enum": [
+              "sum",
+              "mean"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "description": "The boundary ID to move the values to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "from",
+          "to",
+          "method"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Register a projection that the host computed. geo-server never computes projections. Not available yet: the call answers 501.",
+      "name": "register_projection",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "description": "Location of the projection file, a Parquet file in the projection contract",
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the projection, sentence case",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "location"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Run one read-only SELECT over datasets. Datasets are tables named by their ID, for example FROM ds_wards_2022. Up to 20 rows come back inline, without geometry columns. A larger file-dataset result is saved as a new dataset and returns its ID. A larger PostGIS result is not returned: add a LIMIT or an aggregate and run it again.",
+      "name": "run_sql",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "sql": {
+            "description": "One SELECT statement",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Assign each point of a dataset to one area of a boundary and count or aggregate the points per area. The result is a table dataset keyed by the boundary's code, which a map can use directly. Points must be a file dataset in EPSG:4326. A point on a shared edge counts once, in the lower-coded area. Points outside every area are reported in the summary, not dropped.",
+      "name": "spatial_join",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregates": {
+            "description": "What to aggregate per area. Leave empty for a point count only.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "column": {
+                  "description": "A column of the points dataset",
+                  "type": "string"
+                },
+                "fn": {
+                  "description": "count counts non-null values; sum, mean and max need a numeric column",
+                  "enum": [
+                    "count",
+                    "sum",
+                    "mean",
+                    "max"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "column",
+                "fn"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "points": {
+            "description": "The ID of a points dataset, for example ds_stages_2026",
+            "type": "string"
+          },
+          "target": {
+            "description": "The ID of a boundary, for example bnd_ke_adm3_2022",
+            "type": "string"
+          }
+        },
+        "required": [
+          "points",
+          "target"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

@@ -1,0 +1,9 @@
+# q01-wards-by-county: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: describe_dataset
+        arguments: {id: "{{ds:wards}}", detail: "short"}
+  - lang: |
+      wards = VectorLayer("wards_layer", "{{ds:wards}}", "parent_pcode", "categorical")
+      legend = MapLegend("Parent county", "wards_layer")
+      root = GeoMap([36.8, -1.3], 10, "light", [wards, legend])

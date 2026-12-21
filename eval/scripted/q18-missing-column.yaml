@@ -1,0 +1,6 @@
+# q18-missing-column: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: describe_dataset
+        arguments: {id: "{{ds:wards}}", detail: "short"}
+  - text: "The wards dataset has no population column. Its columns are pcode, ward_name and parent_pcode. Should I colour the wards by county instead?"
