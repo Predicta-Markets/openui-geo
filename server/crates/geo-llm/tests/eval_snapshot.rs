@@ -32,6 +32,12 @@ fn eval_fragment() -> String {
     fragment(&eval_components()).expect("every eval component is in the contract")
 }
 
+/// The reference fragment the 2000-character budget is set on (`budget.rs`). The eval reports its size.
+fn reference_fragment() -> String {
+    fragment(&["GeoMap", "VectorLayer", "MapLegend"])
+        .expect("the reference components are in the contract")
+}
+
 fn eval_tools_json() -> String {
     let mut text =
         serde_json::to_string_pretty(&render(Format::OpenAi)).expect("tool definitions serialise");
@@ -60,14 +66,11 @@ fn the_eval_fragment_matches_its_snapshot() {
 }
 
 #[test]
-fn the_eval_tool_definitions_match_their_snapshot() {
-    check_snapshot("testdata/llm/eval-tools-openai.json", &eval_tools_json());
+fn the_reference_fragment_matches_its_snapshot() {
+    check_snapshot("testdata/llm/reference-fragment.txt", &reference_fragment());
 }
 
 #[test]
-fn a_changed_snapshot_is_detected() {
-    // The comparison itself: a fresh text that differs by one byte is not equal.
-    let fresh = eval_fragment();
-    let grown = format!("{fresh} ");
-    assert_ne!(fresh, grown);
+fn the_eval_tool_definitions_match_their_snapshot() {
+    check_snapshot("testdata/llm/eval-tools-openai.json", &eval_tools_json());
 }

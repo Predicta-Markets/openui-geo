@@ -8,9 +8,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest",
-    "run:live": "tsx run.ts --mode live",
     "replay": "tsx run.ts --mode replay",
     "scripted": "tsx run.ts --mode scripted",
+    "live": "tsx run.ts --mode live",
     "seed": "tsx seed.ts"
   },
   "dependencies": {

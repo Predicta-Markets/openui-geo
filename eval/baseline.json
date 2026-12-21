@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "tokenizer": "o200k_base",
+  "questions": 22,
+  "passed": 22,
+  "pass_rate": 1,
+  "fragment_chars": 3978,
+  "fragment_tokens": 958,
+  "tool_json_chars": 9934,
+  "tool_json_tokens": 2200,
+  "reference_fragment_chars": 1617,
+  "mean_input_tokens": 3462.9
+}

@@ -1,0 +1,7 @@
+# q19-register-projection: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: register_projection
+        arguments: {name: "wards_2040", location: "s3://openui-geo/projections/wards_2040.parquet"}
+  - lang: |
+      I can't register a projection yet, because projection registration is not available on this server. Once it is, I can add the 2040 wards to the map.

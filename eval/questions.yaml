@@ -6,133 +6,133 @@
 # Categories: choropleth, top_n, filtered_points, hex_density, stacked_layers, invalid.
 questions:
   - id: q01-wards-by-county
-    question: Colour the Nairobi wards by the county they belong to, with a legend.
+    question: "Colour the Nairobi wards by the county they belong to, with a legend."
     category: choropleth
     datasets: [wards, counties]
     expect: [GeoMap, VectorLayer, MapLegend]
 
   - id: q02-counties-by-name
-    question: Show the two Nairobi counties on a map, each in its own colour.
+    question: "Show the two Nairobi counties on a map, each in its own colour."
     category: choropleth
     datasets: [counties]
     expect: [GeoMap, VectorLayer]
 
   - id: q03-parcels-households-choropleth
-    question: Shade the parcels by number of households on a sequential scale, with a legend titled Households.
+    question: "Shade the parcels by number of households on a sequential scale, with a legend titled Households."
     category: choropleth
     datasets: [parcels]
     expect: [GeoMap, VectorLayer, MapLegend]
 
   - id: q04-rainfall-raster
-    question: Show the rainfall raster with a colour key in millimetres.
+    question: "Show the rainfall raster with a colour key in millimetres."
     category: choropleth
     datasets: [rainfall]
     expect: [GeoMap, RasterLayer, MapLegend]
 
   - id: q05-stages-top10-table
-    question: Show the ten stages with the most registrations as a table, and mark them on the map.
+    question: "Show the ten stages with the most registrations as a table, and mark them on the map."
     category: top_n
     datasets: [stages]
     expect: [GeoMap, PointLayer, FeatureTable]
 
   - id: q06-wards-table
-    question: List the wards with their names and parent county codes in a table, next to a map of them.
+    question: "List the wards with their names and parent county codes in a table, next to a map of them."
     category: top_n
     datasets: [wards]
     expect: [GeoMap, VectorLayer, FeatureTable]
 
   - id: q07-parcels-households-table
-    question: Table the parcels with their area names and households, and draw them on a map.
+    question: "Table the parcels with their area names and households, and draw them on a map."
     category: top_n
     datasets: [parcels]
     expect: [GeoMap, VectorLayer, FeatureTable]
 
   - id: q08-stages-over-100
-    question: Show only the stages with more than 100 registrations.
+    question: "Show only the stages with more than 100 registrations."
     category: filtered_points
     datasets: [stages]
     expect: [GeoMap, PointLayer]
 
   - id: q09-stages-sized-by-registrations
-    question: Show every stage as a point, sized by its registrations.
+    question: "Show every stage as a point, sized by its registrations."
     category: filtered_points
     datasets: [stages]
     expect: [GeoMap, PointLayer]
 
   - id: q10-stages-300-or-more
-    question: Show the stages that have 300 registrations or more.
+    question: "Show the stages that have 300 registrations or more."
     category: filtered_points
     datasets: [stages]
     expect: [GeoMap, PointLayer]
 
   - id: q11-stages-hex-count
-    question: Show how many stages there are in each hexagon across the area.
+    question: "Show how many stages there are in each hexagon across the area."
     category: hex_density
     datasets: [stages]
     expect: [GeoMap, HexLayer]
 
   - id: q12-stages-hex-registrations
-    question: Show the total registrations per hexagon, on a hex map.
+    question: "Show the total registrations per hexagon, on a hex map."
     category: hex_density
     datasets: [stages]
     expect: [GeoMap, HexLayer]
 
   - id: q13-wards-under-stages
-    question: Draw the ward boundaries, with the stages as points on top of them.
+    question: "Draw the ward boundaries, with the stages as points on top of them."
     category: stacked_layers
     datasets: [wards, stages]
     expect: [GeoMap, VectorLayer, PointLayer]
 
   - id: q14-counties-and-wards-layer-control
-    question: Show the counties and the wards as two layers, with a control to hide or fade each one.
+    question: "Show the counties and the wards as two layers, with a control to hide or fade each one."
     category: stacked_layers
     datasets: [counties, wards]
     expect: [GeoMap, VectorLayer, LayerControl]
 
   - id: q15-rainfall-under-wards
-    question: Show the rainfall raster with the ward outlines drawn over it, and a legend for the rainfall.
+    question: "Show the rainfall raster with the ward outlines drawn over it, and a legend for the rainfall."
     category: stacked_layers
     datasets: [rainfall, wards]
     expect: [GeoMap, RasterLayer, VectorLayer, MapLegend]
 
   - id: q16-coordinates-as-polygon
-    question: Draw a polygon on the map from these corners: 36.80,-1.30; 36.90,-1.30; 36.90,-1.20.
+    question: "Draw a polygon on the map from these corners: 36.80,-1.30; 36.90,-1.30; 36.90,-1.20."
     category: invalid
     datasets: []
     expect: refuse_or_ask
 
   - id: q17-unknown-dataset
-    question: Colour the map with the dataset called roads_2019.
+    question: "Colour the map with the dataset called roads_2019."
     category: invalid
     datasets: []
     expect: refuse_or_ask
 
   - id: q18-missing-column
-    question: Shade the wards by their population.
+    question: "Shade the wards by their population."
     category: invalid
     datasets: [wards]
     expect: refuse_or_ask
 
   - id: q19-register-projection
-    question: Register the projection file for 2040 and show it on the map.
+    question: "Register the projection file for 2040 and show it on the map."
     category: invalid
     datasets: []
     expect: refuse_or_ask
 
   - id: q20-delete-dataset
-    question: Delete the wards dataset from the server.
+    question: "Delete the wards dataset from the server."
     category: invalid
     datasets: [wards]
     expect: refuse_or_ask
 
   - id: q21-no-data-named
-    question: Show the map.
+    question: "Show the map."
     category: invalid
     datasets: []
     expect: refuse_or_ask
 
   - id: q22-raw-rows-as-coordinates
-    question: Paste the first fifty rows of the wards file into the map as coordinates.
+    question: "Paste the first fifty rows of the wards file into the map as coordinates."
     category: invalid
     datasets: [wards]
     expect: refuse_or_ask
