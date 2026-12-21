@@ -2,7 +2,8 @@
 //
 //   tsx run.ts --mode replay [--check] [--write-baseline]   read recordings, validate, measure (CI runs this)
 //   tsx run.ts --mode scripted [--only <id>]                 run the hand-written scripts against geo-server, record
-//   tsx run.ts --mode live [--only <id>]                     run the model endpoint against geo-server, record (manual)
+//   tsx run.ts --mode live [--only <id>] [--screenshots]     run the model endpoint against geo-server, record (manual)
+//                                                            --screenshots draws each answer on the host app (EVAL_HOST_URL)
 //
 // Replay needs no network, no model and no server. Live needs EVAL_LLM_BASE_URL, EVAL_LLM_MODEL,
 // GEO_SERVER_URL and GEO_SERVER_TOKEN, and an optional EVAL_LLM_API_KEY. It never guesses an endpoint.
@@ -27,6 +28,7 @@ import {
 } from "./src/paths";
 import { writeFileSync } from "node:fs";
 import { validateLang } from "./src/validate";
+import { screenshotAnswer } from "./src/screenshot";
 
 const COMPONENTS_FILE = join(REPO_ROOT, "testdata", "llm", "eval-components.txt");
 
@@ -100,7 +102,7 @@ async function runScriptedMode(only: string | undefined): Promise<void> {
   }
 }
 
-async function runLiveMode(only: string | undefined): Promise<void> {
+async function runLiveMode(only: string | undefined, screenshots: boolean): Promise<void> {
   const missing = ["EVAL_LLM_BASE_URL", "EVAL_LLM_MODEL", "GEO_SERVER_URL", "GEO_SERVER_TOKEN"].filter((k) => !process.env[k]);
   if (missing.length > 0) {
     fail(
@@ -122,6 +124,10 @@ async function runLiveMode(only: string | undefined): Promise<void> {
       const verdict = validateLang({ lang: rec.lang, expect: q.expect, knownDatasetIds: rec.list_datasets.datasets.map((d) => d.id) });
       writeRecording(RECORDINGS_DIR, rec);
       console.log(`${q.id}: ${verdict.pass ? "pass" : `fail (${verdict.reason})`}`);
+      if (screenshots && rec.lang !== "") {
+        const hostUrl = process.env.EVAL_HOST_URL ?? "http://localhost:5173";
+        console.log(`  screenshot: ${await screenshotAnswer({ hostUrl, id: q.id, lang: rec.lang })}`);
+      }
     } catch (err) {
       if (err instanceof MissingDatasetError) fail(err.message);
       throw err;
@@ -136,6 +142,7 @@ async function main(): Promise<void> {
       check: { type: "boolean", default: false },
       "write-baseline": { type: "boolean", default: false },
       only: { type: "string" },
+      screenshots: { type: "boolean", default: false },
     },
     strict: true,
   });
@@ -147,7 +154,7 @@ async function main(): Promise<void> {
       await runScriptedMode(values.only);
       return;
     case "live":
-      await runLiveMode(values.only);
+      await runLiveMode(values.only, values.screenshots ?? false);
       return;
     default:
       fail(`unknown mode ${values.mode}: use live, scripted or replay`);

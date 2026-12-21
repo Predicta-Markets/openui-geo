@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
+import { EvalRender } from "./eval/EvalRender";
 import {
   ChangeLayer,
   ContractVersionNotice,
@@ -287,4 +288,6 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+// `/eval/` draws one evaluation answer (see src/eval/EvalRender.tsx); every other path is the QA app.
+const Page = window.location.pathname.startsWith("/eval") ? EvalRender : App;
+createRoot(document.getElementById("root")!).render(<Page />);

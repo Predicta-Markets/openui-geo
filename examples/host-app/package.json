@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@levdex/openui-geo": "workspace:*",
+    "@openuidev/react-lang": "1.3.0",
     "maplibre-gl": "^6.0.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0"
