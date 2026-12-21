@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+server/crates/geo-server/data/

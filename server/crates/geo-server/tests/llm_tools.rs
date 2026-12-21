@@ -105,7 +105,7 @@ async fn tool_definitions_come_in_each_format() {
     let (res, body) = send(&app, get_with_token("/v1/llm/tools", "tok-levdex")).await;
     assert_eq!(res.status(), StatusCode::OK);
     let list = json(&body);
-    assert_eq!(list.as_array().unwrap().len(), 7);
+    assert_eq!(list.as_array().unwrap().len(), 8);
     assert_eq!(list[0]["type"], "function");
 
     let (res, body) = send(
