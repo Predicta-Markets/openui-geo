@@ -94,9 +94,10 @@ vi.mock("@deck.gl/mapbox", () => ({ MapboxOverlay: class { setProps = vi.fn(); }
 
 import { GeoMap } from "./GeoMap";
 import { GeoProvider } from "./provider";
-import { useLayerMeta, useLayerStatuses, type LayerStatus } from "./layer-registry";
+import { useGeoMapLayers, useLayerMeta, useLayerStatuses, type LayerStatus } from "./layer-registry";
+import type { StackItem } from "./layer-stack";
 import { VectorLayer, type VectorLayerMeta, type VectorLayerProps } from "./VectorLayer";
-import { colorFor, numericScale } from "./scale";
+import { colorFor } from "./scale";
 import type { BoundaryEntry } from "./api-types";
 
 const WARDS = "bnd_ke_adm3_2022";
@@ -176,12 +177,14 @@ function MetaProbe() {
   seenMeta = useLayerMeta<VectorLayerMeta>("joined");
   return null;
 }
+let stack: readonly StackItem[] | undefined;
 function StatusProbe() {
   statuses = useLayerStatuses();
+  stack = useGeoMapLayers();
   return null;
 }
 
-function tree(props: Partial<VectorLayerProps>, server: Server) {
+function tree(props: Partial<VectorLayerProps>, server: Server, after?: VectorLayerProps) {
   return createElement(
     GeoProvider,
     { endpoint: "http://geo.test", fetch: fakeServer(server) as typeof fetch },
@@ -189,6 +192,7 @@ function tree(props: Partial<VectorLayerProps>, server: Server) {
       GeoMap,
       {},
       createElement(VectorLayer, { key: "joined", ...BASE, ...props } as VectorLayerProps),
+      after ? createElement(VectorLayer, { key: "after", ...after }) : null,
       createElement(MetaProbe, { key: "meta" }),
       createElement(StatusProbe, { key: "status" }),
     ),
@@ -206,6 +210,7 @@ afterEach(() => {
   requests = [];
   seenMeta = undefined;
   statuses = undefined;
+  stack = undefined;
   document.body.innerHTML = "";
 });
 
@@ -214,12 +219,16 @@ async function settle() {
   for (let i = 0; i < 12; i++) await flush();
 }
 
-async function render(props: Partial<VectorLayerProps> = {}, server: Server = { datasets: { ds_join: JOIN_DATASET } }): Promise<(typeof fake.maps)[number]> {
+async function render(
+  props: Partial<VectorLayerProps> = {},
+  server: Server = { datasets: { ds_join: JOIN_DATASET } },
+  after?: VectorLayerProps,
+): Promise<(typeof fake.maps)[number]> {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(tree(props, server));
+    root!.render(tree(props, server, after));
   });
   await act(async () => fake.maps[fake.maps.length - 1]!.loadStyle());
   await settle();
@@ -260,8 +269,19 @@ describe("VectorLayer on a keyed table (spatial-join output)", () => {
       if (pcode === "KE047012") continue;
       expect(pairs.get(pcode), pcode).toBe(colorFor(scale, count));
     }
-    // The scale of the props is the one the layer draws with.
-    expect(colorFor(numericScale("sequential", { breaks: [0, 35, 45, 61] }), 50)).toBe(pairs.get("KE047002"));
+  });
+
+  it("keeps its place under a layer declared after it once the dataset resolves", async () => {
+    const map = await render({}, { datasets: { ds_join: JOIN_DATASET, ds_geo: { id: "ds_geo", name: "Geo", kind: "geometry" } } }, {
+      id: "points",
+      dataset: "ds_geo",
+      colorBy: "point_count",
+      scale: "sequential",
+      breaks: [0, 35, 45, 61],
+    });
+    expect(map.layers).toEqual(expect.arrayContaining(["joined-L0-fill", "points-fill"]));
+    // Bottom to top: the join layer stays under the layer declared after it.
+    expect(stack?.map((s) => s.id)).toEqual(["joined", "points"]);
   });
 
   it("gives a ward whose count is zero the class of zero, not the no-data colour", async () => {

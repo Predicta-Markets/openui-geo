@@ -184,9 +184,10 @@ export function keyedTableBoundary(dataset: DatasetRecord | undefined): string |
 
 /**
  * Chooses how a VectorLayer without `levels` is drawn. The dataset is read first and handed to
- * DatasetVectorLayer, which stays mounted from the first render (so the layer keeps its place in the
- * stack from the start). A keyed table switches to one level on its boundary's tiles: the join
- * output has no tiles of its own, so DatasetVectorLayer never asks for them (see the tile gate there).
+ * DatasetVectorLayer, which registers the layer from the first render. A keyed table switches to one
+ * level on its boundary's tiles: the join output has no tiles of its own, so DatasetVectorLayer never
+ * asks for them (see the tile gate there). The switch unregisters and registers the same ID in one
+ * commit, and the registry keeps the layer's stack place across that (see LayerRegistry.register).
  */
 function InferredVectorLayer(callerProps: VectorLayerProps) {
   const dataset = useDataset(callerProps.dataset);

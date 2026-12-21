@@ -83,13 +83,23 @@ export class LayerRegistry {
   /** The map's scenario, set by a ScenarioControl. Undefined until one sets it. */
   private scenarioValue: string | undefined;
 
+  /**
+   * Stack places of layers unregistered in the current task, by ID. A component that swaps its
+   * child (for example a VectorLayer that learns its dataset is a join output) unregisters and
+   * registers the same ID in one React commit; it keeps its place instead of moving to the top.
+   * Cleared on the next microtask, so a layer removed for good and added later still goes on top.
+   */
+  private released = new Map<string, number>();
+
   register(reg: LayerRegistration): () => void {
     const prev = this.entries.get(reg.id);
+    const reused = this.released.get(reg.id);
+    this.released.delete(reg.id);
     const stored: Stored = {
       id: reg.id,
       kind: reg.kind,
       order: reg.order,
-      seq: prev?.seq ?? this.seq++,
+      seq: prev?.seq ?? reused ?? this.seq++,
       create: reg.create,
       version: reg.version,
       style: reg.style ?? {},
@@ -102,6 +112,8 @@ export class LayerRegistry {
     return () => {
       if (this.entries.get(reg.id) === stored) {
         this.entries.delete(reg.id);
+        if (this.released.size === 0) queueMicrotask(() => this.released.clear());
+        this.released.set(reg.id, stored.seq);
         this.statusMap.delete(reg.id);
         this.statusSnapshot = new Map(this.statusMap);
         this.metaMap.delete(reg.id);
