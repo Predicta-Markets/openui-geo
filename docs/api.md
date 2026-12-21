@@ -19,6 +19,7 @@ Authentication: bearer tokens (OpenAPI `bearer` scheme). Operations marked "Need
 | GET | [`/v1/boundaries`](#get-v1boundaries) | List boundaries |
 | POST | [`/v1/boundaries`](#post-v1boundaries) | Register a boundary |
 | GET | [`/v1/boundaries/{id}/codes`](#get-v1boundariesidcodes) | Search the codes of a boundary |
+| POST | [`/v1/boundaries/{id}/rollup`](#post-v1boundariesidrollup) | Roll a dataset up to a coarser boundary |
 | POST | [`/v1/crosswalks`](#post-v1crosswalks) | Register a crosswalk |
 | GET | [`/v1/datasets`](#get-v1datasets) | List datasets |
 | POST | [`/v1/datasets`](#post-v1datasets) | Register a dataset from an upload, a URL or a PostGIS source |
@@ -120,6 +121,31 @@ Needs a bearer token: `Authorization: Bearer <token>`.
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 403 | The boundary belongs to another host. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such boundary. | [ErrorEnvelope](#errorenvelope) |
+
+### POST /v1/boundaries/{id}/rollup
+
+Roll a dataset up to a coarser boundary.
+
+Sums counts from a finer boundary to its parent boundary through the parent links of the catalog. The result is a derived dataset keyed to the coarse boundary, labelled Rolled up.
+
+Needs a bearer token: `Authorization: Bearer <token>`.
+
+| Name | In | Required | Type | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | path | yes | string | The coarse boundary's ID. |
+
+Request body:
+
+- `application/json`: [RollupRequest](#rolluprequest)
+
+| Status | Meaning | Body |
+| --- | --- | --- |
+| 201 | The rolled-up dataset. | [RollupResponse](#rollupresponse) |
+| 400 | Invalid request. | [ErrorEnvelope](#errorenvelope) |
+| 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
+| 404 | No such boundary or dataset. | [ErrorEnvelope](#errorenvelope) |
+| 422 | The dataset cannot be rolled up this way (projected, not keyed to from, from does not descend from the boundary, vintage mismatch, non-numeric column, or unmatched source codes). | [ErrorEnvelope](#errorenvelope) |
+| 503 | DuckDB is not available, or timed out. | [ErrorEnvelope](#errorenvelope) |
 
 ### POST /v1/crosswalks
 
@@ -352,7 +378,7 @@ Request body:
 | 401 | Missing or invalid token. | [ErrorEnvelope](#errorenvelope) |
 | 403 | A dataset belongs to another host. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such dataset or boundary. | [ErrorEnvelope](#errorenvelope) |
-| 422 | Points not a file, not in EPSG:4326 or not points, or boundary has no joinable geometry (`boundary_no_geometry`). The operator can run `geo-server backfill-boundary-geometry` for a boundary that has a zones file; any other boundary must be registered again. | [ErrorEnvelope](#errorenvelope) |
+| 422 | Points not a file, not in EPSG:4326 or not points, or boundary has no joinable geometry. | [ErrorEnvelope](#errorenvelope) |
 | 504 | Timeout (code query_timeout). | [ErrorEnvelope](#errorenvelope) |
 
 ### GET /v1/jobs/{id}
@@ -577,7 +603,14 @@ Type: object.
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `brief` | string | yes | One line: `<id>: <count> <units>, code=<field>, parent=<parent or none>`. |
+| `code_field` | string | yes | The column of the boundary's file that holds the code. |
 | `id` | string | yes |  |
+| `level_title` | string | yes | The display title of the level, the plural of its unit label, such as `Wards`. |
+| `max_zoom` | integer (int32) | yes | The last zoom at which the boundary's tiles show (catalog default 12). |
+| `min_zoom` | integer (int32) | yes | The first zoom at which the boundary's tiles show (catalog default 0). |
+| `name_field` | string or null | no | The column that holds the display name, or null when the catalog has none. |
+| `parent` | string or null | no | The parent boundary's ID, or null for the top level. |
+| `vintage` | string | yes | The boundary's version. |
 
 ### BoundaryLines
 
@@ -781,6 +814,30 @@ The result: the new dataset and how it was estimated.
 | --- | --- | --- | --- |
 | `id` | string | yes | The new `proj_` dataset ID. |
 | `summary` | object | yes | Periods, scenarios, row count, share with intervals and columns. |
+
+### RollupRequest
+
+The roll-up request: a file dataset keyed to a finer boundary, and the counts to sum up.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `columns` | array of string | yes | Numeric count columns to sum up to the coarse boundary. Rates are not rolled up. |
+| `dataset` | string | yes | A file dataset keyed to `from` through its `geometry_ref`. |
+| `from` | string | yes | The finest boundary the dataset is keyed to. It must descend from the path's boundary. |
+
+### RollupResponse
+
+The roll-up result: a new dataset keyed to the coarse boundary, holding exact sums of its units.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `dataset_id` | string | yes |  |
+| `expires_at` | string | yes |  |
+| `from` | string | yes | The finest boundary the values came from. |
+| `label` | string | yes | Always `Rolled up`: exact sums of the parent links, not an estimate. |
+| `method` | string | yes | Always `parent_sum`. |
+| `row_count` | integer (int64) | yes |  |
+| `to` | string | yes | The boundary the values are keyed to now (the path's `{id}`). |
 
 ### RowView
 
