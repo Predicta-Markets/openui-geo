@@ -47,6 +47,19 @@ pub async fn serve(config: Config) -> Result<(), String> {
             "DuckDB h3 extension not loaded from GEO_DUCKDB_EXTENSION_DIR; HexLayer aggregation will fail (install it there as server/Dockerfile does)"
         );
     }
+    // Unscoped connections are open to every token host, so warn when there is more than one host.
+    if config.tokens.len() > 1 {
+        for (name, _) in config
+            .pg_connections
+            .iter()
+            .filter(|(_, c)| c.hosts.is_none())
+        {
+            tracing::warn!(
+                connection = %name,
+                "GEO_PG_CONNECTIONS connection has no hosts list, so every host can register datasets on it; set hosts to limit it"
+            );
+        }
+    }
     let pool = db::connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot connect to the database: {e}"))?;

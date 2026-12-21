@@ -84,6 +84,13 @@ row cannot hide a leak behind a successful call from A. The test fails when:
 Creation rows are judged differently: each host may create, and the object it creates must then be
 private to its creator.
 
+A PostGIS connection (`GEO_PG_CONNECTIONS`) can be limited to a list of hosts. A host outside the list
+gets the same 400 as for an unknown connection, and the check runs before the connection's role is
+tried, so a refused host learns nothing about the database. The tests are in
+`server/crates/geo-server/tests/postgis_sources.rs`. Tiles and queries check the dataset's owner
+against the list again, so removing a host from the list also stops its datasets (see "Per-host scope
+of PostGIS connections" below).
+
 Projections (`POST /v1/projections`) have no row yet because that route does not exist. The
 completeness test fails when the route lands without one.
 
