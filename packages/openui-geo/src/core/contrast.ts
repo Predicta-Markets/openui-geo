@@ -1,7 +1,7 @@
 // Text contrast for labels drawn on map fills (WCAG 2.x). A label is drawn over a fill that the map
 // draws at some opacity over the map background, so the contrast is measured on that composite,
 // not on the raw fill. Pure functions; the colours come from palette.ts.
-import { MAP_BACKGROUND, TEXT_DARK, TEXT_LIGHT } from "./palette";
+import { MAP_BACKGROUND, TEXT_BLACK, TEXT_DARK, TEXT_LIGHT } from "./palette";
 
 /** The red, green and blue channels of a `#rrggbb` colour. */
 export function hexToRgb(hex: string): [number, number, number] {
@@ -39,8 +39,29 @@ export function composite(fill: string, opacity: number, background: string = MA
 /**
  * The label colour for text over a fill drawn at `opacity`: whichever of TEXT_DARK and TEXT_LIGHT
  * gives the higher contrast on the composite. The map draws a halo of the other colour under it.
+ * Not safe for sequential fills: use `sequentialLabelColor` there.
  */
 export function textColorFor(fill: string, opacity: number): string {
   const seen = composite(fill, opacity);
   return contrastRatio(TEXT_DARK, seen) >= contrastRatio(TEXT_LIGHT, seen) ? TEXT_DARK : TEXT_LIGHT;
+}
+
+/**
+ * The label colour for text over a sequential fill drawn at `opacity`. Use this, not `textColorFor`,
+ * for any sequential fill: `textColorFor` only chooses between dark and light, and the darkest
+ * sequential blue at 0.8 fails 4.5:1 with both. This returns the `textColorFor` colour when it
+ * reaches 4.5:1 on the composite; otherwise the best of TEXT_DARK, TEXT_LIGHT and TEXT_BLACK.
+ * TEXT_BLACK is the one case that needs a halo: draw a white halo (TEXT_LIGHT) with it, not the
+ * dark one. Black or white always reaches about 4.58:1 on any colour, so a passing colour exists
+ * at every opacity from 0 to 1.
+ */
+export function sequentialLabelColor(fill: string, opacity: number): string {
+  const seen = composite(fill, opacity);
+  const first = textColorFor(fill, opacity);
+  if (contrastRatio(first, seen) >= 4.5) return first;
+  let best = TEXT_DARK;
+  for (const candidate of [TEXT_LIGHT, TEXT_BLACK]) {
+    if (contrastRatio(candidate, seen) > contrastRatio(best, seen)) best = candidate;
+  }
+  return best;
 }
