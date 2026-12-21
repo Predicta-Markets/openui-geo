@@ -292,6 +292,15 @@ impl Config {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
 
+    /// Whether a live-source dataset owned by `owner_host` on `connection` may still be served
+    /// (OUG-47). Checked on every read, so a scope tightened later covers earlier registrations.
+    /// It reads the config, not the pool map: a connection's pool exists whatever its scope.
+    pub fn connection_serves(&self, connection: &str, owner_host: &str) -> bool {
+        self.pg_connections
+            .get(connection)
+            .is_some_and(|c| c.allows_host(owner_host))
+    }
+
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let mut problems = Vec::new();
         let get = |k: &str| {

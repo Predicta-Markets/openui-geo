@@ -590,3 +590,193 @@ async fn connection_hosts_scope_registration() {
     assert_eq!(d["owner_host"], "other");
     db.drop_db().await;
 }
+
+/// A guarded query as `token`, returning the status and the raw body.
+async fn query_as(app: &geo_server::app::Router, token: &str, sql: &str) -> (StatusCode, Vec<u8>) {
+    let (res, bytes) = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/query")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(j!({"sql": sql, "format": "json"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    (res.status(), bytes)
+}
+
+#[tokio::test]
+async fn a_tightened_scope_stops_earlier_registrations_at_use() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let open = app_for(&db, &url).await;
+    let (status, d) = register(
+        &open,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+
+    let (res, _) = send(
+        &open,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "before the scope is tightened"
+    );
+
+    // The operator now lists only `other`. levdex's dataset, registered earlier, is refused on
+    // every path: tilejson, tile and query.
+    let narrowed = app_scoped(&db, &url, Some(j!(["other"]))).await;
+    let (res, bytes) = send(
+        &narrowed,
+        common::get_with_token(&format!("/v1/tiles/{id}.json"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "tilejson");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (res, bytes) = send(
+        &narrowed,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "tile");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (status, bytes) = query_as(
+        &narrowed,
+        "tok-levdex",
+        &format!("SELECT ward_name FROM {id}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "query");
+    common::assert_error_shape(&bytes, "unavailable");
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_granted_dataset_stays_servable_on_a_connection_scoped_to_its_owner() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let scoped = app_scoped(&db, &url, Some(j!(["levdex"]))).await;
+    let (status, d) = register(
+        &scoped,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+    // Shared with `other`: the owner (levdex) is in scope, so the grant keeps working.
+    exec(
+        &db.pool,
+        &format!("INSERT INTO dataset_grants (dataset_id, host) VALUES ('{id}', 'other')"),
+    )
+    .await;
+
+    let (res, _) = send(
+        &scoped,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-other"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK, "granted tiles");
+    let (res, _) = send(
+        &scoped,
+        common::get_with_token(&format!("/v1/tiles/{id}.json"), "tok-other"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK, "granted tilejson");
+    let (status, bytes) = query_as(
+        &scoped,
+        "tok-other",
+        &format!("SELECT ward_name FROM {id} ORDER BY id"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(json(&bytes)["row_count"], 3);
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_mixed_owner_query_is_refused_when_one_owner_is_out_of_scope() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    // A second table, so the two datasets are two FROM items in one query.
+    exec(
+        &db.pool,
+        "CREATE TABLE public.live_wards_b AS SELECT * FROM public.live_wards",
+    )
+    .await;
+    exec(
+        &db.pool,
+        &format!("GRANT SELECT ON public.live_wards_b TO {role}"),
+    )
+    .await;
+    let url = role_url(&db.url, &role, &pw);
+    let open = app_for(&db, &url).await;
+    let (status, d) = register_as(
+        &open,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+        "tok-levdex",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let levdex_id = d["id"].as_str().unwrap().to_string();
+    let (status, d) = register_as(
+        &open,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards_b"}),
+        "tok-other",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let other_id = d["id"].as_str().unwrap().to_string();
+    exec(
+        &db.pool,
+        &format!("INSERT INTO dataset_grants (dataset_id, host) VALUES ('{levdex_id}', 'other')"),
+    )
+    .await;
+    let mixed = format!("SELECT count(*) AS n FROM {levdex_id}, {other_id}");
+
+    // With the connection open, the mixed query runs.
+    let (status, bytes) = query_as(&open, "tok-other", &mixed).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    // Scope the connection to `other`: the mixed query is refused as a whole, while a query over
+    // `other`'s own dataset still answers.
+    let scoped = app_scoped(&db, &url, Some(j!(["other"]))).await;
+    let (status, bytes) = query_as(&scoped, "tok-other", &mixed).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "mixed");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (status, bytes) = query_as(
+        &scoped,
+        "tok-other",
+        &format!("SELECT ward_name FROM {other_id}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    db.drop_db().await;
+}
