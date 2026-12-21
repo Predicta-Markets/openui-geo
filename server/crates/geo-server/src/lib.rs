@@ -1,6 +1,7 @@
 pub mod access;
 pub mod app;
 pub mod auth;
+pub mod backfill;
 pub mod boundaries;
 pub mod cli;
 pub mod config;

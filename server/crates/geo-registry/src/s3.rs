@@ -202,7 +202,13 @@ impl FileStore for S3FileStore {
         let got = client
             .get(&ObjectPath::from(key))
             .await
-            .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+            .map_err(|e| match e {
+                // A missing object is not a store failure: callers can tell "no such file" apart.
+                object_store::Error::NotFound { .. } => {
+                    RegistryError::NotFound(format!("no object at {location}"))
+                }
+                e => RegistryError::Unavailable(format!("reading {location}: {e}")),
+            })?;
         let mut stream = got.into_stream();
         let mut out = tokio::fs::File::create(dest)
             .await
