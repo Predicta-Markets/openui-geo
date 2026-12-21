@@ -116,6 +116,15 @@ describe("cross-fade opacity", () => {
     expect(opacityAt(fine, 8.5)).toBe(BASE_OPACITY);
   });
 
+  it("the finest level has no layer max zoom and stays opaque above its catalog max zoom", () => {
+    expect(fine.maxzoom).toBeUndefined();
+    expect(coarse.maxzoom).toBe(8.5);
+    for (const zoom of [WARDS_FROM_8.maxZoom - 0.5, WARDS_FROM_8.maxZoom, WARDS_FROM_8.maxZoom + 2, 22]) {
+      expect(opacityAt(fine, zoom)).toBe(BASE_OPACITY);
+      expect(levelIndexAt(plans, zoom)).toBe(1);
+    }
+  });
+
   it("the expression has ascending stops over zoom, from the switch out to the band end", () => {
     const expr = opacityExpression(coarse) as unknown[];
     expect(expr.slice(0, 3)).toEqual(["interpolate", ["linear"], ["zoom"]]);

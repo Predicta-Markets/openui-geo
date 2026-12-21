@@ -300,9 +300,11 @@ describe("VectorLayer with levels: zoom switches the level", () => {
     expect(map.layers).toEqual(expect.arrayContaining(["pop-L0-fill", "pop-L0-line", "pop-L0-highlight", "pop-L1-fill", "pop-L1-line", "pop-L1-highlight"]));
     expect(map.sources.has("pop-L0")).toBe(true);
     expect(map.sources.has("pop-L1")).toBe(true);
-    // The windows: counties to 8.5 (the cross-fade), wards from 8.
+    // The windows: counties to 8.5 (the cross-fade), wards from 8 with no max, so they overzoom past 12.
     expect(map.specs.get("pop-L0-fill")).toMatchObject({ minzoom: 0, maxzoom: 8.5 });
-    expect(map.specs.get("pop-L1-fill")).toMatchObject({ minzoom: 8, maxzoom: 12 });
+    expect(map.specs.get("pop-L1-fill")).toMatchObject({ minzoom: 8 });
+    expect(map.specs.get("pop-L1-fill")).not.toHaveProperty("maxzoom");
+    expect(map.specs.get("pop-L1-line")).not.toHaveProperty("maxzoom");
     expect(rollups).toBe(1);
   });
 

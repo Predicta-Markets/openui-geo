@@ -50,12 +50,23 @@ export function baseOpacity(layer: maplibregl.LayerSpecification): OpacityValue 
 }
 
 /**
- * The base opacity scaled by the shared opacity. An expression is multiplied, so a cross-fade keeps
- * its shape: `["*", expression, factor]`.
+ * The base opacity scaled by the shared opacity. A zoom expression cannot be wrapped (MapLibre only
+ * takes `["zoom"]` as the input of a top-level `interpolate` or `step`), so the factor goes into each
+ * output of the top-level expression: `["interpolate", i, ["zoom"], z0, o0 * f, z1, o1 * f, ...]`.
  */
 export function scaledOpacity(base: OpacityValue, factor: number): OpacityValue {
   if (typeof base === "number") return base * factor;
-  return factor === 1 ? base : ["*", base, factor];
+  if (factor === 1) return base;
+  const scale = (v: unknown): unknown => (typeof v === "number" ? v * factor : ["*", v, factor]);
+  if (base[0] === "interpolate") {
+    // [op, interpolation, input, z0, o0, z1, o1, ...]: outputs sit at index 4, 6, 8, ...
+    return base.map((v, i) => (i >= 4 && i % 2 === 0 ? scale(v) : v));
+  }
+  if (base[0] === "step") {
+    // [op, input, o0, z1, o1, z2, o2, ...]: outputs sit at index 2, 4, 6, ...
+    return base.map((v, i) => (i >= 2 && i % 2 === 0 ? scale(v) : v));
+  }
+  return ["*", base, factor];
 }
 
 /**

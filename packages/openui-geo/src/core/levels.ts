@@ -8,6 +8,7 @@
 //   Z is at least 1 above the previous switch in a chain, and Z + FADE must not pass F's max_zoom.
 // - The fade band is [Z, Z + FADE]. Opacity is BASE_OPACITY at the coarse side and 0 at the fine side
 //   before the band, the reverse after it. Only the coarse level's max zoom is widened to Z + FADE.
+//   The finest level has no layer max zoom, so it stays drawn (overzoomed) when zoomed in.
 // - Opacity is never interpolated below a level's own min zoom, so the fine tiles exist for the whole band.
 import { GeoError } from "./errors";
 import type { VectorFilter } from "./filter";
@@ -42,8 +43,12 @@ export interface LevelPlan extends LevelInfo {
   fadeOut?: number;
   /** The layer's minzoom: the switch in from the coarser level, or the catalog min for the coarsest. */
   minzoom: number;
-  /** The layer's maxzoom: the switch out to the finer level plus FADE, or the catalog max for the finest. */
-  maxzoom: number;
+  /**
+   * The layer's maxzoom: the switch out to the finer level plus FADE. Undefined for the finest level:
+   * its source overzooms past the catalog max_zoom, so the finest areas stay drawn when zoomed in
+   * (a MapLibre layer is hidden at zoom >= its maxzoom). The catalog max_zoom only bounds the fade.
+   */
+  maxzoom?: number;
   /** True for every level except the finest: its values are a roll-up of the finest dataset. */
   coarse: boolean;
 }
@@ -105,7 +110,7 @@ export function planLevels(levels: readonly LevelInfo[]): LevelPlan[] {
     fadeIn: k > 0 ? switches[k - 1] : undefined,
     fadeOut: k < n - 1 ? switches[k] : undefined,
     minzoom: k === 0 ? level.minZoom : switches[k - 1]!,
-    maxzoom: k === n - 1 ? level.maxZoom : switches[k]! + FADE,
+    maxzoom: k === n - 1 ? undefined : switches[k]! + FADE,
   }));
 }
 
@@ -131,7 +136,7 @@ export function opacityExpression(plan: LevelPlan): unknown[] {
 
 /** The opacity of one level at a zoom, as the expression gives it. Zero outside the layer window. */
 export function opacityAt(plan: LevelPlan, zoom: number): number {
-  if (zoom < plan.minzoom || zoom >= plan.maxzoom) return 0;
+  if (zoom < plan.minzoom || (plan.maxzoom !== undefined && zoom >= plan.maxzoom)) return 0;
   const stops = opacityStops(plan);
   if (zoom <= stops[0]![0]) return stops[0]![1];
   for (let i = 1; i < stops.length; i++) {

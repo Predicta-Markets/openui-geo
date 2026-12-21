@@ -410,7 +410,12 @@ export function buildLevelsBundle(
 
     const id = `${p.id}-L${k}`;
     const opacity = opacityExpression(plan) as maplibregl.ExpressionSpecification;
-    const common = { source: id, "source-layer": info.sourceLayer, minzoom: plan.minzoom, maxzoom: plan.maxzoom };
+    const common = {
+      source: id,
+      "source-layer": info.sourceLayer,
+      minzoom: plan.minzoom,
+      ...(plan.maxzoom !== undefined ? { maxzoom: plan.maxzoom } : {}),
+    };
     sources[id] = toSource(tilejson);
     layers.push(
       {
