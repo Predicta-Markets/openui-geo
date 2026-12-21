@@ -420,3 +420,236 @@ pub fn probe(opts: &Options, datasets: &[Dataset], sql: &str) -> Result<(), Quer
     let (conn, _) = prepare(opts, datasets, &[])?;
     conn.execute_batch(sql).map_err(engine)
 }
+
+/// How values are reaggregated: counts are summed, rates take the area-weighted mean (OUG-31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Sum,
+    Mean,
+}
+
+impl Method {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Sum => "sum",
+            Method::Mean => "mean",
+        }
+    }
+}
+
+/// One crosswalk row as the engine loads it. Values are bound, never spliced into SQL.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrosswalkRow {
+    pub from_code: String,
+    pub to_code: String,
+    pub weight: f64,
+    /// Present for area crosswalks; `mean` needs it.
+    pub overlap: Option<f64>,
+}
+
+/// The internal alias of the key in a reaggregation; no value column may have this name.
+pub const REAGGREGATE_RESERVED: &str = "_k";
+
+/// The key and value columns to reaggregate. The server checks every name against the dataset's
+/// schema before it gets here; this module only quotes them.
+#[derive(Debug, Clone)]
+pub struct ReaggregateSpec {
+    /// The dataset's key column (codes of the `from` boundary).
+    pub key: String,
+    /// The result's key column (the `to` boundary's code field).
+    pub out_key: String,
+    pub columns: Vec<String>,
+    pub method: Method,
+}
+
+/// What a reaggregation wrote and what it could not place.
+#[derive(Debug)]
+pub struct Reaggregated {
+    pub path: PathBuf,
+    /// Target rows written.
+    pub rows: i64,
+    /// Source rows whose key has no crosswalk row.
+    pub unmatched: i64,
+    /// Per value column: the part of the source values that lands in no target.
+    pub uncovered: Vec<(String, f64)>,
+}
+
+/// Reaggregates one file dataset through a crosswalk and writes the result as Parquet to
+/// `derived_dir/<file_name>`. Sources are joined on their key as text; the sum for a target is
+/// `Σ value × weight`; the mean is `Σ value × overlap / Σ overlap` over sources with a value.
+pub async fn reaggregate(
+    opts: &Options,
+    dataset: Dataset,
+    crosswalk: Vec<CrosswalkRow>,
+    spec: ReaggregateSpec,
+    derived_dir: PathBuf,
+    file_name: String,
+) -> Result<Reaggregated, QueryError> {
+    let opts = opts.clone();
+    let t = opts.timeout_ms;
+    with_deadline(t, move || {
+        if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+            return Err(QueryError::Engine("invalid derived file name".into()));
+        }
+        if spec.columns.is_empty() {
+            return Err(QueryError::rejected("Choose at least one numeric column."));
+        }
+        if spec.columns.iter().any(|c| c == REAGGREGATE_RESERVED) {
+            return Err(QueryError::rejected(format!(
+                "A column may not be named {REAGGREGATE_RESERVED}."
+            )));
+        }
+        if spec.method == Method::Mean && crosswalk.iter().any(|r| r.overlap.is_none()) {
+            return Err(QueryError::rejected(
+                "A mean needs overlap areas, which only area crosswalks carry.",
+            ));
+        }
+        std::fs::create_dir_all(&derived_dir).map_err(engine)?;
+        let dir = std::fs::canonicalize(&derived_dir).map_err(engine)?;
+        let path = dir.join(&file_name);
+        if path.parent() != Some(dir.as_path()) {
+            return Err(QueryError::Engine(
+                "derived path escapes its directory".into(),
+            ));
+        }
+        let view = dataset.id.clone();
+        let conn = prepare(
+            &opts,
+            std::slice::from_ref(&dataset),
+            std::slice::from_ref(&path),
+        )?;
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let handle = conn.interrupt_handle();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let flag = timed_out.clone();
+        let timeout = Duration::from_millis(opts.timeout_ms);
+        let timer = std::thread::spawn(move || {
+            if done_rx.recv_timeout(timeout).is_err() {
+                flag.store(true, Ordering::SeqCst);
+                handle.interrupt();
+            }
+        });
+        let result = reaggregate_on(&conn, &view, &crosswalk, &spec, &path);
+        let _ = done_tx.send(());
+        let _ = timer.join();
+        if timed_out.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&path);
+            return Err(QueryError::Timeout(opts.timeout_ms));
+        }
+        if result.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        result
+    })
+    .await
+}
+
+/// The SQL of one reaggregation, on a connection that already has the dataset view.
+fn reaggregate_on(
+    conn: &Connection,
+    view: &str,
+    crosswalk: &[CrosswalkRow],
+    spec: &ReaggregateSpec,
+    path: &Path,
+) -> Result<Reaggregated, QueryError> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE xw (from_code VARCHAR, to_code VARCHAR, weight DOUBLE, overlap DOUBLE);",
+    )
+    .map_err(engine)?;
+    {
+        let mut ins = conn
+            .prepare("INSERT INTO xw VALUES (?, ?, ?, ?)")
+            .map_err(engine)?;
+        for r in crosswalk {
+            ins.execute(duckdb::params![r.from_code, r.to_code, r.weight, r.overlap])
+                .map_err(engine)?;
+        }
+    }
+    let values = |f: &dyn Fn(&str) -> String| -> String {
+        spec.columns
+            .iter()
+            .map(|c| f(&ident(c)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let aliases = spec.columns.iter().map(|c| ident(c)).collect::<Vec<_>>();
+    let cast_cols = spec
+        .columns
+        .iter()
+        .map(|c| format!("CAST({} AS DOUBLE) AS {}", ident(c), ident(c)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    conn.execute_batch(&format!(
+        "CREATE TEMP VIEW src AS SELECT CAST({key} AS VARCHAR) AS _k, {cast_cols} FROM {v};",
+        key = ident(&spec.key),
+        v = ident(view),
+    ))
+    .map_err(engine)?;
+    let duplicates: i64 = conn
+        .query_row("SELECT count(*) - count(DISTINCT _k) FROM src", [], |r| {
+            r.get(0)
+        })
+        .map_err(engine)?;
+    if duplicates > 0 {
+        return Err(QueryError::rejected(format!(
+            "The key column {} must hold one row per unit; {duplicates} keys repeat.",
+            spec.key
+        )));
+    }
+    let unmatched: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM src s WHERE NOT EXISTS (SELECT 1 FROM xw x WHERE x.from_code = s._k)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(engine)?;
+
+    let body = match spec.method {
+        Method::Sum => values(&|c| format!("SUM(s.{c} * x.weight) AS {c}")),
+        Method::Mean => values(&|c| {
+            format!(
+                "SUM(CASE WHEN s.{c} IS NOT NULL THEN s.{c} * x.overlap END) \
+                 / NULLIF(SUM(CASE WHEN s.{c} IS NOT NULL THEN x.overlap END), 0) AS {c}"
+            )
+        }),
+    };
+    let out_sql = format!(
+        "SELECT x.to_code AS {key}, {body} FROM xw x JOIN src s ON s._k = x.from_code \
+         GROUP BY x.to_code ORDER BY x.to_code",
+        key = ident(&spec.out_key),
+    );
+    let rows: i64 = conn
+        .query_row(
+            &format!(
+                "COPY ({out_sql}) TO {} (FORMAT PARQUET)",
+                lit(&path.to_string_lossy())
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .map_err(engine)?;
+
+    let uncovered_expr = values(&|c| format!("SUM(s.{c} * (1 - COALESCE(cv.c, 0))) AS {c}"));
+    let uncovered_sql = format!(
+        "SELECT {uncovered_expr} FROM src s LEFT JOIN \
+         (SELECT from_code, SUM(weight) AS c FROM xw GROUP BY from_code) cv ON cv.from_code = s._k"
+    );
+    let mut stmt = conn.prepare(&uncovered_sql).map_err(engine)?;
+    let mut q = stmt.query([]).map_err(engine)?;
+    let row = q
+        .next()
+        .map_err(engine)?
+        .ok_or_else(|| QueryError::Engine("no uncovered total".into()))?;
+    let mut uncovered = Vec::new();
+    for (i, c) in aliases.iter().enumerate() {
+        let v: Option<f64> = row.get(i).map_err(engine)?;
+        uncovered.push((spec.columns[i].clone(), v.unwrap_or(0.0)));
+        let _ = c;
+    }
+    Ok(Reaggregated {
+        path: path.to_path_buf(),
+        rows,
+        unmatched,
+        uncovered,
+    })
+}

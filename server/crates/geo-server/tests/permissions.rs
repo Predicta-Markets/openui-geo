@@ -28,6 +28,9 @@ const B: &str = "tok-other";
 const SECRET: &[u8] = b"test-signing-secret";
 const WARDS: &str = "bnd_ke_adm3_2022";
 const COUNTIES: &str = "bnd_ke_adm2_2022";
+/// The reaggregation pair (OUG-31): `ds_rg` is keyed to `OLD`, and a custom crosswalk links it to `NEW`.
+const OLD: &str = "bnd_rg_old_2022";
+const NEW: &str = "bnd_rg_new_2022";
 /// Where the counties fixture is staged for URL registration (`s3://openui-geo/tests-matrix/`).
 /// The projection file the fixture source serves (no network).
 const PROJ_URL: &str = "https://projections.example.org/projection_sample.parquet";
@@ -188,18 +191,64 @@ async fn seed(pool: &sqlx::PgPool) {
     )
     .await
     .unwrap();
+    for (id, codes) in [(OLD, ["O1", "O2"]), (NEW, ["N1", "N2"])] {
+        let rows = codes
+            .iter()
+            .map(|c| CodeRow {
+                code: c.to_string(),
+                name: None,
+                parent_code: None,
+            })
+            .collect::<Vec<_>>();
+        boundary::insert(
+            pool,
+            &NewBoundary {
+                dataset: boundary_dataset(id),
+                spec: spec("adm3", None),
+            },
+            &rows,
+        )
+        .await
+        .unwrap();
+    }
+    // `pcode` O1 and O2 with counts in `people`: the table the reaggregate rows read.
+    geo_registry::insert(
+        pool,
+        &NewDataset {
+            geometry_ref: Some(json!({"boundary": OLD, "join_key": "pcode"})),
+            schema: json!({"columns": [
+                {"name": "pcode", "type": "varchar"},
+                {"name": "people", "type": "bigint"},
+                {"name": "rate", "type": "double"},
+                {"name": "label", "type": "varchar"}
+            ]}),
+            row_count: Some(2),
+            extent: None,
+            ..dataset(
+                "ds_rg",
+                "levdex",
+                Kind::Table,
+                Source::Duckdb,
+                testdata("reaggregate_sample.parquet"),
+            )
+        },
+    )
+    .await
+    .unwrap();
     geo_registry::jobs::create(pool, "job_a", "levdex")
         .await
         .unwrap();
 }
 
-/// One request. `Upload` and `Boundary` are multipart bodies for the two creation routes.
+/// One request. `Upload` and `Boundary` are the bodies of the two creation routes; `Crosswalk` is
+/// a multipart custom crosswalk from `OLD` to `NEW`.
 #[derive(Clone)]
 enum Payload {
     None,
     Json(Value),
     Upload,
     Boundary,
+    Crosswalk,
 }
 
 fn multipart(boundary: &str, parts: &[(&str, Option<&str>, Vec<u8>)]) -> Vec<u8> {
@@ -244,6 +293,23 @@ fn build(method: &str, path: &str, token: &str, payload: &Payload, host_id: &str
                         "file",
                         Some("parcels_sample.geojson"),
                         std::fs::read(testdata("parcels_sample.geojson")).unwrap(),
+                    ),
+                ],
+            ))
+        }
+        Payload::Crosswalk => {
+            let m = "matrixcrosswalk";
+            b = b.header("content-type", format!("multipart/form-data; boundary={m}"));
+            Body::from(multipart(
+                m,
+                &[
+                    ("from", None, OLD.as_bytes().to_vec()),
+                    ("to", None, NEW.as_bytes().to_vec()),
+                    ("weights", None, b"custom".to_vec()),
+                    (
+                        "file",
+                        Some("weights.csv"),
+                        b"from_code,to_code,weight\nO1,N1,0.5\nO1,N2,0.5\nO2,N2,1\n".to_vec(),
                     ),
                 ],
             ))
@@ -509,6 +575,34 @@ fn matrix() -> Vec<Row> {
             Payload::Json(json!({"action": "leave_out", "value": "westlands"})),
             Expect::Own,
         ),
+        // B cannot read A's boundaries, so it cannot link them; A's crosswalk names `{crosswalk}`.
+        row(
+            "POST",
+            "/v1/crosswalks",
+            "/v1/crosswalks",
+            Payload::Crosswalk,
+            Expect::Own,
+        ),
+        row(
+            "POST",
+            "/v1/geographies/reaggregate",
+            "/v1/geographies/reaggregate",
+            Payload::Json(json!({
+                "dataset": "ds_rg", "from": OLD, "to": NEW,
+                "crosswalk": "{crosswalk}", "method": "sum"
+            })),
+            Expect::Own,
+        ),
+        row(
+            "POST",
+            "/v1/llm/tools/{name}",
+            "/v1/llm/tools/reaggregate",
+            Payload::Json(json!({
+                "dataset": "ds_rg", "from": OLD, "to": NEW,
+                "crosswalk": "{crosswalk}", "method": "sum"
+            })),
+            Expect::Own,
+        ),
         row(
             "GET",
             "/openapi.json",
@@ -756,9 +850,13 @@ async fn host_isolation_holds_on_every_route() {
     db.drop_db().await;
 }
 
-/// Rows whose A response names a join, which later rows address.
+/// Rows whose A response names a join or a crosswalk, which later rows address.
 fn join_key(r: &Row) -> Option<&'static str> {
-    (r.method == "POST" && r.path == "/v1/geographies/match").then_some("join")
+    match (r.method, r.path) {
+        ("POST", "/v1/geographies/match") => Some("join"),
+        ("POST", "/v1/crosswalks") => Some("crosswalk"),
+        _ => None,
+    }
 }
 
 fn field_for(key: &str) -> &'static str {

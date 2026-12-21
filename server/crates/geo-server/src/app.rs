@@ -19,6 +19,7 @@ use utoipa::{OpenApi, ToSchema};
 use crate::auth::{self, Authenticator};
 use crate::boundaries;
 use crate::config::Config;
+use crate::crosswalks;
 use crate::datasets;
 use crate::error::ApiError;
 use crate::geographies;
@@ -186,11 +187,21 @@ fn route_table(max_upload_bytes: usize, boundary_max_bytes: usize) -> Vec<Route>
         route("/v1/llm/tools", &["GET"], get(llm::tools)),
         route("/v1/llm/tools/{name}", &["POST"], post(llm::call_tool)),
         route(
+            "/v1/geographies/reaggregate",
+            &["POST"],
+            post(crate::reaggregate::reaggregate),
+        ),
+        route(
             "/v1/boundaries",
             &["GET", "POST"],
             get(boundaries::list)
                 .post(boundaries::register)
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
+        ),
+        route(
+            "/v1/crosswalks",
+            &["POST"],
+            post(crosswalks::register).layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
         route(
             "/v1/geographies/spatial-join",

@@ -165,6 +165,14 @@ Crosswalks are stored as weighted tables and cover three cases:
 - **Boundary versions:** old units to current ones, such as pre-2013 Kenyan districts to counties.
 - **Non-nesting units:** ZCTAs to counties, wards to health-facility catchments.
 
+Crosswalk rules (OUG-31):
+
+- **ZIP codes are delivery routes, not areas.** ZIP-keyed data needs a ZIP-to-ZCTA crosswalk before it can be mapped or reaggregated; the server does not guess one.
+- **Weights.** `area` weights are computed by the server from the two boundaries' geometry (`POST /v1/crosswalks` with `weights: "area"`). `population` and `custom` weights are host files of `from_code,to_code,weight` rows. In a file, `weight` is the share of the source code that lands in the target (source-normalised, as in HUD ZIP-to-ZCTA files). The server rejects a source whose shares sum above 1; it never normalises a host's file. Sums below 1 are allowed and the remainder is reported as uncovered.
+- **Methods.** `sum` moves counts: each target gets `Σ value × weight`. `mean` moves rates: the area-weighted mean, `Σ value × overlap / Σ overlap`, over sources with a value. `mean` needs overlap areas, so it is refused on file crosswalks in this release; host-supplied rate weights are a follow-up.
+- **Estimated contract.** Every reaggregated dataset has `estimated: true` in its schema and provenance, with `method`, `weights`, `crosswalk`, `approximate`, `zoom`, `unmatched` and `uncovered`. Its label is `Estimated (area-weighted)`, `Estimated (population-weighted)` or `Estimated (custom weights)`. Area crosswalks are `approximate: true`: their areas come from boundary tiles at the zoom recorded on the crosswalk, so small units are rougher than the tests suggest.
+- **Layers and legends** show the label on any value moved by `reaggregate`. Projected or estimated values always look different from observed ones (see the layer rules above). The map and legend rendering is a follow-up (OUG-12).
+
 Rules:
 
 - The LLM never guesses codes; it calls `match_geography` and shows unmatched rows rather than dropping them.
