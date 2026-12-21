@@ -62,6 +62,11 @@ services:
       GEO_DATABASE_URL: postgres://${GEO_PG_USER:-geo}:${GEO_PG_PASSWORD:-geo}@postgis:5432/${GEO_PG_DB:-geo}
       GEO_S3_ENDPOINT_URL: http://rustfs:9000
       GEO_PUBLIC_URL: http://localhost:8080
+      # Override .env (env_file), so a copied relative path cannot point these off the volumes.
+      GEO_BOUNDARY_GEOMETRY_DIR: /var/lib/geo-server/boundary-geometry
+      GEO_QUERY_DERIVED_DIR: /var/lib/geo-server/derived
+    # Named volumes keep joins and derived results across restarts. Scratch stays ephemeral.
+    volumes: [boundary-geometry:/var/lib/geo-server/boundary-geometry, derived:/var/lib/geo-server/derived]
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgis: { condition: service_healthy }
@@ -78,3 +83,5 @@ services:
 volumes:
   pgdata: {}
   rustfsdata: {}
+  boundary-geometry: {}
+  derived: {}
