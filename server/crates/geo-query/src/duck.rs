@@ -513,7 +513,7 @@ pub async fn reaggregate(
             ));
         }
         let view = dataset.id.clone();
-        let conn = prepare(
+        let (conn, _h3) = prepare(
             &opts,
             std::slice::from_ref(&dataset),
             std::slice::from_ref(&path),
