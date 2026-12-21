@@ -8,9 +8,7 @@ on:
 permissions:
   contents: read
 
-# Every job runs on the organization's self-hosted runners (any Linux x64 one with Docker; no sudo
-# needed). To pick others, set the repository variable CI_RUNS_ON to a JSON list of labels, for
-# example ["self-hosted", "geo"], or ["ubuntu-latest"] to go back to GitHub's runners.
+# Every job runs on GitHub-hosted runners (ubuntu-latest). The repository is public, so they are free.
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,7 +28,7 @@ env:
 # script would skip everything (the base is HEAD), so the jobs run the full suites directly.
 jobs:
   ts:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +58,7 @@ jobs:
   # boundary ingest, root for the build packages, so the runner needs only Docker. PostGIS and the
   # S3 store (RustFS) are service containers reached by name.
   rust:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
     env:
@@ -178,7 +176,7 @@ jobs:
         run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE"
 
   python:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     env:
       UV_PYTHON: "3.14"
     steps:
@@ -225,7 +223,7 @@ jobs:
           uv run pytest -q
 
   docs:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,7 +237,7 @@ jobs:
   # cargo-deny is pinned. Advisories are reported in the job summary and do not block a PR (a new
   # advisory on an unchanged dependency should not turn an unrelated PR red); nightly.yml fails on them.
   audit:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
@@ -278,8 +276,8 @@ jobs:
           { echo "### Python advisories, raster sidecar (report only)"; echo '```'; tail -n 200 "$RUNNER_TEMP/python-advisories.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   docker:
-    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on the same self-hosted runners
-    # as every other job (CI_RUNS_ON; x64, Docker, no sudo). amd64 builds natively on every pull request.
+    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on a GitHub-hosted runner
+    # like every other job (x64, Docker). amd64 builds natively on every pull request.
     # arm64 is built under QEMU, which is slow for a Rust release build, so it runs only on pushes to main.
     # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
     # failure.
@@ -287,7 +285,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'push' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     env:
       IMAGE: geo-server:ci-${{ matrix.arch }}
     steps:
