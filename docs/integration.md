@@ -284,6 +284,23 @@ Run the loop from step 4 on your backend, because it holds the model endpoint an
 returned text to the browser, and render it there with `MapAnswer`. The browser then loads tiles and rows
 from geo-server with the token that `GeoProvider` holds.
 
+## Levdex as host
+
+Levdex, the first host, keeps the geo-server token on its API and never in the browser. Its API serves
+geo-server at `/geo/{path}` and checks each request against the signed-in user's study before it forwards
+it. The browser's `GeoProvider` calls that proxy with the session cookie and a study header, and no
+`Authorization` header.
+
+- **Token.** The host's token lives in the API's environment (`LEVDEX_GEO_TOKEN`, matching the `host=token`
+  entry in `GEO_SERVER_TOKEN`). The browser never sees it.
+- **Tile URLs.** Set `GEO_PUBLIC_URL` to the proxy's public address (in Levdex's compose file,
+  `http://localhost:8000/geo`), so TileJSON points tile requests back through the proxy. Signed tile URLs
+  (`exp`, `host`, `sig`) are passed through without a token, as the signature checks them.
+- **Package.** Levdex installs `@levdex/openui-geo` (0.3.0 at the time of writing) and imports
+  `@levdex/openui-geo/core` for `GeoProvider` and `@levdex/openui-geo/openui` for `geoComponents`.
+- **Prompt and tools.** The API fetches `/v1/llm/prompt` and `/v1/llm/tools` from geo-server and wraps each
+  tool with a `geo_` prefix, so a geo tool can't clash with a host tool of the same name.
+
 ## Troubleshooting
 
 - **401 from geo-server.** The bearer token does not match an entry in `GEO_SERVER_TOKEN`. Use the token
