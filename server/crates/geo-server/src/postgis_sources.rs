@@ -95,20 +95,34 @@ fn db_error(e: sqlx::Error) -> ApiError {
     ApiError::unavailable()
 }
 
+/// The pool for `name`, if `host` may use that connection. An unknown name and a name whose `hosts`
+/// list leaves `host` out get the same refusal, so a host cannot learn which connections exist. Runs
+/// before any use of the pool: a refused request never reaches the connection's role.
+fn connection_for<'a>(state: &'a AppState, host: &str, name: &str) -> Result<&'a PgPool, ApiError> {
+    let allowed = match state.config.pg_connections.get(name) {
+        None => false,
+        Some(c) => match &c.hosts {
+            None => true,
+            Some(hosts) => hosts.contains(host),
+        },
+    };
+    match state.pg.get(name) {
+        Some(pool) if allowed => Ok(pool),
+        _ => Err(ApiError::bad_request(format!(
+            "Connection {name:?} is not configured on this server."
+        ))),
+    }
+}
+
 /// Register a live PostGIS source for `host`. Checks run before anything is recorded: the
-/// connection's role, then the table or the function.
+/// connection's scope and role, then the table or the function.
 pub async fn register(state: &AppState, host: &str, body: Value) -> Result<Dataset, ApiError> {
     let RegisterBody::Postgis(b) = serde_json::from_value(body).map_err(|e| {
         ApiError::bad_request(format!(
             "Body must be {{\"source\": \"postgis\", \"connection\": \"<name>\", \"table\" or \"function\"}}: {e}"
         ))
     })?;
-    let pool = state.pg.get(&b.connection).ok_or_else(|| {
-        ApiError::bad_request(format!(
-            "Connection {:?} is not configured on this server.",
-            b.connection
-        ))
-    })?;
+    let pool = connection_for(state, host, &b.connection)?;
     if b.max_age.is_some_and(|m| !(1..=86_400).contains(&m)) {
         return Err(ApiError::bad_request(
             "max_age must be between 1 and 86400 seconds.",
