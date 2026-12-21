@@ -260,7 +260,7 @@ async function render(h: Harness): Promise<FakeMapLike> {
   });
   // MapLibre emits style.load once the style is in; GeoMap reads the basemap's labels then.
   await act(async () => fake.maps[fake.maps.length - 1]!.loadStyle());
-  await flush();
+  await settle();
   return fake.maps[fake.maps.length - 1]!;
 }
 
@@ -268,7 +268,7 @@ async function update(h: Harness): Promise<void> {
   await act(async () => {
     root!.render(tree(h));
   });
-  await flush();
+  await settle();
 }
 
 function tree(h: Harness) {
@@ -288,6 +288,13 @@ function tree(h: Harness) {
 }
 
 const flush = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+/**
+ * Lets the chained loads finish. The dataset record comes before the tiles (a VectorLayer asks for
+ * its tiles only once it knows the dataset is not a keyed table), so a load takes more than one turn.
+ */
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await flush();
+};
 const adds = (calls: string[], id: string) => calls.filter((c) => c === `addLayer ${id}`).length;
 /** A layer's visibility as it was last added or set on the fake map. */
 const visibilityOf = (map: FakeMapLike, id: string) => map.layout.get(id)?.visibility;
@@ -302,20 +309,20 @@ describe("GeoMap with VectorLayer", () => {
     expect(map.calls).not.toContain("addLayer change-fill");
     expect(map.calls).not.toContain("addSource change");
     await act(async () => release());
-    await flush();
+    await settle();
     expect(map.calls).toContain("addSource change");
     // Bottom to top: the vector layer's three layers, then the layer registered after it.
     expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
     expect(seenMeta).toMatchObject({ colorBy: "change_pct", projected: false });
   });
 
-  it("draws an observed dataset whose record arrives after the TileJSON", async () => {
+  it("draws an observed dataset once its record arrives, and not before", async () => {
     let release!: () => void;
     const datasetGate = new Promise<void>((r) => (release = r));
     const map = await render({ datasetGate });
     expect(map.calls).not.toContain("addLayer change-fill");
     await act(async () => release());
-    await flush();
+    await settle();
     expect(map.calls).toContain("addSource change");
     expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
     expect(map.specs.get("change-line")?.paint).toMatchObject({ "line-color": "#ffffff" });
@@ -377,7 +384,7 @@ describe("GeoMap with VectorLayer", () => {
     // The style has not loaded yet: nothing is drawn into it.
     expect(map.layers).toEqual([]);
     await act(async () => map.loadStyle());
-    await flush();
+    await settle();
     expect(map.layers).toEqual(["change-fill", "change-line", "change-highlight", "base"]);
     expect(adds(map.calls, "change-fill")).toBe(2);
     expect(map.calls.filter((c) => c === "addSource change")).toHaveLength(2);
@@ -408,7 +415,7 @@ describe("GeoMap shared layer props", () => {
     expect(map.layers).toEqual(before);
     await update({ basemap: "dark", labels: ["basemap-labels"], base: { style: { beforeLabels: true } } });
     await act(async () => map.loadStyle());
-    await flush();
+    await settle();
     expect(map.layers).toEqual(before);
   });
 
@@ -456,7 +463,7 @@ describe("GeoMap shared layer props", () => {
     expect(visibilityOf(map, "change-fill")).toBe("none");
     await update({ vector: { colorBy: "pop" }, basemap: "dark" });
     await act(async () => map.loadStyle());
-    await flush();
+    await settle();
     expect(visibilityOf(map, "change-fill")).toBe("none");
   });
 
@@ -499,7 +506,7 @@ describe("GeoMap shared layer props", () => {
         root!.render(createElement(GeoMap, null, ...children, createElement(Probe, { key: "probe" })));
       });
       await act(async () => fake.maps[fake.maps.length - 1]!.loadStyle());
-      await flush();
+      await settle();
       return fake.maps[fake.maps.length - 1]!;
     }
 
@@ -543,7 +550,7 @@ describe("GeoMap shared layer props", () => {
       const fetched = requests.length;
 
       await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
-      await flush();
+      await settle();
 
       const after = map.calls.slice(calls);
       expect(after).toEqual(expect.arrayContaining(["setFilter change-fill", "setFilter change-line", "setFilter change-highlight"]));
@@ -557,7 +564,7 @@ describe("GeoMap shared layer props", () => {
     it("keeps the model's own filter and requires both conditions", async () => {
       const map = await render({ tiles: withPeriod, vector: { filter: { column: "pop", op: "gt", value: 100 } } });
       await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
-      await flush();
+      await settle();
       expect(map.specs.get("change-fill")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
       expect(map.specs.get("change-line")?.filter).toEqual(["all", PERIOD_FILTER, [">", ["get", "pop"], 100]]);
     });
@@ -566,7 +573,7 @@ describe("GeoMap shared layer props", () => {
       const map = await render({ tiles: withPeriod });
       await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
       await act(async () => registry!.setPeriod("ds_wards", undefined));
-      await flush();
+      await settle();
       expect(map.specs.get("change-fill")?.filter).toBeUndefined();
       expect(map.specs.get("change-line")?.filter).toBeUndefined();
     });
@@ -574,7 +581,7 @@ describe("GeoMap shared layer props", () => {
     it("shows the layer's error card when the tiles lack the period column", async () => {
       await render({});
       await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2020" }));
-      await flush();
+      await settle();
       const status = registry!.statuses().get("change");
       expect(status?.status).toBe("error");
       expect(status?.error?.message).toContain('"period"');
@@ -584,7 +591,7 @@ describe("GeoMap shared layer props", () => {
       await render({ tiles: withPeriod });
       const version = registry!.entry("change")?.version;
       await act(async () => registry!.setPeriod("ds_wards", { field: "period", value: "2021" }));
-      await flush();
+      await settle();
       expect(registry!.entry("change")?.version).toBe(version);
     });
   });
@@ -604,7 +611,7 @@ describe("VectorLayer on a projection", () => {
   const dashed = (map: FakeMapLike) => map.specs.get("change-line")?.paint?.["line-dasharray"] !== undefined;
   const setMapPeriod = async (period: number | undefined) => {
     await act(async () => registry!.setPeriod("proj_wards", period === undefined ? undefined : { field: "period", value: String(period) }));
-    await flush();
+    await settle();
   };
 
   it("still draws from the tiles when the periods query fails, with the kind rule and no error", async () => {
