@@ -108,8 +108,8 @@ tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the
 
 ## Image size, licences and scans
 
-The CI `docker` job (`.github/workflows/ci.yml`) runs on the same self-hosted runners as the other jobs
-(`CI_RUNS_ON`; x64, no sudo). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
+The CI `docker` job (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner like the other jobs
+(x64). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
 it runs only on pushes to main. Pull requests read the BuildKit cache and only main writes it. For each
 architecture it:
 

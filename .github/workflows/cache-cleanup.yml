@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   cleanup:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
-    # Python's image: the self-hosted runner may have neither gh nor jq.
+    runs-on: ubuntu-latest
+    # Python's image: a slim image may have neither gh nor jq; the image script installs what it needs.
     container:
       image: python:3.14-slim
     timeout-minutes: 10
