@@ -11,6 +11,7 @@ export {
   useLayerData,
   useProjectionAreas,
   useProjectionPeriods,
+  useProjectionRanges,
   usePeriods,
   useQuery,
   useRows,
@@ -25,6 +26,8 @@ export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from ".
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
 export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { UncertaintyLayer, type UncertaintyLayerProps } from "./UncertaintyLayer";
+export { isUncertaintyMeta, type UncertaintyMeta, type UncertaintyStyle } from "./uncertainty";
 export { ProjectedTag } from "./ProjectedTag";
 export { isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";

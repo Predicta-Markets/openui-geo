@@ -110,6 +110,7 @@ import { GeoMap } from "./GeoMap";
 import { DIVERGING_NEGATIVE_BY_COUNT, DIVERGING_POSITIVE_BY_COUNT, NO_DATA, TEXT_DARK, TEXT_LIGHT } from "./palette";
 import { ChangeLayer, buildChangeBundle, changeOf, changesOf, LABEL_LIMIT, type ChangeLayerProps } from "./ChangeLayer";
 import { GeoProvider } from "./provider";
+import { isLabelLayer } from "./layer-style";
 import { LayerControl } from "./LayerControl";
 import { MapLegend } from "./MapLegend";
 import { useLayerMeta, useGeoMapContext, type LayerRegistry } from "./layer-registry";
@@ -449,6 +450,8 @@ describe("buildChangeBundle", () => {
   it("builds a fill, a line and labels, and a legend scale with 0 in the middle", () => {
     const b = buildChangeBundle({ id: "change", geometry, tilejson, areas, measure: "percent", projected: true });
     expect(b.layers.map((l) => l.id)).toEqual(["change-fill", "change-line", "change-label"]);
+    // Only the labels are marked, so GeoMap keeps them above an overlay such as UncertaintyLayer.
+    expect(b.layers.map(isLabelLayer)).toEqual([false, false, true]);
     expect(b.scale.breaks).toContain(0);
     expect(b.units).toBe("%");
     expect(b.changes.get("KE047001")).toBeCloseTo(41, 5);

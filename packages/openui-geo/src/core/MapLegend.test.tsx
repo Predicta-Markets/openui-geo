@@ -7,6 +7,7 @@ import { ATTRIBUTION_HEIGHT, LEGEND_BOTTOM, MapLegend } from "./MapLegend";
 import { categoricalScale, numericScale } from "./scale";
 import type { RasterLayerMeta } from "./RasterLayer";
 import type { VectorLayerMeta } from "./VectorLayer";
+import type { UncertaintyMeta } from "./uncertainty";
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,5 +150,71 @@ describe("MapLegend for a RasterLayer", () => {
     const h = show({ layer: "rain" }, { rain: { ...rain, colormap: "viridis" } });
     expect(h.textContent).not.toContain("Projected values");
     expect(h.textContent).not.toContain("No data");
+  });
+});
+
+/**
+ * Renders a legend for the "change" layer against a registry the test keeps, so it can hide a layer
+ * (LayerControl's override), change a layer's status or re-register one, and see the card follow.
+ */
+function renderWith(registry: LayerRegistry): HTMLElement {
+  const host = document.createElement("div");
+  document.body.append(host);
+  act(() => {
+    createRoot(host).render(
+      createElement(
+        GeoMapContext.Provider,
+        { value: { registry, map: null } },
+        createElement(MapLegend, { title: "Change", layer: "change", units: "%" }),
+      ),
+    );
+  });
+  return host;
+}
+
+describe("MapLegend wide-range key", () => {
+  const WIDE = "Wide scenario range";
+  const hatch: UncertaintyMeta = { kind: "uncertainty", style: "hatch" };
+
+  function registryWith(uncertainty: unknown): LayerRegistry {
+    const registry = new LayerRegistry();
+    registry.register({ id: "change", kind: "maplibre", create: () => null, meta: diverging });
+    registry.register({ id: "uncertainty", kind: "maplibre", create: () => null, meta: uncertainty });
+    return registry;
+  }
+
+  it("shows the key with a visible uncertainty layer that has ranges", () => {
+    expect(renderWith(registryWith(hatch)).textContent).toContain(WIDE);
+  });
+
+  it("shows the key for the fade style too", () => {
+    expect(renderWith(registryWith({ kind: "uncertainty", style: "fade" })).textContent).toContain(WIDE);
+  });
+
+  it("shows no key without an uncertainty layer", () => {
+    const registry = new LayerRegistry();
+    registry.register({ id: "change", kind: "maplibre", create: () => null, meta: diverging });
+    expect(renderWith(registry).textContent).not.toContain(WIDE);
+  });
+
+  it("shows no key when the uncertainty layer is empty (no meta)", () => {
+    expect(renderWith(registryWith(undefined)).textContent).not.toContain(WIDE);
+  });
+
+  it("drops the key when LayerControl hides the layer, and brings it back when shown again", () => {
+    const registry = registryWith(hatch);
+    const host = renderWith(registry);
+    expect(host.textContent).toContain(WIDE);
+    act(() => registry.setOverride("uncertainty", { visible: false }));
+    expect(host.textContent).not.toContain(WIDE);
+    act(() => registry.setOverride("uncertainty", { visible: true }));
+    expect(host.textContent).toContain(WIDE);
+  });
+
+  it("drops the key when the uncertainty layer is in error", () => {
+    const registry = registryWith(hatch);
+    const host = renderWith(registry);
+    act(() => registry.setStatus("uncertainty", { status: "error", component: "UncertaintyLayer", error: { code: "x", message: "y" } }));
+    expect(host.textContent).not.toContain(WIDE);
   });
 });
