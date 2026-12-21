@@ -1,0 +1,3 @@
+change = VectorLayer("change", "proj_population", "change_pct", "diverging", [-5, 0, 10, 20])
+scenario = ScenarioControl("baseline")
+root = GeoMap([36.9, -1.3], 9, "light", [change, scenario])

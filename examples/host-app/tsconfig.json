@@ -6,5 +6,8 @@
       "@levdex/openui-geo/openui": ["../../packages/openui-geo/src/openui/index.ts"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": [
+    "src",
+    "vite.config.ts"
+  ]
 }

@@ -1,0 +1,79 @@
+# Geographies
+
+A map of administrative areas (wards, districts, ZCTAs, tracts, H3 cells) is a boundary. Boundaries live in
+geo-server's catalogue, and datasets join to them by code. A name never identifies an area: "Westlands" is a
+label for a code such as `KE047A`, and a name in a host's data has to be matched to that code before it can
+be drawn.
+
+## Boundaries and the catalogue
+
+Register a boundary once for each country and level, and every host that can read it uses the same record.
+Register it with `POST /v1/boundaries`. The body is JSON, with `url` pointing at the file (an `http://`,
+`https://` or `s3://` URL), or `multipart/form-data` with the file in a `file` part and the metadata as text parts.
+Send the file or the URL, not both.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | `bnd_<name>_<vintage>`, for example `bnd_ke_adm3_2022`. Ids are unique; a second registration gets `409`. |
+| `name` | no | Display name. Defaults to the id. |
+| `level` | yes | `adm0` to `adm5`, `zcta`, `tract`, `h3:<resolution>` or `custom`. |
+| `vintage` | yes | The version of the boundary, the suffix of the id. |
+| `code_field` | yes | The column of the file that holds the code. |
+| `code_system` | yes | `pcode`, `geoid`, `h3` or `custom`. |
+| `name_field` | no | The column with the display name, for labels and for matching names. |
+| `unit_label` | no | A singular noun for one unit, such as `ward`. Briefs say `units` when unset. |
+| `parent`, `parent_code_field` | no | The parent boundary's id, and the column of this file that holds the parent's code. The second is required with the first. |
+| `source` | yes | Who published the data, for attribution. |
+| `licence` | yes | The licence the data is published under. |
+| `min_zoom`, `max_zoom` | no | The zoom range the boundary is drawn at. Defaults are 0 to 12 (the maximum is 22). |
+
+Each boundary carries its licence and source. **GADM data is refused**: its licence does not allow commercial use, so do not register GADM files, and geo-server does not
+bundle any. Use official sources, such as national statistics offices or the US Census Bureau.
+
+A registration that cannot be read answers `400`, a file over `GEO_BOUNDARY_MAX_BYTES` answers `413`, and a
+storage or GDAL outage answers `503`. Use `GET /v1/boundaries` to list the boundaries a host can see, and
+`GET /v1/boundaries/{id}/codes?q=<text>&limit=<n>` to search their codes (a case-insensitive match on a code
+or a name, at most 50 results).
+
+## Codes, not names
+
+Joins use codes. The codes come from the boundary, and no model and no host guesses them. Two routes turn a
+host's data into codes:
+
+- **Matching a name column.** `POST /v1/geographies/match` takes a dataset, the column that holds the names,
+  the target boundary and, optionally, a `parent_scope` (only names under one parent code, such as one
+  district). It returns a join with a code suggestion and a confidence for each row, and the rows it could not
+  match. Rows are never dropped silently. A person resolves them with `PATCH /v1/geographies/match/{join_id}`:
+  accept a suggestion, pick a code, or leave the row out. The source data is not changed. Read the join with
+  `GET /v1/geographies/match/{join_id}`, and query the resolved rows with `/v1/query` as a `FROM ds_...` table.
+- **Assigning points to areas.** `POST /v1/geographies/spatial-join` takes a points dataset (a file in EPSG:4326)
+  and a target boundary, and counts the points in each area, with optional aggregates. The result is a table
+  dataset keyed by the boundary's code, and it expires after `GEO_QUERY_DERIVED_TTL_DAYS` (7 days by default).
+
+A model reaches the same routes through the tools in [LLM surface](llm-surface.md#tools). Its `spatial_join` tool
+is the same join as `POST /v1/geographies/spatial-join`.
+
+## ZIP codes and ZCTAs
+
+A ZIP code is a USPS delivery route, not a polygon, and ZIP codes change as routes change. A ZCTA (ZIP Code
+Tabulation Area) is the Census Bureau's polygon for each ZIP code, so it can be drawn and joined. Register ZCTAs
+as a boundary with `level` `zcta`, and key the data by ZCTA code.
+
+If your data is keyed by ZIP code, convert it to ZCTAs before it can be mapped. geo-server does not convert it
+yet: a crosswalk that turns one geography's values into another's is planned, and it is not in the server today.
+
+## Crosswalks (planned)
+
+Some data is keyed by a unit that does not match the boundary you want to draw: old district boundaries, or
+ZCTAs where the data is by county. A crosswalk is a weighted table between two geographies, and it moves a
+value from one to the other. It is planned, not in geo-server yet. Until it lands, convert such data in your
+own code, and say on the map that the values were moved.
+
+## Limits
+
+- Boundary files are at most `GEO_BOUNDARY_MAX_BYTES` (256 MiB by default).
+- A boundary fetch, GDAL run or upload is stopped after `GEO_INGEST_TIMEOUT` seconds (600 by default).
+- A match with more distinct values than the row limit answers `413`.
+
+The settings are in [`server/README.md`](../server/README.md#settings). The routes and their responses are in the
+[API reference](api.md).

@@ -1,0 +1,3042 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "geo-server",
+    "description": "openui-geo server: one base URL for datasets, queries, tiles and briefs.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "0.0.0"
+  },
+  "paths": {
+    "/docs": {
+      "get": {
+        "tags": [
+          "crate::app"
+        ],
+        "summary": "API docs page",
+        "operationId": "docs",
+        "responses": {
+          "200": {
+            "description": "HTML page",
+            "content": {
+              "text/html": {}
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "crate::app"
+        ],
+        "summary": "Health check",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Service and database are up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database is not reachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "crate::app"
+        ],
+        "summary": "OpenAPI document",
+        "operationId": "openapi_json",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3 document",
+            "content": {
+              "application/json": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/boundaries": {
+      "get": {
+        "tags": [
+          "crate::boundaries"
+        ],
+        "summary": "List boundaries",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "One brief line per visible boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryLines"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "crate::boundaries"
+        ],
+        "summary": "Register a boundary",
+        "description": "Send application/json with a `url`, or multipart/form-data with a `file` part and the metadata as text parts.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The registered boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid metadata, file, codes or parent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such boundary (the parent is not visible to the host)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ID is already registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is larger than the limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage or GDAL is not available, or timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/boundaries/{id}/codes": {
+      "get": {
+        "tags": [
+          "crate::geographies"
+        ],
+        "summary": "Search the codes of a boundary",
+        "operationId": "codes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Boundary ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive text to find in a code or a name.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most 50. Defaults to 20.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching codes, sorted by code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The boundary belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/crosswalks": {
+      "post": {
+        "tags": [
+          "crate::crosswalks"
+        ],
+        "summary": "Register a crosswalk",
+        "description": "Send multipart/form-data with from, to, weights (population or custom) and a file part of from_code,to_code,weight rows, or application/json with from, to and weights: area.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The registered crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrosswalkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid weights, codes, file or boundary size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such boundary (not visible to the host)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is larger than the limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage or GDAL is not available, or timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/datasets": {
+      "get": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "List datasets",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "One of vector, points, raster, table, projection, boundary.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Narrow to datasets owned by this host.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible datasets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "Register a dataset from an upload, a URL or a PostGIS source",
+        "description": "Multipart: a `file` part, and optional `kind`, `metadata` (JSON object), `ttl_days` and\n`pinned`. Files above `GEO_ASYNC_THRESHOLD_BYTES` return `202` with a job to poll.\nJSON: `{url, kind, metadata?, ttl_days?, pinned?}`. The URL is not copied.\nJSON with `source: \"postgis\"`: `{source, connection, table | function, name?, max_age?}`, a\nlive table or tile function on a connection the operator configured; answers `201` with the\ndataset.",
+        "operationId": "create",
+        "requestBody": {
+          "description": "multipart/form-data with a file part, application/json with a url, or application/json {source: \"postgis\", connection, table | function, name?, max_age?}",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted as a background job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Upload larger than GEO_MAX_UPLOAD_BYTES",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported kind, source, format or conversion failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The PostGIS connection is not reachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/datasets/{id}": {
+      "get": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "Get a dataset",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dataset record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "Delete a dataset",
+        "operationId": "delete_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Still needed: a boundary has children, or a dataset references it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/datasets/{id}/brief": {
+      "get": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "Dataset brief",
+        "operationId": "brief",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "description": "`short` (default) or `full`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Short brief ({id, brief}) or full brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/datasets/{id}/pin": {
+      "post": {
+        "tags": [
+          "crate::datasets"
+        ],
+        "summary": "Pin a dataset",
+        "operationId": "pin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pinned dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/geographies/match": {
+      "post": {
+        "tags": [
+          "crate::geographies"
+        ],
+        "summary": "Match a column to a boundary",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The join, with header counts and every row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: unknown column, bad parent scope, or a query error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The source dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset or boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More distinct values than the row limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/geographies/match/{join_id}": {
+      "get": {
+        "tags": [
+          "crate::geographies"
+        ],
+        "summary": "Get a match join",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "join_id",
+            "in": "path",
+            "description": "Join dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The join",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such join, or not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "crate::geographies"
+        ],
+        "summary": "Resolve rows of a match join",
+        "operationId": "patch",
+        "parameters": [
+          {
+            "name": "join_id",
+            "in": "path",
+            "description": "Join dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The join after the decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad action, or a code that is not in the boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such join, not owned by this host, or no such value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/geographies/reaggregate": {
+      "post": {
+        "tags": [
+          "crate::reaggregate"
+        ],
+        "summary": "Move a dataset to another geography",
+        "description": "Sums counts and takes area-weighted means of rates through a crosswalk. The result is a new dataset keyed to the target boundary, flagged estimated.",
+        "operationId": "reaggregate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReaggregateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The estimated dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaggregateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, method or crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset, boundary or crosswalk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The crosswalk is over the row limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The dataset cannot be reaggregated this way (not a local file, not keyed to from, non-numeric column, or a mean without areas)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DuckDB or GDAL is not available, or timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/geographies/spatial-join": {
+      "post": {
+        "tags": [
+          "crate::geographies"
+        ],
+        "summary": "Assign points to areas",
+        "operationId": "spatial_join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpatialJoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The table dataset ID, its row count and the summary of points inside and outside the areas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpatialJoinResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected (code query_rejected): unknown column, fn, or non-numeric column",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset or boundary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Points not a file, not in EPSG:4326 or not points, or boundary has no joinable geometry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timeout (code query_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{id}": {
+      "get": {
+        "tags": [
+          "crate::jobs"
+        ],
+        "summary": "Get a registration job",
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job (also for jobs another host started)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/llm/prompt": {
+      "get": {
+        "tags": [
+          "crate::llm"
+        ],
+        "summary": "Prompt fragment for map components",
+        "operationId": "prompt",
+        "parameters": [
+          {
+            "name": "components",
+            "in": "query",
+            "description": "Comma-separated component names, for example `GeoMap,VectorLayer,MapLegend`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain-text fragment. X-Contract-Version names the contract it was built from.",
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "400": {
+            "description": "No components, or an unknown name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/llm/tools": {
+      "get": {
+        "tags": [
+          "crate::llm"
+        ],
+        "summary": "Tool definitions",
+        "operationId": "tools",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`openai` (default), `anthropic` or `mcp`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A JSON array of tool definitions in the format asked for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown format",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/llm/tools/{name}": {
+      "post": {
+        "tags": [
+          "crate::llm"
+        ],
+        "summary": "Run a tool call",
+        "description": "Forward a model's tool call here. The body is the tool's arguments as JSON. list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate and raster_stats answer with a result object; register_projection answers 501 until the projections card lands.",
+        "operationId": "call_tool",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "list_datasets, describe_dataset, run_sql, spatial_join, match_geography, reaggregate, raster_stats or register_projection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The tool result (kind: datasets, dataset, brief, rows, over_limit, spatial_join, geography_match or reaggregated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad arguments, or a query that is rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tool, or no such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available yet (register_projection)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/projections": {
+      "post": {
+        "tags": [
+          "crate::projections"
+        ],
+        "summary": "Register a projection",
+        "operationId": "register",
+        "requestBody": {
+          "description": "{ url, geometry_ref: { dataset_id }, join_key, units, ttl_days?, pinned?, provenance: { method, parameters?, input_dataset_versions?, run_reference? } }",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered: the dataset ID and its summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, a file that breaks the contract, or an unsupported source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The geometry_ref dataset is not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such geometry_ref dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/query": {
+      "post": {
+        "tags": [
+          "crate::query"
+        ],
+        "summary": "Run a read-only query",
+        "operationId": "query",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Arrow IPC stream (application/vnd.apache.arrow.stream), JSON rows, or a materialized dataset ID. Geometry columns are WKB with GeoArrow metadata."
+          },
+          "400": {
+            "description": "Query rejected (code query_rejected) or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A dataset belongs to another host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the row limit (code row_limit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dataset location not supported (code dataset_unsupported_location)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timeout (code query_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/raster/{id}/stats": {
+      "post": {
+        "tags": [
+          "crate::raster"
+        ],
+        "summary": "Zonal statistics of a raster over zones",
+        "description": "Computes the chosen statistics of one band per zone (a boundary, or a vector layer stored as GeoParquet) and registers the result as a table dataset keyed by the zones' code field. Limits: the zone count (GEO_RASTER_STATS_MAX_ZONES) and the run time (GEO_RASTER_STATS_TIMEOUT_SECS). Raster and zones must both be in EPSG:4326.",
+        "operationId": "stats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Raster dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "{\"zones\": \"<boundary or vector dataset id>\", \"stats\": [\"mean\", ...], \"band\": 1, \"zone_field\": \"<vector layers only>\"}",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The result table: { id, summary }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request, or the zones or raster cannot be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A dataset is not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too many zones, or the raster is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The statistics service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The statistics service is not reachable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The run took longer than the limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tiles/{id}": {
+      "get": {
+        "tags": [
+          "crate::tiles"
+        ],
+        "summary": "TileJSON",
+        "operationId": "tilejson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID followed by .json, for example ds_wards.json",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "colormap",
+            "in": "query",
+            "description": "Raster only: blues, viridis, rdbu or openui",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rescale",
+            "in": "query",
+            "description": "Raster only: value range as min,max",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expression",
+            "in": "query",
+            "description": "Raster only: band maths, as for tiles",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "TileJSON. Vector: bounds, zoom range, vector_layers and signed tile URLs. Raster: bounds, zoom range and a tile template on geo-server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad raster parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token or signature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Dataset is not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset, or it has no tiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Raster tile service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Raster only: GEO_PUBLIC_URL or GEO_RASTER_URL is not set, or the tile service is not reachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/tiles/{id}/{z}/{x}/{y}": {
+      "get": {
+        "tags": [
+          "crate::tiles"
+        ],
+        "summary": "Tile",
+        "operationId": "tile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Dataset ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "description": "Zoom (raster: 0 to 24)",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "description": "Column",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "description": "Row",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "colormap",
+            "in": "query",
+            "description": "Raster only: blues, viridis, rdbu or openui",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rescale",
+            "in": "query",
+            "description": "Raster only: value range as min,max",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expression",
+            "in": "query",
+            "description": "Raster only: band maths over b1, b2, ... with + - * / and parentheses",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gzip-compressed Mapbox vector tile; for a raster dataset an image/png tile",
+            "content": {
+              "application/vnd.mapbox-vector-tile": {}
+            }
+          },
+          "204": {
+            "description": "No vector tile at these coordinates"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "description": "Bad tile coordinates or raster parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token or signature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Dataset is not visible to this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dataset, or it has no tiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Raster tile service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Raster tile service is not reachable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/version": {
+      "get": {
+        "tags": [
+          "crate::app"
+        ],
+        "summary": "Server version",
+        "operationId": "version",
+        "responses": {
+          "200": {
+            "description": "Version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActionBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Accept the suggestion for a value.",
+            "required": [
+              "value",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "accept"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Accept every suggestion at or above the threshold (0 to 1) that is not a tie.",
+            "required": [
+              "threshold",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "accept_all_above"
+                ]
+              },
+              "threshold": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Choose a code of the target boundary for a value.",
+            "required": [
+              "value",
+              "code",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "choose"
+                ]
+              },
+              "code": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave a value out of the map. The source data is not touched.",
+            "required": [
+              "value",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "leave_out"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "One decision a host makes on a join."
+      },
+      "AggregateRequest": {
+        "type": "object",
+        "required": [
+          "column",
+          "fn"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "A column of the points dataset."
+          },
+          "fn": {
+            "type": "string",
+            "description": "`count`, `sum`, `mean` or `max`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BoundaryLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "brief"
+        ],
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "One line: `<id>: <count> <units>, code=<field>, parent=<parent or none>`."
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "BoundaryLines": {
+        "type": "object",
+        "description": "One line per boundary the host can see.",
+        "required": [
+          "boundaries"
+        ],
+        "properties": {
+          "boundaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoundaryLine"
+            }
+          }
+        }
+      },
+      "CandidateView": {
+        "type": "object",
+        "required": [
+          "code",
+          "score"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CodeItem": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CodeList": {
+        "type": "object",
+        "required": [
+          "codes"
+        ],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeItem"
+            }
+          }
+        }
+      },
+      "Created": {
+        "type": "object",
+        "description": "`201` body: the registered dataset.",
+        "required": [
+          "id",
+          "kind",
+          "brief"
+        ],
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "One line, under 300 characters, no rows."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "CrosswalkResponse": {
+        "type": "object",
+        "description": "The registered crosswalk.",
+        "required": [
+          "id",
+          "from",
+          "to",
+          "weights",
+          "approximate",
+          "rows",
+          "created_at"
+        ],
+        "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "True when the weights came from tiles, so areas are quantised to `zoom`."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Number of weight rows stored.",
+            "minimum": 0
+          },
+          "to": {
+            "type": "string"
+          },
+          "weights": {
+            "type": "string",
+            "description": "`area`, `population` or `custom`."
+          },
+          "zoom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "DatasetList": {
+        "type": "object",
+        "required": [
+          "datasets"
+        ],
+        "properties": {
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Dataset records (see the design doc, data model)."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code, for example `unauthorized`."
+          },
+          "detail": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Optional extra context; `null` when absent."
+          },
+          "message": {
+            "type": "string",
+            "description": "Short human-readable message, safe to show in the UI."
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "raster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`up` or `down` for the raster sidecar, present only when `GEO_RASTER_URL` is set.\nIt never carries the sidecar URL or any error text."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "JobAccepted": {
+        "type": "object",
+        "description": "`202` body for a large upload: poll `GET /v1/jobs/{job_id}`.",
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present for a succeeded job: the one-line brief of the dataset."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "dataset_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`{ code, message, detail }` for a failed job."
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "running, succeeded or failed."
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "JoinSummary": {
+        "type": "object",
+        "required": [
+          "points_total",
+          "matched",
+          "outside",
+          "areas",
+          "areas_with_points"
+        ],
+        "properties": {
+          "areas": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Areas of the boundary."
+          },
+          "areas_with_points": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Areas that hold at least one point."
+          },
+          "matched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Points inside an area. A point on a shared edge is counted once, in the lowest-coded area."
+          },
+          "outside": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Points inside no area, including points without a geometry. They are not in the table."
+          },
+          "points_total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "JsonResult": {
+        "type": "object",
+        "required": [
+          "columns",
+          "geometry_columns",
+          "rows",
+          "row_count"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "geometry_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Geometry columns, as WKB hex in rows."
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "MatchRequest": {
+        "type": "object",
+        "description": "Match a column of a dataset to the codes of a boundary.",
+        "required": [
+          "dataset",
+          "column",
+          "target"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "The column with the names. It must be declared in the dataset's schema."
+          },
+          "dataset": {
+            "type": "string",
+            "description": "The dataset whose column holds the names, for example ds_stages_sample."
+          },
+          "parent_scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only names under this parent code (a code of the parent boundary, for example KE047A)."
+          },
+          "target": {
+            "type": "string",
+            "description": "The boundary ID to match to, for example bnd_ke_adm3_2022."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MatchView": {
+        "type": "object",
+        "description": "A join: its header counts, the target, and every row.",
+        "required": [
+          "join",
+          "source",
+          "column",
+          "target",
+          "level",
+          "vintage",
+          "unmatched_rows",
+          "total_rows",
+          "accept_all_threshold",
+          "rows"
+        ],
+        "properties": {
+          "accept_all_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Suggestions at or above this confidence may be accepted in bulk."
+          },
+          "column": {
+            "type": "string"
+          },
+          "join": {
+            "type": "string",
+            "description": "The join dataset ID. Query it with `/v1/query` (`FROM ds_...`) once it is in the join."
+          },
+          "level": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RowView"
+            }
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "total_rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every row of the source column."
+          },
+          "unmatched_rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows that did not match a code yet: suggested or unmatched."
+          },
+          "vintage": {
+            "type": "string"
+          }
+        }
+      },
+      "Materialized": {
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "row_count",
+          "expires_at"
+        ],
+        "properties": {
+          "dataset_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "QueryRequest": {
+        "type": "object",
+        "required": [
+          "sql"
+        ],
+        "properties": {
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra dataset IDs to check access for (IDs in the SQL are always checked)."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`arrow` (default, Arrow IPC stream) or `json`."
+          },
+          "materialize": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` always writes a derived dataset; `false` fails when over the row limit; unset\nwrites a derived dataset only when the result is over the row limit."
+          },
+          "sql": {
+            "type": "string",
+            "description": "One SELECT. Datasets are tables named by ID, for example `FROM ds_wards_2022`."
+          }
+        }
+      },
+      "ReaggregateRequest": {
+        "type": "object",
+        "description": "The reaggregation request. Unknown keys are refused.",
+        "required": [
+          "dataset",
+          "from",
+          "to",
+          "method"
+        ],
+        "properties": {
+          "columns": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Numeric columns to reaggregate. Omit it to use every numeric column except the key."
+          },
+          "crosswalk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A crosswalk to use. Omit it to use the area crosswalk for the pair (computed when missing)."
+          },
+          "dataset": {
+            "type": "string",
+            "description": "A file dataset keyed to `from` through its `geometry_ref`."
+          },
+          "from": {
+            "type": "string",
+            "description": "The boundary the dataset is keyed to now."
+          },
+          "method": {
+            "type": "string",
+            "description": "`sum` for counts, `mean` for rates (area crosswalks only)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The boundary to move the values to."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReaggregateResponse": {
+        "type": "object",
+        "description": "The result: the new dataset and how it was estimated.",
+        "required": [
+          "dataset_id",
+          "row_count",
+          "expires_at",
+          "estimated",
+          "label",
+          "method",
+          "crosswalk",
+          "unmatched",
+          "uncovered"
+        ],
+        "properties": {
+          "crosswalk": {
+            "type": "string"
+          },
+          "dataset_id": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "Always true: the values are estimates."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "The label to show, such as `Estimated (area-weighted)`."
+          },
+          "method": {
+            "type": "string"
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uncovered": {
+            "type": "object",
+            "description": "Per column: the part of the source values that landed in no target.",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source rows whose key has no crosswalk row."
+          }
+        }
+      },
+      "RegisterResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The new `proj_` dataset ID."
+          },
+          "summary": {
+            "type": "object",
+            "description": "Periods, scenarios, row count, share with intervals and columns."
+          }
+        }
+      },
+      "RowView": {
+        "type": "object",
+        "description": "One distinct value of the source column and its decision.",
+        "required": [
+          "value",
+          "row_count",
+          "status",
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidateView"
+            },
+            "description": "The best three candidates, best first."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "auto, suggested, accepted, chosen, left_out or unmatched."
+          },
+          "value": {
+            "type": "string",
+            "description": "The value as it is in the source. Empty for a blank value."
+          }
+        }
+      },
+      "SpatialJoinRequest": {
+        "type": "object",
+        "required": [
+          "points",
+          "target"
+        ],
+        "properties": {
+          "aggregates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AggregateRequest"
+            },
+            "description": "What to aggregate per area. Each `column` is a column of `points`. `count` counts its\nnon-null values; `sum`, `mean` and `max` need a numeric column."
+          },
+          "points": {
+            "type": "string",
+            "description": "Points dataset ID: a file dataset with point geometry in EPSG:4326."
+          },
+          "target": {
+            "type": "string",
+            "description": "Boundary ID to assign the points to."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SpatialJoinResponse": {
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "row_count",
+          "expires_at",
+          "summary"
+        ],
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "The table dataset holding one row per area."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows in the table: every area of the boundary, including areas with no points."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/JoinSummary"
+          }
+        }
+      },
+      "UrlRegistration": {
+        "type": "object",
+        "description": "Body of the JSON branch of `POST /v1/datasets`: register a URL without copying it.",
+        "required": [
+          "url",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "vector, points, raster or table. It must match the data."
+          },
+          "metadata": {
+            "description": "Free-form object; `name` (string) is shown as the dataset name."
+          },
+          "pinned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ttl_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string",
+            "description": "`s3://` or `https://` URL under one of the server's allowed prefixes."
+          }
+        }
+      },
+      "VersionResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "git_sha",
+          "contract_version"
+        ],
+        "properties": {
+          "contract_version": {
+            "type": "string",
+            "description": "The `@levdex/openui-geo` contract version this server embeds (`/v1/llm/prompt`)."
+          },
+          "git_sha": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

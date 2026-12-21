@@ -9,15 +9,43 @@ Host tools keep their own LLM, RAG and prompting. The model sends dataset IDs an
 
 ![Map answer in chat](docs/design/mockups/map-answer-in-chat.png)
 
+## Quick start
+
+Run geo-server from this repository, then point a host app at it. The [integration guide](docs/integration.md)
+has every step, with the code that the example host app typechecks.
+
+```sh
+docker build -f server/Dockerfile -t geo-server .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e GEO_SERVER_TOKEN=levdex=<token> \
+  -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
+  -e GEO_TILE_SIGNING_SECRET=<random-secret> \
+  geo-server
+curl -s http://127.0.0.1:8080/health
+```
+
+Then install the package and merge its components into your OpenUI library:
+
+```sh
+pnpm add @levdex/openui-geo @openuidev/react-lang@1.3.0 zod@^4
+```
+
+The published Docker image and npm package names are pending (OUG-35 and the release cards); until then, build
+from this repository as above.
+
 ## Status
 
 Pre-release. Work is planned in Arya project OUG; see [docs/implementation-plan.md](docs/implementation-plan.md).
 
 ## Docs
 
-- [Design](docs/design.md) and [decisions](docs/decisions.md)
-- [Implementation plan](docs/implementation-plan.md)
-- [Mockups](docs/design/mockups/)
+- Host guides: [integration](docs/integration.md) (five steps), [storage](docs/storage.md),
+  [geographies](docs/geographies.md), [projection contract](docs/projection-contract.md)
+- Reference: [components](docs/components.md) (generated from the contract), [API](docs/api.md)
+  (generated from the OpenAPI document), [LLM surface](docs/llm-surface.md), [tiles](docs/tiles.md),
+  [server settings](server/README.md)
+- Project: [design](docs/design.md) and [decisions](docs/decisions.md),
+  [implementation plan](docs/implementation-plan.md), [mockups](docs/design/mockups/)
 
 ## Licence
 

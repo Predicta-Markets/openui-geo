@@ -1,0 +1,2 @@
+rain = RasterLayer("rain", "ds_rainfall", "blues", [0, 100], null, "mm")
+root = GeoMap([36.8, -1.3], 6, "light", [rain])

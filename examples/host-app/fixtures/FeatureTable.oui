@@ -1,0 +1,1 @@
+root = FeatureTable("ds_wards", "SELECT ward_id, ward_name, change_pct FROM ds_wards ORDER BY change_pct DESC LIMIT 10", [{"name": "ward_name", "label": "Ward"}, {"name": "change_pct", "label": "Change", "format": "signed percent"}], "change_pct", "ward_id", 10)
