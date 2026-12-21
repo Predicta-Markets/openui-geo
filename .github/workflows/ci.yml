@@ -56,6 +56,30 @@ jobs:
           pnpm -C packages/openui-geo run --if-present schema:check
           pnpm -C packages/openui-geo run --if-present docs:check
 
+  # The evaluation's replay: typecheck, unit tests, then the recorded answers replayed and checked against
+  # eval/baseline.json. It needs no model, no network service and no browser: Playwright is installed
+  # without its browser download, and screenshots run only in live mode. The job runs these itself,
+  # because .arya/checks.sh covers packages/ and examples/ only.
+  # No cache is saved from a pull request (the pnpm cache would be written by every branch).
+  eval-replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install (no browser download)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck the eval package
+        run: pnpm -C eval typecheck
+      - name: Eval unit tests
+        run: pnpm -C eval test --run
+      - name: Replay the recorded answers and check them against the baseline
+        run: pnpm -C eval run replay --check
+
   # In OSGeo's GDAL image (the base of .arya/Dockerfile): ogr2ogr with Parquet and PMTiles for
   # boundary ingest, root for the build packages, so the runner needs only Docker. PostGIS and the
   # S3 store (RustFS) are service containers reached by name.
@@ -105,7 +129,7 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           base="${{ github.event.pull_request.base.sha }}"  # not today's main: see the docker job
           git fetch origin "$base"
-          if git diff --name-only "$base"...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|docs/openapi\.json|\.github/)'; then
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|testdata/llm/|docs/openapi\.json|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -166,6 +190,12 @@ jobs:
       - name: Checks (changed files)
         if: steps.paths.outputs.run == 'true' && github.event_name == 'pull_request'
         run: sh .arya/checks.sh rust
+      # .arya/checks.sh finds no Rust crate in a PR that changes only testdata/llm/, so the prompt
+      # snapshot guard runs here. It is cheap and a no-op for PRs that already ran geo-llm.
+      - name: Eval prompt snapshots (testdata/llm)
+        if: steps.paths.outputs.run == 'true' && github.event_name == 'pull_request'
+        working-directory: server
+        run: cargo test --locked -p geo-llm --test eval_snapshot
       - name: Checks (full)
         if: github.event_name == 'push'
         working-directory: server

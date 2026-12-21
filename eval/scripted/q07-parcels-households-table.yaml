@@ -1,0 +1,9 @@
+# q07-parcels-households-table: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: describe_dataset
+        arguments: {id: "{{ds:parcels}}", detail: "short"}
+  - lang: |
+      parcels = VectorLayer("parcels_layer", "{{ds:parcels}}", "households", "sequential")
+      table = FeatureTable("{{ds:parcels}}", null, [{name: "area_name", label: "Area"}, {name: "households", label: "Households", format: "number"}], "households", null, 10)
+      root = GeoMap([39.24, -6.85], 12, "light", [parcels])

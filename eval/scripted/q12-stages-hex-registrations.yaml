@@ -1,0 +1,8 @@
+# q12-stages-hex-registrations: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - tool_calls:
+      - name: describe_dataset
+        arguments: {id: "{{ds:stages}}", detail: "short"}
+  - lang: |
+      regs = HexLayer("stage_registrations", "{{ds:stages}}", null, 7, "registrations", "sum")
+      root = GeoMap([36.8, -1.3], 10, "light", [regs])

@@ -1,0 +1,3 @@
+# q21-no-data-named: a hand-written answer for the synthetic seed set. Tool results come from the real geo-server.
+turns:
+  - text: "Which data should the map show? Name a dataset, such as wards, counties, stages, rainfall or parcels."

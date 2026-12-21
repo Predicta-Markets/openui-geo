@@ -129,6 +129,12 @@ The inline limit is `min(20, GEO_QUERY_MAX_ROWS)`. Every `run_sql` call goes thr
 path as `POST /v1/query` (`run_guarded` in `server/crates/geo-server/src/query.rs`). The executor runs
 no SQL of its own.
 
+## Evaluation
+
+`eval/` asks a host's model 22 geographic questions through these routes and checks the Lang it
+writes. Replay in CI needs no model; the live run against a host's endpoint is a manual step. The
+seed recordings are synthetic. See [the evaluation README](../eval/README.md).
+
 ## Size budget
 
 The reference fragment is GeoMap + VectorLayer + MapLegend. A test in
