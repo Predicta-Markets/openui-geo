@@ -107,7 +107,10 @@ jobs:
           commit: "chore: version packages"
           title: "chore: version packages"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Opening the "Version packages" PR with GITHUB_TOKEN needs the repository setting "Allow
+          # GitHub Actions to create and approve pull requests". RELEASE_PR_TOKEN (a GitHub App token
+          # or fine-grained PAT, optional) is used instead when set. See docs/versioning.md.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
           # Empty when npm trusted publishing is configured instead; npm then uses the OIDC token.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # changeset publish tags @levdex/openui-geo@X.Y.Z. The image and release jobs use vX.Y.Z,
