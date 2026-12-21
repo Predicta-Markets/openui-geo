@@ -13,6 +13,22 @@ export interface LayerState {
 
 export const DEFAULT_STATE: LayerState = { visible: true, opacity: 1 };
 
+/**
+ * The MapLibre `metadata` key that marks a layer's labels. GeoMap draws marked layers of the upper
+ * band above every other upper-band layer, so an overlay (UncertaintyLayer's hatch or fade) never
+ * covers them. ChangeLayer marks its value labels.
+ */
+export const LABEL_METADATA_KEY = "openui-geo:label";
+
+/** The metadata to put on a label layer so GeoMap keeps it above the overlays. */
+export const LABEL_METADATA = { [LABEL_METADATA_KEY]: true } as const;
+
+/** Whether a layer spec is marked as labels (see LABEL_METADATA_KEY). */
+export function isLabelLayer(layer: maplibregl.LayerSpecification): boolean {
+  const meta = (layer as { metadata?: unknown }).metadata;
+  return !!meta && typeof meta === "object" && (meta as Record<string, unknown>)[LABEL_METADATA_KEY] === true;
+}
+
 /** The paint property that carries opacity for a MapLibre layer type, or undefined when none does. */
 export function opacityProperty(type: string): "fill-opacity" | "line-opacity" | "raster-opacity" | undefined {
   if (type === "fill") return "fill-opacity";

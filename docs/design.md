@@ -187,7 +187,7 @@ Each component below is registered with OpenUI; its props are the Zod schema the
 | `TimeSlider` | `dataset`, `periodField`, `autoplay` | Drives every layer bound to that dataset |
 | `ScenarioCompare` | `left`, `right` (layer configs), `mode`: split or swipe | Two synced `GeoMap` instances |
 | `ChangeLayer` | `dataset`, `baselinePeriod`, `measure`: absolute or percent | MapLibre or deck.gl, diverging ramp |
-| `UncertaintyLayer` | `dataset`, `lowField`, `highField`, `style`: fade or hatch | deck.gl or MapLibre pattern fill |
+| `UncertaintyLayer` | `dataset`, `lowField`, `highField`, `style`: fade or hatch, `threshold` (default: the 75th percentile of the areas' relative widths, (high − low) / value) | MapLibre pattern fill (hatch) or white fill with alpha (fade), under ChangeLayer's labels; key in MapLegend |
 | `LayerControl` | `layers` (layer ids; default all), `allowReorder`, `showOpacity` | React panel over the map; toggles, opacity and order change locally, no LLM call |
 | `MapLegend` | `title`, `scale`, `breaks`, `units`, `layer` (layer id) | React |
 | `FeatureTable` | `dataset` or `query`, `columns` | OpenUI table component |

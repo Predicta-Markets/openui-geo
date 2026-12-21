@@ -3,7 +3,16 @@ import type { DatasetRecord, QueryResult, Row } from "./api-types";
 import type { PointData } from "./arrow";
 import { GeoError } from "./errors";
 import { useReportLayerStatus } from "./layer-registry";
-import { DEFAULT_SCENARIO, readProjectionAreas, readProjectionPeriods, type AreaValues } from "./projection-adapter";
+import {
+  DEFAULT_HIGH_FIELD,
+  DEFAULT_LOW_FIELD,
+  DEFAULT_SCENARIO,
+  readProjectionAreas,
+  readProjectionPeriods,
+  readProjectionRanges,
+  type AreaRange,
+  type AreaValues,
+} from "./projection-adapter";
 import type { PeriodFlag } from "./projected";
 import { useGeoClient } from "./provider";
 import { PERIODS_BRIEF_DETAIL, parsePeriods, type PeriodSet } from "./periods";
@@ -89,6 +98,17 @@ export function useProjectionAreas(
     ? `${client.endpoint}|areas|${input.dataset}|${input.scenario ?? DEFAULT_SCENARIO}|${input.baseline}|${input.shown}`
     : "";
   return useAsync(!!input, key, () => readProjectionAreas(client, input!));
+}
+
+/** The value and low and high bounds of every area for one period of a projection (see projection-adapter.ts). */
+export function useProjectionRanges(
+  input: { dataset: string; scenario?: string; period: number; lowField?: string; highField?: string } | null,
+): AsyncState<Map<string, AreaRange>> {
+  const client = useGeoClient();
+  const key = input
+    ? `${client.endpoint}|ranges|${input.dataset}|${input.scenario ?? DEFAULT_SCENARIO}|${input.period}|${input.lowField ?? DEFAULT_LOW_FIELD}|${input.highField ?? DEFAULT_HIGH_FIELD}`
+    : "";
+  return useAsync(!!input, key, () => readProjectionRanges(client, input!));
 }
 
 /**
