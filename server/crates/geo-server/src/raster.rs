@@ -264,9 +264,10 @@ fn transport_error(err: reqwest::Error) -> ApiError {
 }
 
 /// Before the sidecar reads an http(s) source, its host must resolve to a public address, or be
-/// listed in `GEO_ALLOW_PRIVATE_SOURCES`. The check runs on every request, because the sidecar
-/// (GDAL) does its own lookup later; `docs/security.md` records that GDAL is not pinned. The
-/// refusal names no location: the stored URL stays out of client errors (see `transport_error`).
+/// listed in `GEO_ALLOW_PRIVATE_SOURCES`. The check runs on every request. The sidecar is not
+/// pinned because it never reads http(s): it refuses those sources, so GDAL only ever gets local
+/// paths and `s3://` URLs (`docs/security.md`). The refusal names no location: the stored URL stays
+/// out of client errors (see `transport_error`).
 async fn check_source(state: &AppState, location: &str) -> Result<(), ApiError> {
     let Ok(url) = reqwest::Url::parse(location) else {
         return Ok(());
