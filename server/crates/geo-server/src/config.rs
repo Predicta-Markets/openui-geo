@@ -32,6 +32,18 @@ pub struct PgConnectionConfig {
     pub url: String,
     /// Default tile cache age in seconds for datasets on this connection.
     pub max_age: Option<u32>,
+    /// Hosts that may register datasets on this connection (OUG-47). `None` means every host.
+    pub hosts: Option<Vec<String>>,
+}
+
+impl PgConnectionConfig {
+    /// Whether `host` may use this connection. No `hosts` list means every host may.
+    pub fn allows_host(&self, host: &str) -> bool {
+        match &self.hosts {
+            None => true,
+            Some(hosts) => hosts.iter().any(|h| h == host),
+        }
+    }
 }
 
 impl fmt::Debug for PgConnectionConfig {
@@ -39,6 +51,7 @@ impl fmt::Debug for PgConnectionConfig {
         f.debug_struct("PgConnectionConfig")
             .field("url", &redact_url(&self.url))
             .field("max_age", &self.max_age)
+            .field("hosts", &self.hosts)
             .finish()
     }
 }
@@ -48,9 +61,11 @@ impl fmt::Debug for PgConnectionConfig {
 struct RawPgConnection {
     url: String,
     max_age: Option<u32>,
+    hosts: Option<Vec<String>>,
 }
 
-/// Parse `{"name": {"url": "postgres://...", "max_age": 30}}`. Error messages never echo a URL.
+/// Parse `{"name": {"url": "postgres://...", "max_age": 30, "hosts": ["levdex"]}}`. `hosts` is
+/// optional; without it every host may use the connection. Error messages never echo a URL.
 pub fn parse_pg_connections(raw: &str) -> Result<BTreeMap<String, PgConnectionConfig>, String> {
     let parsed: BTreeMap<String, RawPgConnection> = serde_json::from_str(raw).map_err(|e| {
         format!("must be a JSON object like {{\"name\": {{\"url\": \"postgres://...\"}}}}: {e}")
@@ -78,11 +93,24 @@ pub fn parse_pg_connections(raw: &str) -> Result<BTreeMap<String, PgConnectionCo
                 "connection {name:?} has a max_age outside 1 to 86400 seconds"
             ));
         }
+        if let Some(hosts) = &c.hosts {
+            if hosts.is_empty() {
+                return Err(format!(
+                    "connection {name:?} has an empty hosts list; leave hosts out to allow every host"
+                ));
+            }
+            if hosts.iter().any(|h| h.trim().is_empty()) {
+                return Err(format!(
+                    "connection {name:?} has an empty host name in hosts"
+                ));
+            }
+        }
         out.insert(
             name,
             PgConnectionConfig {
                 url: c.url,
                 max_age: c.max_age,
+                hosts: c.hosts,
             },
         );
     }
@@ -436,6 +464,19 @@ impl Config {
                 BTreeMap::new()
             }),
         };
+        // Every host a connection lists must hold a token (a bare token's host is `default`). An
+        // empty `tokens` means GEO_SERVER_TOKEN already failed, so there is nothing to check against.
+        if !tokens.is_empty() {
+            for (name, c) in &pg_connections {
+                for host in c.hosts.iter().flatten() {
+                    if !tokens.iter().any(|t| &t.host == host) {
+                        problems.push(format!(
+                            "GEO_PG_CONNECTIONS: connection {name:?} lists host {host:?}, which has no token in GEO_SERVER_TOKEN"
+                        ));
+                    }
+                }
+            }
+        }
 
         if !problems.is_empty() {
             return Err(ConfigError { problems });
@@ -1082,6 +1123,69 @@ mod tests {
         assert!(!d.contains("pg-conn-secret"), "{d}");
         assert!(d.contains("geo_ro:<redacted>@postgis"), "{d}");
         assert!(!format!("{:?}", c.pg_connections["ro"]).contains("pg-conn-secret"));
+    }
+
+    #[test]
+    fn pg_connection_hosts_scope_use() {
+        // Absent: every host may use it. Listed: only those hosts.
+        let with_conns = |raw: &str| -> Vec<(String, String)> {
+            let mut p: Vec<(String, String)> = BASE
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .filter(|(k, _)| k != "GEO_SERVER_TOKEN")
+                .collect();
+            p.push(("GEO_SERVER_TOKEN".into(), "levdex=tok-a,other=tok-b".into()));
+            p.push(("GEO_PG_CONNECTIONS".into(), raw.into()));
+            p
+        };
+        let load = |raw: &str| {
+            let p = with_conns(raw);
+            Config::from_lookup(|k| p.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.clone()))
+        };
+
+        let c = load(
+            r#"{"open": {"url": "postgres://a@b/c"}, "levdex_only": {"url": "postgres://ro:scope-pw@b/c", "hosts": ["levdex"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.pg_connections["open"].hosts, None);
+        assert!(c.pg_connections["open"].allows_host("other"));
+        assert_eq!(
+            c.pg_connections["levdex_only"].hosts.as_deref(),
+            Some(&["levdex".to_string()][..])
+        );
+        assert!(c.pg_connections["levdex_only"].allows_host("levdex"));
+        assert!(!c.pg_connections["levdex_only"].allows_host("other"));
+        let d = format!("{:?}", c.pg_connections["levdex_only"]);
+        assert!(d.contains("hosts"), "{d}");
+        assert!(!d.contains("scope-pw"), "Debug still redacts the URL: {d}");
+
+        // A bare token's host is `default`, and it may be listed.
+        let mut p = BASE.to_vec();
+        p.push((
+            "GEO_PG_CONNECTIONS",
+            r#"{"bare": {"url": "postgres://a@b/c", "hosts": ["default"]}}"#,
+        ));
+        let c = Config::from_lookup(lookup(&p)).unwrap();
+        assert!(c.pg_connections["bare"].allows_host("default"));
+
+        // Empty list, blank host name: refused.
+        for raw in [
+            r#"{"ok": {"url": "postgres://a@b/c", "hosts": []}}"#,
+            r#"{"ok": {"url": "postgres://a@b/c", "hosts": [" "]}}"#,
+        ] {
+            let err = load(raw).unwrap_err().to_string();
+            assert!(err.contains("GEO_PG_CONNECTIONS"), "{raw}: {err}");
+        }
+
+        // A listed host with no token fails startup, naming the connection and host but not the URL.
+        let err = load(r#"{"ro": {"url": "postgres://a@b/c", "hosts": ["levdex", "gone"]}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("\"ro\"") && err.contains("\"gone\""), "{err}");
+        assert!(!err.contains("postgres://a@b"), "{err}");
+
+        // `default` is not a host unless a bare token exists (this BASE-less setup has none).
+        assert!(load(r#"{"ro": {"url": "postgres://a@b/c", "hosts": ["default"]}}"#).is_err());
     }
 
     #[test]

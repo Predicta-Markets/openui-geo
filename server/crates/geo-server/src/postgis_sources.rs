@@ -103,12 +103,23 @@ pub async fn register(state: &AppState, host: &str, body: Value) -> Result<Datas
             "Body must be {{\"source\": \"postgis\", \"connection\": \"<name>\", \"table\" or \"function\"}}: {e}"
         ))
     })?;
-    let pool = state.pg.get(&b.connection).ok_or_else(|| {
-        ApiError::bad_request(format!(
-            "Connection {:?} is not configured on this server.",
-            b.connection
-        ))
-    })?;
+    // A connection the host is not listed for (OUG-47) gets the same answer as an unknown one, so
+    // the error does not show that the connection exists.
+    let allowed = state
+        .config
+        .pg_connections
+        .get(&b.connection)
+        .is_some_and(|c| c.allows_host(host));
+    let pool = state
+        .pg
+        .get(&b.connection)
+        .filter(|_| allowed)
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "Connection {:?} is not configured on this server.",
+                b.connection
+            ))
+        })?;
     if b.max_age.is_some_and(|m| !(1..=86_400).contains(&m)) {
         return Err(ApiError::bad_request(
             "max_age must be between 1 and 86400 seconds.",

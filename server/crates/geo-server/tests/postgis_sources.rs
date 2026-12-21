@@ -39,7 +39,16 @@ fn role_name() -> String {
 
 /// A router whose only configured connection is `levdex_ro`, logging in as `url`.
 async fn app_for(db: &TestDb, url: &str) -> geo_server::app::Router {
-    let connections = j!({ "levdex_ro": { "url": url, "max_age": 30 } }).to_string();
+    app_scoped(db, url, None).await
+}
+
+/// Like `app_for`, with the connection's `hosts` scope (OUG-47) when given.
+async fn app_scoped(db: &TestDb, url: &str, hosts: Option<Value>) -> geo_server::app::Router {
+    let mut conn = j!({ "url": url, "max_age": 30 });
+    if let Some(h) = hosts {
+        conn["hosts"] = h;
+    }
+    let connections = j!({ "levdex_ro": conn }).to_string();
     let config: Config = common::config_with(&[
         ("GEO_PG_CONNECTIONS", &connections),
         ("GEO_PUBLIC_URL", "http://geo.test"),
@@ -99,7 +108,15 @@ fn post(body: &Value, token: &str) -> Request<Body> {
 }
 
 async fn register(app: &geo_server::app::Router, body: Value) -> (StatusCode, Value) {
-    let (res, bytes) = send(app, post(&body, "tok-levdex")).await;
+    register_as(app, body, "tok-levdex").await
+}
+
+async fn register_as(
+    app: &geo_server::app::Router,
+    body: Value,
+    token: &str,
+) -> (StatusCode, Value) {
+    let (res, bytes) = send(app, post(&body, token)).await;
     let v = if bytes.is_empty() {
         Value::Null
     } else {
@@ -541,5 +558,35 @@ async fn function_tiles_are_served_and_not_queried() {
             .contains("served as tiles, not queried"),
         "{v}"
     );
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn connection_hosts_scope_registration() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let body = j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"});
+
+    // Listed for levdex only: levdex registers, other gets the same answer as an unknown connection.
+    let scoped = app_scoped(&db, &url, Some(j!(["levdex"]))).await;
+    let (status, d) = register_as(&scoped, body.clone(), "tok-levdex").await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let (status, refused) = register_as(&scoped, body.clone(), "tok-other").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // Same wording as a connection that does not exist; only the name the caller sent differs.
+    assert_eq!(
+        refused["error"]["message"],
+        "Connection \"levdex_ro\" is not configured on this server."
+    );
+    assert_eq!(refused["error"]["code"], "bad_request");
+    assert!(!refused.to_string().contains("postgres://"), "{refused}");
+
+    // No list: every host may register on the connection.
+    let open = app_for(&db, &url).await;
+    let (status, d) = register_as(&open, body, "tok-other").await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    assert_eq!(d["owner_host"], "other");
     db.drop_db().await;
 }
