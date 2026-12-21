@@ -84,7 +84,7 @@ fn too_large(max: u64) -> ApiError {
 }
 
 /// A body that could not be read: the size limit gives 413, anything else 400.
-fn body_error(e: impl IntoResponse, max: u64) -> ApiError {
+pub(crate) fn body_error(e: impl IntoResponse, max: u64) -> ApiError {
     if e.into_response().status() == StatusCode::PAYLOAD_TOO_LARGE {
         too_large(max)
     } else {

@@ -14,7 +14,7 @@ importers:
 
   examples/host-app:
     dependencies:
-      '@predicta-markets/openui-geo':
+      '@levdex/openui-geo':
         specifier: workspace:*
         version: link:../../packages/openui-geo
       maplibre-gl:
@@ -82,6 +82,9 @@ importers:
       eslint:
         specifier: ^9.0.0
         version: 9.39.5
+      h3-js:
+        specifier: 4.5.0
+        version: 4.5.0
       jsdom:
         specifier: ^26.0.0
         version: 26.1.0

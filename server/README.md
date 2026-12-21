@@ -39,6 +39,8 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |
 | `GEO_INGEST_TIMEOUT` | `600` | Seconds allowed for one boundary fetch, GDAL run or upload. |
 | `GEO_RASTER_URL` | unset (the image sets `http://127.0.0.1:8081`) | Base URL of the TiTiler sidecar used by the tile proxy. Only geo-server calls it; clients never see it. `/health` reports `raster: up` or `down` when it is set. |
+| `GEO_RASTER_STATS_MAX_ZONES` | `5000` | Most zones one `POST /v1/raster/{id}/stats` run may cover; more is 413. |
+| `GEO_RASTER_STATS_TIMEOUT_SECS` | `60` | Seconds one statistics run may take. The sidecar stops at this limit; geo-server waits 10 s longer. Over it is 504 `timeout`. |
 | `GEO_PUBLIC_URL` | unset | The public base URL clients use, for example `https://geo.example.com`. Used in TileJSON `tiles`. Optional at startup; while it is unset, vector TileJSON uses the request `Host` header and raster TileJSON answers 503 naming this setting. Tiles still work. |
 | `GEO_QUERY_MAX_ROWS` | `5000` | |
 | `GEO_QUERY_TIMEOUT_MS` | `10000` | |
@@ -65,6 +67,7 @@ sidecar, GDAL and tini. Build it from the repository root, because the build rea
 docker build -f server/Dockerfile -t geo-server .
 docker run --rm -p 127.0.0.1:8080:8080 \
   -e GEO_SERVER_TOKEN=levdex=<token> \
+  -e GEO_TILE_SIGNING_SECRET=<random secret> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
   -e GEO_PUBLIC_URL=https://geo.example.com \
@@ -109,8 +112,8 @@ tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the
 
 ## Image size, licences and scans
 
-The CI `docker` job (`.github/workflows/ci.yml`) runs on the same self-hosted runners as the other jobs
-(`CI_RUNS_ON`; x64, no sudo). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
+The CI `docker` job (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner like the other jobs
+(x64). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
 it runs only on pushes to main. Pull requests read the BuildKit cache and only main writes it. For each
 architecture it:
 

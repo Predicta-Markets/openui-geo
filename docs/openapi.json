@@ -2558,7 +2558,7 @@
         "properties": {
           "contract_version": {
             "type": "string",
-            "description": "The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`)."
+            "description": "The `@levdex/openui-geo` contract version this server embeds (`/v1/llm/prompt`)."
           },
           "git_sha": {
             "type": "string"

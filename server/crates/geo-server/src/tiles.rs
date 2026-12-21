@@ -33,6 +33,7 @@ fn settings(state: &AppState) -> SourceSettings {
         s3_region: c.s3.region.clone(),
         s3_access_key_id: c.s3.access_key_id.clone(),
         s3_secret_access_key: c.s3.secret_access_key.clone(),
+        allow_private: c.allow_private_sources.clone(),
     }
 }
 
@@ -134,6 +135,9 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
             TileError::NotAllowed(_) => {
                 tracing::warn!(id = %d.id, "tile source location not allowed")
             }
+            TileError::PrivateAddress => {
+                tracing::warn!(id = %d.id, "tile source resolves to a private address")
+            }
             _ => tracing::error!(id = %d.id, error = %e, "cannot open tile source"),
         }
         ApiError::internal()
@@ -155,6 +159,17 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
             let info = postgis::describe(&pool, &t).await.map_err(fail)?;
             Ok(Provider::Postgis(t, info, pool))
         }
+        // A table that keeps drawing tiles beside its GeoParquet. Today only statistics results
+        // (`raster::stats`) set `tiles_path` on a table; any other table with tiles is served too.
+        Source::Duckdb if d.kind == Kind::Table => match d.tiles_path.as_deref() {
+            Some(tiles) => state
+                .tiles
+                .get(&d.id, tiles, &settings(state))
+                .await
+                .map(Provider::Pmtiles)
+                .map_err(fail),
+            None => Err(ApiError::no_tiles()),
+        },
         _ => Err(ApiError::no_tiles()),
     }
 }

@@ -711,6 +711,6 @@ Body of the JSON branch of `POST /v1/datasets`: register a URL without copying i
 
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `contract_version` | string | yes | The `@predicta-markets/openui-geo` contract version this server embeds (`/v1/llm/prompt`). |
+| `contract_version` | string | yes | The `@levdex/openui-geo` contract version this server embeds (`/v1/llm/prompt`). |
 | `git_sha` | string | yes |  |
 | `version` | string | yes |  |

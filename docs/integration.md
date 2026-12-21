@@ -18,9 +18,9 @@ and [projections](projection-contract.md).
 - An OpenAI-compatible model endpoint for step 4. vLLM is what production uses; any compatible
   endpoint works.
 
-> **Pending:** the published Docker image name and the npm package version are not released yet (OUG-35
-> and the release cards). The commands below build the image from this repository and link the package
-> from source. When they publish, replace the build with the published names.
+> **Pending:** the commands below build the image from this repository. The npm package is published as
+> `@levdex/openui-geo`. Replace the image build with the published image name once the release card
+> confirms it.
 
 ## Step 1: Run geo-server
 
@@ -61,14 +61,14 @@ Install the package with React 18 and the pinned OpenUI runtime. `@openuidev/rea
 exactly, because the components are written against it:
 
 ```sh
-pnpm add @predicta-markets/openui-geo @openuidev/react-lang@1.3.0 zod@^4
+pnpm add @levdex/openui-geo @openuidev/react-lang@1.3.0 zod@^4
 ```
 
-> **Pending:** the `@predicta-markets/openui-geo` npm release. Until then, build the package from this
-> repository (`pnpm -C packages/openui-geo build`) and add it by path.
+> The package is published on npm as `@levdex/openui-geo` (0.2.0 at the time of writing). To try
+> unreleased changes, build it from this repository (`pnpm -C packages/openui-geo build`) and add it by path.
 
-The package has three entries. `@predicta-markets/openui-geo/core` holds the map, the layers, the controls
-and the geo-server client. `@predicta-markets/openui-geo/openui` holds the OpenUI registrations, and its
+The package has three entries. `@levdex/openui-geo/core` holds the map, the layers, the controls
+and the geo-server client. `@levdex/openui-geo/openui` holds the OpenUI registrations, and its
 `geoComponents` list has every geo component. Merge that list into your library, make `GeoMap` the root,
 and wrap the answer in `GeoProvider` so the components can reach geo-server:
 
@@ -77,8 +77,8 @@ and wrap the answer in `GeoProvider` so the components can reach geo-server:
 // Step 2 of docs/integration.md: merge the geo components into the host's OpenUI library, and
 // render the model's answer inside a GeoProvider. Typechecked by `checks.sh ts` (examples/host-app).
 import { Renderer, createLibrary } from "@openuidev/react-lang";
-import { GeoProvider } from "@predicta-markets/openui-geo/core";
-import { geoComponents } from "@predicta-markets/openui-geo/openui";
+import { GeoProvider } from "@levdex/openui-geo/core";
+import { geoComponents } from "@levdex/openui-geo/openui";
 
 // The host's own components go in `components` next to the geo ones. GeoMap is the root,
 // so the model's answer starts with `root = GeoMap(...)`.
@@ -161,7 +161,7 @@ OpenUI Lang. No LLM SDK is needed. The main tools are `list_datasets`, `describe
 // Step 4 of docs/integration.md: the host's model loop against an OpenAI-compatible endpoint
 // (vLLM in production). Plain fetch and hand-written types, so no LLM SDK is added. Typechecked by
 // `checks.sh ts` (examples/host-app); the tests never call a model.
-import { getGeoPrompt, getGeoTools, type OpenAiTool } from "@predicta-markets/openui-geo/core";
+import { getGeoPrompt, getGeoTools, type OpenAiTool } from "@levdex/openui-geo/core";
 
 export interface ToolCall {
   id: string;

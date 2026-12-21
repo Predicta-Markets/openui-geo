@@ -296,6 +296,7 @@ async fn ward_boundary(pool: &sqlx::PgPool, id: &str) {
             max_zoom: None,
             geometry_location: None,
             repaired_count: 0,
+            geometry_location: None,
         },
     };
     geo_registry::boundary::insert(pool, &nb, &rows)

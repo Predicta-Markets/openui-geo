@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@predicta-markets/openui-geo": "workspace:*",
+    "@levdex/openui-geo": "workspace:*",
     "maplibre-gl": "^6.0.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0"

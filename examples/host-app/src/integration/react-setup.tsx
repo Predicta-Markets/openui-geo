@@ -1,8 +1,8 @@
 // Step 2 of docs/integration.md: merge the geo components into the host's OpenUI library, and
 // render the model's answer inside a GeoProvider. Typechecked by `checks.sh ts` (examples/host-app).
 import { Renderer, createLibrary } from "@openuidev/react-lang";
-import { GeoProvider } from "@predicta-markets/openui-geo/core";
-import { geoComponents } from "@predicta-markets/openui-geo/openui";
+import { GeoProvider } from "@levdex/openui-geo/core";
+import { geoComponents } from "@levdex/openui-geo/openui";
 
 // The host's own components go in `components` next to the geo ones. GeoMap is the root,
 // so the model's answer starts with `root = GeoMap(...)`.

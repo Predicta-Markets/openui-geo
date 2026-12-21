@@ -1,7 +1,7 @@
 // Step 4 of docs/integration.md: the host's model loop against an OpenAI-compatible endpoint
 // (vLLM in production). Plain fetch and hand-written types, so no LLM SDK is added. Typechecked by
 // `checks.sh ts` (examples/host-app); the tests never call a model.
-import { getGeoPrompt, getGeoTools, type OpenAiTool } from "@predicta-markets/openui-geo/core";
+import { getGeoPrompt, getGeoTools, type OpenAiTool } from "@levdex/openui-geo/core";
 
 export interface ToolCall {
   id: string;

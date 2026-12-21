@@ -16,6 +16,7 @@ use sqlx::{Column, Executor, PgPool, Row, TypeInfo};
 use crate::arrow::with_geoarrow;
 use crate::duck::Output;
 use crate::error::QueryError;
+use crate::estimate;
 use crate::guard::Validated;
 
 pub const SCHEMA: &str = "geo_data";
@@ -111,10 +112,12 @@ async fn begin<'a>(
 }
 
 /// Run a validated query. `mapping` maps each dataset ID to `[schema, table]`.
+/// `max_estimated_rows` is the cost guard's limit on the planner's row estimate.
 pub async fn run(
     pool: &PgPool,
     timeout_ms: u64,
     max_rows: u32,
+    max_estimated_rows: u64,
     mut validated: Validated,
     mapping: &HashMap<String, (String, String)>,
     role: Role,
@@ -125,17 +128,31 @@ pub async fn run(
         .collect();
     validated.rewrite_tables(&map);
     let sql = validated.sql();
-    let work = run_sql(pool, timeout_ms, max_rows, sql, role);
+    let work = run_sql(pool, timeout_ms, max_rows, max_estimated_rows, sql, role);
     match tokio::time::timeout(Duration::from_millis(timeout_ms + 1000), work).await {
         Ok(r) => r,
         Err(_) => Err(QueryError::Timeout(timeout_ms)),
     }
 }
 
+/// The planner's largest row estimate. `EXPLAIN` without `ANALYZE` only plans, so nothing runs.
+async fn estimate_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    timeout_ms: u64,
+    sql: &str,
+) -> Result<Option<u64>, QueryError> {
+    let plan: serde_json::Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {sql}"))
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| map_err(e, timeout_ms))?;
+    Ok(estimate::largest(&plan, "Plan Rows"))
+}
+
 async fn run_sql(
     pool: &PgPool,
     timeout_ms: u64,
     max_rows: u32,
+    max_estimated_rows: u64,
     sql: String,
     role: Role,
 ) -> Result<Output, QueryError> {
@@ -144,6 +161,10 @@ async fn run_sql(
         .describe(&sql)
         .await
         .map_err(|e| map_err(e, timeout_ms))?;
+    estimate::check(
+        estimate_rows(&mut tx, timeout_ms, &sql).await?,
+        max_estimated_rows,
+    )?;
     let mut select = Vec::new();
     let mut geometry = Vec::new();
     let mut kinds = Vec::new();

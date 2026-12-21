@@ -3,10 +3,15 @@ export * from "./api-types";
 export { GeoError, readableError, QUERY_ERROR_MESSAGES } from "./errors";
 export { getGeoPrompt, getGeoTools, type LlmOptions, type ToolFormat, type OpenAiTool, type AnthropicTool, type McpTool } from "./llm";
 export { createGeoClient, type GeoClient, type GeoClientOptions } from "./client";
-export { GeoProvider, useGeoClient, type GeoProviderProps } from "./provider";
+export { GeoProvider, useGeoClient, useContractMismatch, type GeoProviderProps, type ContractMismatch } from "./provider";
+export { ContractVersionNotice } from "./ContractVersionNotice";
+export { CONTRACT_VERSION, checkContractVersion, type ContractVersionCheck } from "./version";
 export {
   useDataset,
   useLayerData,
+  useProjectionAreas,
+  useProjectionPeriods,
+  useProjectionRanges,
   usePeriods,
   useQuery,
   useRows,
@@ -20,6 +25,12 @@ export { GeoAnswer, useFeatureInteraction, type GeoSelectParams, type SelectExtr
 export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from "./sql";
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
+export { HexLayer, type HexLayerProps } from "./HexLayer";
+export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
+export { UncertaintyLayer, type UncertaintyLayerProps } from "./UncertaintyLayer";
+export { isUncertaintyMeta, type UncertaintyMeta, type UncertaintyStyle } from "./uncertainty";
+export { ProjectedTag } from "./ProjectedTag";
+export { isProjectedFor, latestPeriod, periodYear, type LayerProjectedMeta, type PeriodFlag } from "./projected";
 export { SizeLegend, type SizeLegendProps } from "./SizeLegend";
 export { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 export { MapLoading } from "./MapLoading";

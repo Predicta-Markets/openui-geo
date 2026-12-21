@@ -4,6 +4,7 @@ pub mod auth;
 pub mod boundaries;
 pub mod cli;
 pub mod config;
+pub mod crosswalks;
 pub mod datasets;
 pub mod db;
 pub mod error;
@@ -20,6 +21,8 @@ pub mod projection_source;
 pub mod projections;
 pub mod query;
 pub mod raster;
+pub mod ratelimit;
+pub mod reaggregate;
 pub mod sign;
 pub mod telemetry;
 pub mod tiles;
@@ -38,6 +41,12 @@ pub async fn serve(config: Config) -> Result<(), String> {
         );
     };
     geo_query::duck::check_extension(std::path::Path::new(dir))?;
+    // h3 is soft: the server starts without it, and only HexLayer's h3_* queries fail.
+    if !geo_query::duck::h3_available(std::path::Path::new(dir)) {
+        tracing::warn!(
+            "DuckDB h3 extension not loaded from GEO_DUCKDB_EXTENSION_DIR; HexLayer aggregation will fail (install it there as server/Dockerfile does)"
+        );
+    }
     let pool = db::connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot connect to the database: {e}"))?;
@@ -76,7 +85,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
         )
     });
     let projections = Arc::new(
-        projection_source::HttpSource::new()
+        projection_source::HttpSource::new(config.allow_private_sources.clone())
             .map_err(|e| format!("cannot start the HTTP client: {e}"))?,
     );
     let pg = postgis_sources::pools(&config)?;
@@ -87,6 +96,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
         store,
         projections,
         tiles: Default::default(),
+        limits: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind)
         .await

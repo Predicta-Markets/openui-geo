@@ -165,6 +165,14 @@ Crosswalks are stored as weighted tables and cover three cases:
 - **Boundary versions:** old units to current ones, such as pre-2013 Kenyan districts to counties.
 - **Non-nesting units:** ZCTAs to counties, wards to health-facility catchments.
 
+Crosswalk rules (OUG-31):
+
+- **ZIP codes are delivery routes, not areas.** ZIP-keyed data needs a ZIP-to-ZCTA crosswalk before it can be mapped or reaggregated; the server does not guess one.
+- **Weights.** `area` weights are computed by the server from the two boundaries' geometry (`POST /v1/crosswalks` with `weights: "area"`). `population` and `custom` weights are host files of `from_code,to_code,weight` rows. In a file, `weight` is the share of the source code that lands in the target (source-normalised, as in HUD ZIP-to-ZCTA files). The server rejects a source whose shares sum above 1; it never normalises a host's file. Sums below 1 are allowed and the remainder is reported as uncovered.
+- **Methods.** `sum` moves counts: each target gets `Σ value × weight`. `mean` moves rates: the area-weighted mean, `Σ value × overlap / Σ overlap`, over sources with a value. `mean` needs overlap areas, so it is refused on file crosswalks in this release; host-supplied rate weights are a follow-up.
+- **Estimated contract.** Every reaggregated dataset has `estimated: true` in its schema and provenance, with `method`, `weights`, `crosswalk`, `approximate`, `zoom`, `unmatched` and `uncovered`. Its label is `Estimated (area-weighted)`, `Estimated (population-weighted)` or `Estimated (custom weights)`. Area crosswalks are `approximate: true`: their areas come from boundary tiles at the zoom recorded on the crosswalk, so small units are rougher than the tests suggest.
+- **Layers and legends** show the label on any value moved by `reaggregate`. Projected or estimated values always look different from observed ones (see the layer rules above). The map and legend rendering is a follow-up (OUG-12).
+
 Rules:
 
 - The LLM never guesses codes; it calls `match_geography` and shows unmatched rows rather than dropping them.
@@ -187,7 +195,7 @@ Each component below is registered with OpenUI; its props are the Zod schema the
 | `TimeSlider` | `dataset`, `periodField`, `autoplay` | Drives every layer bound to that dataset |
 | `ScenarioCompare` | `left`, `right` (layer configs), `mode`: split or swipe | Two synced `GeoMap` instances |
 | `ChangeLayer` | `dataset`, `baselinePeriod`, `measure`: absolute or percent | MapLibre or deck.gl, diverging ramp |
-| `UncertaintyLayer` | `dataset`, `lowField`, `highField`, `style`: fade or hatch | deck.gl or MapLibre pattern fill |
+| `UncertaintyLayer` | `dataset`, `lowField`, `highField`, `style`: fade or hatch, `threshold` (default: the 75th percentile of the areas' relative widths, (high − low) / value) | MapLibre pattern fill (hatch) or white fill with alpha (fade), under ChangeLayer's labels; key in MapLegend |
 | `LayerControl` | `layers` (layer ids; default all), `allowReorder`, `showOpacity` | React panel over the map; toggles, opacity and order change locally, no LLM call |
 | `MapLegend` | `title`, `scale`, `breaks`, `units`, `layer` (layer id) | React |
 | `FeatureTable` | `dataset` or `query`, `columns` | OpenUI table component |
@@ -323,4 +331,4 @@ Body `{ sql, datasets?, format: "arrow" | "json", materialize? }`. The SQL is on
 - Over the row limit (`GEO_QUERY_MAX_ROWS`) the result is written as a derived dataset and `{dataset_id, row_count, expires_at}` is returned. `materialize: true` always does this; `materialize: false` fails with `row_limit` (413) instead.
 - Error codes: `query_rejected` (400), `not_found` (404), `forbidden` (403), `row_limit` (413), `dataset_unsupported_location` (422), `query_timeout` (504, `GEO_QUERY_TIMEOUT_MS`).
 - File datasets must be local paths for now; PostGIS datasets use `location = geo_data.<table>` and run as the read-only role `geo_query_ro`. A query cannot mix the two.
-- Derived datasets are written under `GEO_QUERY_DERIVED_DIR` (default `./data/derived`), `managed=true`, expiring after `GEO_QUERY_DERIVED_TTL_DAYS`. Each registered boundary also keeps a GeoParquet copy of its polygons in `GEO_BOUNDARY_GEOMETRY_DIR` (default `./data/boundary-geometry`), which spatial joins read; boundaries registered before this have none and must be registered again. The DuckDB spatial extension is loaded from `GEO_DUCKDB_EXTENSION_DIR` (see `.arya/Dockerfile`); `serve` fails at start-up if it is missing.
+- Derived datasets are written under `GEO_QUERY_DERIVED_DIR` (default `./data/derived`), `managed=true`, expiring after `GEO_QUERY_DERIVED_TTL_DAYS`. Each registered boundary also keeps a GeoParquet copy of its polygons in `GEO_BOUNDARY_GEOMETRY_DIR` (default `./data/boundary-geometry`), which spatial joins read; boundaries registered before this have none and must be registered again. The DuckDB spatial extension is loaded from `GEO_DUCKDB_EXTENSION_DIR` (see `server/Dockerfile`); `serve` fails at start-up if it is missing. The h3 community extension is loaded from the same directory but is soft: without it `serve` logs a warning and only `h3_*` queries (HexLayer) fail.

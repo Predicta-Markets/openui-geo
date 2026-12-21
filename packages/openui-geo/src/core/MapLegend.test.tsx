@@ -7,6 +7,7 @@ import { ATTRIBUTION_HEIGHT, LEGEND_BOTTOM, MapLegend } from "./MapLegend";
 import { categoricalScale, numericScale } from "./scale";
 import type { RasterLayerMeta } from "./RasterLayer";
 import type { VectorLayerMeta } from "./VectorLayer";
+import type { UncertaintyMeta } from "./uncertainty";
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,6 +66,15 @@ describe("MapLegend", () => {
     expect(dashed).toBeDefined();
   });
 
+  it("puts the Projected tag beside the title only when the values are projected", () => {
+    const observed = show({ title: "Change", layer: "change" }, { change: diverging });
+    expect(observed.querySelector('[aria-label="Projected values"]')).toBeNull();
+    const projected = show({ title: "Change", layer: "change" }, { change: { ...diverging, projected: true } });
+    const tag = projected.querySelector('[aria-label="Projected values"]');
+    expect(tag?.textContent).toBe("Projected");
+    expect(tag?.parentElement?.textContent).toContain("Change");
+  });
+
   it("shows the No data row only when the layer reports one", () => {
     expect(show({ layer: "change" }, { change: diverging }).textContent).not.toContain("No data");
     expect(show({ layer: "change" }, { change: { ...diverging, hasNoData: true } }).textContent).toContain("No data");
@@ -104,10 +114,16 @@ describe("MapLegend", () => {
 
 const rain: RasterLayerMeta = { kind: "raster", colormap: "blues", range: [0, 100], units: "mm" };
 
+/** The labels under the raster's gradient bar (the title row is a span too, so it is skipped). */
+const rampLabels = (h: HTMLElement) => {
+  const bar = h.querySelector('[aria-hidden="true"][style*="linear-gradient"]');
+  return [...(bar?.nextElementSibling?.querySelectorAll("span") ?? [])].map((s) => s.textContent);
+};
+
 describe("MapLegend for a RasterLayer", () => {
   it("shows the range's minimum, midpoint and maximum, with the layer's units on the ends", () => {
     const h = show({ layer: "rain" }, { rain });
-    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    const labels = rampLabels(h);
     expect(labels).toEqual(["0 mm", "50", "100 mm"]);
   });
 
@@ -121,7 +137,7 @@ describe("MapLegend for a RasterLayer", () => {
 
   it("lets the legend's units override the layer's", () => {
     const h = show({ layer: "rain", units: "%" }, { rain });
-    const labels = [...h.querySelectorAll("span")].map((s) => s.textContent);
+    const labels = rampLabels(h);
     expect(labels).toEqual(["0%", "50", "100%"]);
   });
 
@@ -134,5 +150,71 @@ describe("MapLegend for a RasterLayer", () => {
     const h = show({ layer: "rain" }, { rain: { ...rain, colormap: "viridis" } });
     expect(h.textContent).not.toContain("Projected values");
     expect(h.textContent).not.toContain("No data");
+  });
+});
+
+/**
+ * Renders a legend for the "change" layer against a registry the test keeps, so it can hide a layer
+ * (LayerControl's override), change a layer's status or re-register one, and see the card follow.
+ */
+function renderWith(registry: LayerRegistry): HTMLElement {
+  const host = document.createElement("div");
+  document.body.append(host);
+  act(() => {
+    createRoot(host).render(
+      createElement(
+        GeoMapContext.Provider,
+        { value: { registry, map: null } },
+        createElement(MapLegend, { title: "Change", layer: "change", units: "%" }),
+      ),
+    );
+  });
+  return host;
+}
+
+describe("MapLegend wide-range key", () => {
+  const WIDE = "Wide scenario range";
+  const hatch: UncertaintyMeta = { kind: "uncertainty", style: "hatch" };
+
+  function registryWith(uncertainty: unknown): LayerRegistry {
+    const registry = new LayerRegistry();
+    registry.register({ id: "change", kind: "maplibre", create: () => null, meta: diverging });
+    registry.register({ id: "uncertainty", kind: "maplibre", create: () => null, meta: uncertainty });
+    return registry;
+  }
+
+  it("shows the key with a visible uncertainty layer that has ranges", () => {
+    expect(renderWith(registryWith(hatch)).textContent).toContain(WIDE);
+  });
+
+  it("shows the key for the fade style too", () => {
+    expect(renderWith(registryWith({ kind: "uncertainty", style: "fade" })).textContent).toContain(WIDE);
+  });
+
+  it("shows no key without an uncertainty layer", () => {
+    const registry = new LayerRegistry();
+    registry.register({ id: "change", kind: "maplibre", create: () => null, meta: diverging });
+    expect(renderWith(registry).textContent).not.toContain(WIDE);
+  });
+
+  it("shows no key when the uncertainty layer is empty (no meta)", () => {
+    expect(renderWith(registryWith(undefined)).textContent).not.toContain(WIDE);
+  });
+
+  it("drops the key when LayerControl hides the layer, and brings it back when shown again", () => {
+    const registry = registryWith(hatch);
+    const host = renderWith(registry);
+    expect(host.textContent).toContain(WIDE);
+    act(() => registry.setOverride("uncertainty", { visible: false }));
+    expect(host.textContent).not.toContain(WIDE);
+    act(() => registry.setOverride("uncertainty", { visible: true }));
+    expect(host.textContent).toContain(WIDE);
+  });
+
+  it("drops the key when the uncertainty layer is in error", () => {
+    const registry = registryWith(hatch);
+    const host = renderWith(registry);
+    act(() => registry.setStatus("uncertainty", { status: "error", component: "UncertaintyLayer", error: { code: "x", message: "y" } }));
+    expect(host.textContent).not.toContain(WIDE);
   });
 });

@@ -66,8 +66,10 @@ impl Env {
             ("AWS_SECRET_ACCESS_KEY", settings.secret_access_key.as_str()),
             (
                 "GEO_ALLOWED_SOURCE_PREFIXES",
-                "s3://openui-geo/,http://rustfs:9000/",
+                "s3://openui-geo/,http://rustfs:9000/,https://10.0.0.1/,https://169.254.169.254/",
             ),
+            // rustfs resolves to a private address in compose; this opt-in is why local sources work.
+            ("GEO_ALLOW_PRIVATE_SOURCES", "rustfs:9000"),
             ("GEO_SCRATCH_DIR", scratch.path().to_str().unwrap()),
             ("GEO_BOUNDARY_MAX_BYTES", "4194304"),
         ]);
@@ -151,9 +153,9 @@ impl Env {
             .collect()
     }
 
-    /// True when a tiles object of this boundary is in the bucket. Each registration attempt
-    /// writes `boundaries/<id>-<hex>.pmtiles`, and an ID has no `-`.
-    async fn object_exists(&self, id: &str) -> bool {
+    /// The keys of this boundary's objects in the bucket. Each registration attempt writes
+    /// `boundaries/<id>-<hex>.pmtiles` and `boundaries/<id>-<hex>.zones.parquet`, and an ID has no `-`.
+    async fn objects_for(&self, id: &str) -> Vec<String> {
         let client = geo_registry::s3::client(&s3(), BUCKET).unwrap();
         let prefix = format!("boundaries/{id}-");
         client
@@ -162,7 +164,17 @@ impl Env {
             .unwrap()
             .objects
             .iter()
-            .any(|o| o.location.as_ref().starts_with(&prefix))
+            .map(|o| o.location.as_ref().to_string())
+            .filter(|k| k.starts_with(&prefix))
+            .collect()
+    }
+
+    /// True when a tiles object of this boundary is in the bucket.
+    async fn object_exists(&self, id: &str) -> bool {
+        self.objects_for(id)
+            .await
+            .iter()
+            .any(|k| k.ends_with(".pmtiles"))
     }
 
     async fn finish(self) {
@@ -404,6 +416,24 @@ async fn refusals_carry_specific_messages() {
     env.finish().await;
 }
 
+/// A boundary whose URL is on the prefix list but resolves to a private or metadata address is
+/// refused before any byte is read. The prefix list grants no exemption.
+#[tokio::test]
+async fn private_and_metadata_urls_are_refused_for_boundary_registration() {
+    let env = Env::new().await;
+    for url in [
+        "https://10.0.0.1/nairobi_counties.geoparquet",
+        "https://169.254.169.254/latest/meta-data/counties.geoparquet",
+    ] {
+        let u = unique();
+        let county = county_json(&format!("bnd_ke_{u}_adm2_2022"), url);
+        let (status, body) = env.post_json("tok-levdex", county).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        let msg = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(msg.contains("private"), "{msg}");
+    }
+}
+
 #[tokio::test]
 async fn a_parent_the_host_cannot_see_is_not_found_and_the_child_is_not_registered() {
     let env = Env::new().await;
@@ -434,6 +464,87 @@ async fn a_parent_the_host_cannot_see_is_not_found_and_the_child_is_not_register
     );
 
     env.delete("tok-other", &county).await;
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn the_zones_file_is_written_with_the_tiles_and_removed_with_them() {
+    let env = Env::new().await;
+    let u = unique();
+    let county = format!("bnd_ke_{u}_adm2_2022");
+    let url = env.fixture("nairobi_counties_sample.geoparquet").await;
+
+    let (status, body) = env
+        .post_json("tok-levdex", county_json(&county, &url))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let record = geo_registry::get(&env.db.pool, &county)
+        .await
+        .unwrap()
+        .expect("registered");
+    let zones = geo_registry::boundary_register::zones_location(&record.location)
+        .expect("tiles location ends in .pmtiles");
+    let keys = env.objects_for(&county).await;
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(
+        keys.iter().any(|k| k.ends_with(".zones.parquet")),
+        "{keys:?}"
+    );
+    // A GeoParquet file starts and ends with the Parquet magic bytes.
+    let (bucket, key) = geo_registry::s3::split_s3_url(&zones).unwrap();
+    assert_eq!(bucket, BUCKET);
+    let client = geo_registry::s3::client(&s3(), BUCKET).unwrap();
+    let bytes = client
+        .get(&ObjectPath::from(key))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(b"PAR1") && bytes.ends_with(b"PAR1"));
+
+    assert_eq!(
+        env.delete("tok-levdex", &county).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        env.objects_for(&county).await.is_empty(),
+        "tiles and zones go with the record"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_commit_removes_both_the_tiles_and_the_zones_file() {
+    let env = Env::new().await;
+    let u = unique();
+    let county = format!("bnd_ke_{u}_adm2_2022_refuse");
+    let url = env.fixture("nairobi_counties_sample.geoparquet").await;
+    // Forces the commit to fail for this ID only: the test database is its own.
+    sqlx::query(
+        "CREATE FUNCTION refuse_test_insert() RETURNS trigger AS $$ BEGIN \
+         IF NEW.id LIKE '%_refuse' THEN RAISE EXCEPTION 'refused by test'; END IF; \
+         RETURN NEW; END $$ LANGUAGE plpgsql",
+    )
+    .execute(&env.db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_test_insert BEFORE INSERT ON datasets \
+         FOR EACH ROW EXECUTE FUNCTION refuse_test_insert()",
+    )
+    .execute(&env.db.pool)
+    .await
+    .unwrap();
+
+    let (status, body) = env
+        .post_json("tok-levdex", county_json(&county, &url))
+        .await;
+    assert_ne!(status, StatusCode::CREATED, "{body}");
+    assert!(
+        env.objects_for(&county).await.is_empty(),
+        "no object may be left behind"
+    );
     env.finish().await;
 }
 
@@ -470,8 +581,8 @@ async fn deleting_a_parent_with_children_is_refused_and_keeps_its_file() {
         StatusCode::NO_CONTENT
     );
     assert!(
-        !env.object_exists(&county).await,
-        "the file goes with the record"
+        env.objects_for(&county).await.is_empty(),
+        "the files go with the record"
     );
     env.finish().await;
 }

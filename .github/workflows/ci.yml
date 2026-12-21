@@ -8,9 +8,7 @@ on:
 permissions:
   contents: read
 
-# Every job runs on the organization's self-hosted runners (any Linux x64 one with Docker; no sudo
-# needed). To pick others, set the repository variable CI_RUNS_ON to a JSON list of labels, for
-# example ["self-hosted", "geo"], or ["ubuntu-latest"] to go back to GitHub's runners.
+# Every job runs on GitHub-hosted runners (ubuntu-latest). The repository is public, so they are free.
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,7 +28,7 @@ env:
 # script would skip everything (the base is HEAD), so the jobs run the full suites directly.
 jobs:
   ts:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +60,7 @@ jobs:
   # boundary ingest, root for the build packages, so the runner needs only Docker. PostGIS and the
   # S3 store (RustFS) are service containers reached by name.
   rust:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/osgeo/gdal:ubuntu-full-3.13.3
     env:
@@ -105,8 +103,9 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|docs/openapi\.json|\.github/)'; then
+          base="${{ github.event.pull_request.base.sha }}"  # not today's main: see the docker job
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/[^/]*\.toml|server/Cargo\.lock|server/crates/|server/migrations/|packages/openui-geo/contract/|packages/openui-geo/package\.json|docs/openapi\.json|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -123,7 +122,7 @@ jobs:
           ogrinfo --formats | grep -q 'Parquet -vector-'
           ogrinfo --formats | grep -q 'PMTiles -vector-'
           gdal_translate --formats | grep -q 'COG -raster-'
-      # geo-query only ever LOADs DuckDB's spatial extension (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
+      # geo-query only ever LOADs DuckDB's spatial and h3 extensions (never INSTALL), from GEO_DUCKDB_EXTENSION_DIR;
       # the Arya image bakes it in (.arya/Dockerfile). Same DuckDB version as the duckdb crate (v2.0.1).
       - name: DuckDB spatial extension and the S3 bucket
         if: steps.paths.outputs.run == 'true'
@@ -131,7 +130,7 @@ jobs:
           dir="$RUNNER_TEMP/duckdb-extensions"
           python3 -m venv "$RUNNER_TEMP/ci-venv"
           "$RUNNER_TEMP/ci-venv/bin/pip" install -q duckdb==2.0.1 boto3
-          "$RUNNER_TEMP/ci-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial')" "$dir"
+          "$RUNNER_TEMP/ci-venv/bin/python" -c "import duckdb, sys; c = duckdb.connect(); c.execute(f\"SET extension_directory='{sys.argv[1]}'\"); c.execute('INSTALL spatial'); c.execute('INSTALL h3 FROM community')" "$dir"
           echo "GEO_DUCKDB_EXTENSION_DIR=$dir" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/ci-venv/bin/python" - <<'PY'
           import os, time
@@ -179,7 +178,7 @@ jobs:
         run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE"
 
   python:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     env:
       UV_PYTHON: "3.14"
     steps:
@@ -190,8 +189,9 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/raster/|\.github/)'; then
+          base="${{ github.event.pull_request.base.sha }}"  # not today's main: see the docker job
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/raster/|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -225,7 +225,7 @@ jobs:
           uv run pytest -q
 
   docs:
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -234,9 +234,52 @@ jobs:
         if: github.event_name == 'pull_request'
       - run: sh .arya/checks.sh docs
 
+  # Licences are blocking on every pull request. This job is not path-gated: the rust and python
+  # jobs skip when their paths are unchanged, and a new licence can arrive with any lock-file change.
+  # cargo-deny is pinned. Advisories are reported in the job summary and do not block a PR (a new
+  # advisory on an unchanged dependency should not turn an unrelated PR red); nightly.yml fails on them.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Licences (blocking)
+        run: cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check licenses
+      # The gate must refuse a copyleft crate: a green run here proves it still works.
+      - name: The licence gate refuses a GPL crate (blocking)
+        run: |
+          if cargo deny --manifest-path server/deny-fixture/Cargo.toml --config server/deny.toml check licenses; then
+            echo "::error::the licence gate accepted the GPL-3.0 fixture"
+            exit 1
+          fi
+      - name: Rust advisories (report only)
+        continue-on-error: true
+        run: |
+          cargo deny --manifest-path server/Cargo.toml --config server/deny.toml check advisories 2>&1 | tee rust-advisories.txt || true
+          { echo "### Rust advisories (report only)"; echo '```'; tail -n 200 rust-advisories.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Node advisories (report only)
+        continue-on-error: true
+        run: |
+          pnpm audit --prod 2>&1 | tee node-advisories.txt || true
+          { echo "### Node advisories, production dependencies (report only)"; echo '```'; tail -n 200 node-advisories.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: astral-sh/setup-uv@v6
+      - name: Python advisories (report only)
+        continue-on-error: true
+        working-directory: server/raster
+        run: |
+          uv export --frozen --no-hashes --all-extras > "$RUNNER_TEMP/raster-requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/raster-requirements.txt" 2>&1 | tee "$RUNNER_TEMP/python-advisories.txt" || true
+          { echo "### Python advisories, raster sidecar (report only)"; echo '```'; tail -n 200 "$RUNNER_TEMP/python-advisories.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   docker:
-    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on the same self-hosted runners
-    # as every other job (CI_RUNS_ON; x64, Docker, no sudo). amd64 builds natively on every pull request.
+    # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on a GitHub-hosted runner
+    # like every other job (x64, Docker). amd64 builds natively on every pull request.
     # arm64 is built under QEMU, which is slow for a Rust release build, so it runs only on pushes to main.
     # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
     # failure.
@@ -244,7 +287,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'push' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["self-hosted", "linux", "x64"]') }}
+    runs-on: ubuntu-latest
     env:
       IMAGE: geo-server:ci-${{ matrix.arch }}
     steps:
@@ -255,8 +298,12 @@ jobs:
         id: paths
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git fetch origin main
-          if git diff --name-only origin/main...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
+          # Compare with the PR's base commit, not today's main: when the job starts after the PR has
+          # merged, origin/main already holds its changes and the diff would be empty (#38 skipped
+          # its image build this way).
+          base="${{ github.event.pull_request.base.sha }}"
+          git fetch origin "$base"
+          if git diff --name-only "$base"...HEAD | grep -qE '^(server/|docker-compose\.yml$|\.env\.example$|\.github/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -311,7 +358,13 @@ jobs:
           output-file: reports/sbom-${{ matrix.arch }}.spdx.json
           upload-artifact: false
       - name: Trivy (CRITICAL, unfixed ignored, reasons in .trivyignore)
+        id: trivy
         if: steps.paths.outputs.run == 'true'
+        # A finding fails the job in the next step. A database download failure (the mirror has
+        # returned 404s) only warns, so it never blocks a PR; ghcr.io is the fallback source.
+        continue-on-error: true
+        env:
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
         # Pinned to the commit of v0.36.0: upstream dropped the unprefixed tags
         # (0.28.0 no longer resolves) and tags have been rewritten before.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -323,6 +376,18 @@ jobs:
           trivyignores: server/docker/.trivyignore
           format: table
           output: reports/trivy-${{ matrix.arch }}.txt
+      - name: Trivy result
+        if: steps.trivy.outcome == 'failure'
+        env:
+          REPORT: reports/trivy-${{ matrix.arch }}.txt
+        run: |
+          # Trivy writes the report only when the scan ran; a failed database download leaves none.
+          if [ -s "$REPORT" ]; then
+            cat "$REPORT"
+            echo "Trivy found CRITICAL vulnerabilities" >&2
+            exit 1
+          fi
+          echo "::warning title=Trivy did not run::The vulnerability database could not be downloaded, so this image was not scanned. The push to main scans it again."
       - name: Upload SBOM, licence and Trivy reports
         if: always() && steps.paths.outputs.run == 'true'
         uses: actions/upload-artifact@v4

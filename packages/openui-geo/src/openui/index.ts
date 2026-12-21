@@ -13,6 +13,9 @@ import { VectorLayer } from "./VectorLayer";
 import { RasterLayer } from "./RasterLayer";
 import { defineGeoMap } from "./GeoMap";
 import { PointLayerDefinition } from "./PointLayer";
+import { HexLayerDefinition } from "./HexLayer";
+import { ChangeLayerDefinition } from "./ChangeLayer";
+import { UncertaintyLayerDefinition } from "./UncertaintyLayer";
 import { registerGeoChild } from "./children";
 
 export { registerGeoChild, type GeoChildKind } from "./children";
@@ -20,6 +23,7 @@ export { MAX_LAYERS } from "./children";
 export { useGeoSelectAction } from "./actions";
 
 registerGeoChild(PointLayerDefinition, "layer");
+registerGeoChild(HexLayerDefinition, "layer");
 
 /** Every geo component, ready to merge into a host's OpenUI library. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -28,6 +32,9 @@ export const geoComponents: DefinedComponent<any>[] = [
   VectorLayer,
   RasterLayer,
   PointLayerDefinition,
+  HexLayerDefinition,
+  ChangeLayerDefinition,
+  UncertaintyLayerDefinition,
   MapLegend,
   LayerControl,
   TimeSlider,

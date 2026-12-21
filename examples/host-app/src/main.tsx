@@ -1,23 +1,32 @@
 import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
 import {
+  ChangeLayer,
+  ContractVersionNotice,
   FeatureTable,
   GeoAnswer,
   GeoMap,
   GeoProvider,
+  LayerControl,
   MapLegend,
   PointLayer,
   RasterLayer,
+  UncertaintyLayer,
   VectorLayer,
   useFeatureInteraction,
   useLayerData,
   useRegisterLayer,
   type GeoSelectParams,
-} from "@predicta-markets/openui-geo/core";
+} from "@levdex/openui-geo/core";
 // Recorded Arrow responses from testdata/ (the shape /v1/query returns). Served to the points view below.
 import stagesArrow from "../../../testdata/stages_sample.arrow?url";
 import stagesWhereArrow from "../../../testdata/stages_sample_where_registrations_gt_100.arrow?url";
-// Synthetic TileJSON from testdata/tilejson/, served to the raster view below (the tiles themselves are not served).
+// The projection's canned answers (OUG-27): the periods and the 2024 and 2030 baseline areas.
+import projectionPeriodsArrow from "../../../testdata/projection_periods_sample.arrow?url";
+import projectionAreasArrow from "../../../testdata/projection_wards_2024_2030_sample.arrow?url";
+// The 2030 low and high bounds of every ward, in the range query's shape (UncertaintyLayer).
+import projectionRangesArrow from "../../../testdata/projection_wards_2030_range_sample.arrow?url";
+// Synthetic TileJSON from testdata/tilejson/, served to the raster and change views below (the tiles themselves are not served).
 import rainfallTileJson from "../../../testdata/tilejson/rainfall.json?url";
 import wardsTileJson from "../../../testdata/tilejson/wards_change.json?url";
 
@@ -57,7 +66,37 @@ const pointsFetch: typeof fetch = async (input, init) => {
   return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
 };
 
+/** Answers a projection's requests from the canned fixtures: its record, tiles, periods and areas. */
+const changeFetch: typeof fetch = async (input, init) => {
+  const url = String(input);
+  if (url.endsWith("/v1/datasets/proj_wards_2030")) {
+    return json(200, { id: "proj_wards_2030", name: "Wards 2030", kind: "projection", geometry_ref: "ds_wards" });
+  }
+  if (url.endsWith("/v1/tiles/ds_wards.json")) return tileJsonFile(wardsTileJson);
+  if (!url.endsWith("/v1/query")) return mockFetch(input, init);
+  const sql = String((JSON.parse(String(init?.body ?? "{}")) as { sql?: string }).sql ?? "");
+  const file = sql.includes("SELECT period, is_projected")
+    ? projectionPeriodsArrow
+    : sql.includes("AS low")
+      ? projectionRangesArrow
+      : projectionAreasArrow;
+  const bytes = await (await fetch(file)).arrayBuffer();
+  return new Response(bytes, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
+};
+
 const neverFetch: typeof fetch = () => new Promise<Response>(() => {});
+
+/**
+ * The version-mismatch scene: /v1/version answers a contract this package does not expect. Its own
+ * fetch. The shared mockFetch answers /v1/version with a 404, and a failed check is silent, so
+ * every other scene shows no notice.
+ */
+const versionMismatchFetch: typeof fetch = async (input, init) => {
+  if (String(input).endsWith("/v1/version")) {
+    return json(200, { version: "9.0.0", git_sha: "qa", contract_version: "9.0" });
+  }
+  return mockFetch(input, init);
+};
 
 /** A TileJSON file from testdata/, as a response. */
 const tileJsonFile = async (file: string) =>
@@ -117,6 +156,46 @@ function App() {
   const view = params.get("view");
   if (view === "tiles") return <TileView />;
   const loading = state === "loading";
+  if (state === "uncertainty") {
+    return (
+      <div style={{ maxWidth: 880, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={changeFetch}>
+          <GeoMap basemap="minimal" height={420}>
+            <ChangeLayer id="change" dataset="proj_wards_2030" baselinePeriod={2024} period={2030} measure="percent" />
+            <UncertaintyLayer id="uncertainty" dataset="proj_wards_2030" period={2030} style="hatch" />
+            <MapLegend title="Change in registrations, 2024 to 2030" layer="change" units="%" />
+            <LayerControl />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
+  if (state === "change") {
+    return (
+      <div style={{ maxWidth: 880, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={changeFetch}>
+          <GeoMap basemap="minimal" height={420}>
+            <ChangeLayer id="change" dataset="proj_wards_2030" baselinePeriod={2024} period={2030} measure="percent" />
+            <MapLegend title="Change in registrations, 2024 to 2030" layer="change" units="%" />
+            <LayerControl />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
+
+  if (view === "version-mismatch") {
+    return (
+      <div style={{ maxWidth: 720, margin: "24px auto", fontFamily: "system-ui, sans-serif" }}>
+        <GeoProvider endpoint="http://geo.test" fetch={versionMismatchFetch}>
+          <ContractVersionNotice />
+          <GeoMap basemap="minimal" height={420}>
+            <TestLayer id="a" component="VectorLayer" dataset="ok" />
+          </GeoMap>
+        </GeoProvider>
+      </div>
+    );
+  }
 
   if (view === "table") {
     return (

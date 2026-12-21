@@ -19,7 +19,7 @@ use object_store::path::Path as ObjectPath;
 use object_store::{ObjectStore, PutPayload};
 use tokio::io::AsyncWriteExt;
 
-use crate::{Dataset, FileStore, GetError, RegistryError};
+use crate::{Dataset, FileStore, GetError, Kind, RegistryError};
 
 /// Key prefix of every dataset file this store writes.
 pub const MANAGED_PREFIX: &str = "datasets/";
@@ -147,6 +147,13 @@ impl FileStore for S3FileStore {
         if let Some(tiles) = &dataset.tiles_path {
             self.delete_managed(tiles).await?;
         }
+        // A boundary's zone polygons sit next to its tiles; a boundary registered before that
+        // file existed has none, and removing a missing object is not an error.
+        if dataset.kind == Kind::Boundary
+            && let Some(zones) = crate::boundary_register::zones_location(&dataset.location)
+        {
+            self.delete_managed(&zones).await?;
+        }
         Ok(())
     }
 
@@ -180,6 +187,37 @@ impl FileStore for S3FileStore {
                 .map_err(|e| RegistryError::Store(format!("uploading {key}: {e}")))?;
         }
         Ok(self.location_of(key))
+    }
+
+    async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
+        use futures::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let (bucket, key) = split_s3_url(location)
+            .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;
+        let client = if bucket == self.settings.bucket {
+            self.client.clone()
+        } else {
+            client(&self.settings, bucket)?
+        };
+        let got = client
+            .get(&ObjectPath::from(key))
+            .await
+            .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+        let mut stream = got.into_stream();
+        let mut out = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| RegistryError::Store(format!("creating {}: {e}", dest.display())))?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk
+                .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        }
+        out.flush()
+            .await
+            .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        Ok(())
     }
 
     async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {

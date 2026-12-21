@@ -17,6 +17,7 @@ pub fn opts(timeout_ms: u64, max_rows: u32) -> Options {
         extension_dir: extension_dir(),
         timeout_ms,
         max_rows,
+        max_estimated_rows: u64::MAX,
     }
 }
 

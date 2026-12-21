@@ -10,6 +10,7 @@ import type {
   QueryResult,
   Row,
   RowsOptions,
+  VersionInfo,
 } from "./api-types";
 import { decodeArrow, decodePoints, type PointData } from "./arrow";
 import { RequestCache } from "./cache";
@@ -46,6 +47,8 @@ export interface GeoClient {
   getMatch(joinId: string): Promise<MatchView>;
   /** One decision on a join. Only the owner may change it; the source data is not touched. */
   patchMatch(joinId: string, action: MatchAction): Promise<MatchView>;
+  /** The server's version and the contract version it embeds (`GET /v1/version`). */
+  getVersion(): Promise<VersionInfo>;
   /** Codes of a boundary whose code or name contains `q`, for the picker. */
   searchCodes(boundaryId: string, q: string, limit?: number): Promise<CodeList>;
   clearCache(): void;
@@ -101,7 +104,7 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
     getBrief: (id, detail = "short") =>
       cache.get("brief", `${id}\n${detail}`, async () =>
         json<DatasetBrief>(
-          await request(`/v1/datasets/${encodeURIComponent(id)}/brief?detail=${detail}`),
+          await request(`/v1/datasets/${encodeURIComponent(id)}/brief?${new URLSearchParams({ detail })}`),
         ),
       ),
     query: (sql, datasets, o = {}) =>
@@ -174,6 +177,7 @@ export function createGeoClient(opts: GeoClientOptions): GeoClient {
         await request(`/v1/boundaries/${encodeURIComponent(boundaryId)}/codes?${params}`),
       );
     },
+    getVersion: async () => json<VersionInfo>(await request("/v1/version")),
     clearCache: () => cache.clear(),
   };
 }

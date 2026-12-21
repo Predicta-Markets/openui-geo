@@ -1,0 +1,206 @@
+name: release
+
+# One reviewed merge releases the package, the GHCR image and a GitHub release. changesets opens a
+# "Version packages" PR from the pending changesets; merging that PR publishes. See docs/versioning.md.
+#
+# Every `uses:` is pinned to a full commit SHA, with the tag in a comment. This file is stricter than
+# ci.yml on purpose: it publishes packages and pushes images.
+#
+# Runners: every job runs on GitHub-hosted runners (ubuntu-latest). npm provenance and npm trusted
+# publishing need them, and the repository is public, so they are free.
+#
+# Secrets (set by a person, see docs/versioning.md): NPM_TOKEN, unless npm trusted publishing is
+# configured for this repository and workflow. GHCR uses GITHUB_TOKEN with packages: write.
+
+on:
+  push:
+    branches: [main]
+  # Manual: build and push the image and create the GitHub release for a version that is already
+  # published and tagged (vX.Y.Z), for example when the image job of a release run failed or was
+  # cancelled. It never publishes to npm. Run it from main.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing version to build the image and GitHub release for, for example 0.2.0"
+        required: true
+        type: string
+  pull_request:
+    # The dry run only runs for changes that can affect what the release builds.
+    paths:
+      - "server/**"
+      - "packages/openui-geo/**"
+      - "scripts/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".changeset/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Pull requests: pack the package and build the image for amd64, with no push, no cache writes and
+  # no secrets. The image steps are proven here, not left to ci.yml's docker job.
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and pack the package (no publish)
+        run: |
+          pnpm -C packages/openui-geo run build
+          pnpm -C packages/openui-geo pack --pack-destination "$RUNNER_TEMP/pack"
+          ls -l "$RUNNER_TEMP/pack"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build the image for amd64 (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: geo-server:dry-run
+          cache-from: type=gha,scope=geo-server-amd64
+
+  # Pushes to main: open or update the "Version packages" PR, or, when that PR has just been merged,
+  # publish to npm with provenance and push the vX.Y.Z tag for the image and release jobs.
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - name: Version packages, or publish when that PR is merged
+        id: changesets
+        uses: changesets/action@e0145edc7d9d8679003495b11f87bd8ef63c0cba # v1.5.3
+        with:
+          version: pnpm run version
+          publish: pnpm run release
+          commit: "chore: version packages"
+          title: "chore: version packages"
+        env:
+          # Opening the "Version packages" PR with GITHUB_TOKEN needs the repository setting "Allow
+          # GitHub Actions to create and approve pull requests". RELEASE_PR_TOKEN (a GitHub App token
+          # or fine-grained PAT, optional) is used instead when set. See docs/versioning.md.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          # Empty when npm trusted publishing is configured instead; npm then uses the OIDC token.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # changeset publish tags @levdex/openui-geo@X.Y.Z. The image and release jobs use vX.Y.Z,
+      # so this pushes it, read from the action's publishedPackages output and not guessed.
+      - name: Tag vX.Y.Z on the release commit
+        id: tag
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
+        run: |
+          version="$(node -e 'const p = JSON.parse(process.env.PUBLISHED).find((x) => x.name === "@levdex/openui-geo"); if (!p) { process.exit(1); } process.stdout.write(p.version);')"
+          tag="v$version"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "$tag already exists on origin; refusing to move it" >&2
+            exit 1
+          fi
+          # GITHUB_SHA is the merged "Version packages" commit. That is the release commit only while
+          # the publish step adds no commit of its own, which `pnpm run release` does not.
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: release
+    # always(): on a manual run the release job is skipped, which would skip this job too.
+    if: >-
+      always() && (
+        (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version || needs.release.outputs.version }}
+    steps:
+      - name: Check the version
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a plain X.Y.Z version: $VERSION" >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: v${{ env.VERSION }}
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Multi-arch, with an SBOM and provenance attached. No build cache: the arm64 build runs under QEMU
+      # once per release, and release builds must not write the cache the pull requests read.
+      - name: Build and push ghcr.io/predicta-markets/geo-server
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/predicta-markets/geo-server:${{ env.VERSION }}
+          sbom: true
+          provenance: true
+
+  github-release:
+    needs: [release, image]
+    if: >-
+      always() && needs.image.result == 'success' && (
+        (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version || needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: v${{ env.VERSION }}
+      - name: Release notes from the package changelog
+        run: |
+          awk -v v="$VERSION" '
+            $0 == "## " v { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' packages/openui-geo/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || { echo "no changelog notes for $VERSION" >&2; exit 1; }
+      - name: Create the GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: v${{ env.VERSION }}
+          body_path: ${{ runner.temp }}/notes.md

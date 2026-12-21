@@ -67,6 +67,9 @@ pub struct Ingested {
     pub columns: Vec<(String, String)>,
     /// PMTiles with the code and name attributes, in the work directory.
     pub tiles: PathBuf,
+    /// GeoParquet with the code and name attributes and the zone geometry (EPSG:4326), in the
+    /// work directory. The stats endpoint reads zone polygons from it.
+    pub zones: PathBuf,
     /// GeoParquet with the code (as `code`) and the polygons (as `geometry`), in the work
     /// directory. The joinable copy: DuckDB cannot read the PMTiles.
     pub geometry: PathBuf,
@@ -271,6 +274,56 @@ fn check_field(label: &str, name: &str, columns: &[(String, String)]) -> Result<
 
 fn list(values: &[String]) -> String {
     values.join(", ")
+}
+
+/// Loads one boundary's PMTiles (written by `ingest`) at `zoom` into the scratch table `table`, with
+/// the code column and the geometry as in the tiles. Returns the feature count. A GDAL failure is
+/// `Unavailable` (503), not a bad request: the file was ours, and the reader is what is missing.
+/// The caller drops the table.
+pub async fn load_tiles(
+    pool: &PgPool,
+    cfg: &IngestConfig,
+    tiles: &Path,
+    table: &str,
+    zoom: i32,
+) -> Result<i64, RegistryError> {
+    let pg = pg_target(&cfg.database_url)?;
+    run_ogr(
+        cfg,
+        vec![
+            "-if".into(),
+            "PMTiles".into(),
+            "-oo".into(),
+            format!("ZOOM_LEVEL={zoom}"),
+            "-f".into(),
+            "PostgreSQL".into(),
+            pg.dsn.clone(),
+            tiles.to_string_lossy().into_owned(),
+            "boundary".into(),
+            "-lco".into(),
+            format!("SCHEMA={SCRATCH_SCHEMA}"),
+            "-nln".into(),
+            table.into(),
+            "-lco".into(),
+            format!("GEOMETRY_NAME={GEOM}"),
+            "-lco".into(),
+            format!("FID={FID}"),
+            "-nlt".into(),
+            "PROMOTE_TO_MULTI".into(),
+            "-overwrite".into(),
+        ],
+        pg.password.as_deref(),
+        "reading the boundary tiles",
+        RegistryError::Unavailable,
+    )
+    .await?;
+    let n: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM {SCRATCH_SCHEMA}.{}",
+        ident(table)
+    ))
+    .fetch_one(pool)
+    .await?;
+    Ok(n)
 }
 
 /// Loads, validates, repairs and tiles one boundary file. The scratch table is dropped on the
@@ -582,6 +635,29 @@ async fn ingest_into(
     )
     .await?;
 
+    // The zone polygons for zonal statistics, from the same repaired table.
+    let zones = work.join("zones.parquet");
+    run_ogr(
+        cfg,
+        vec![
+            "-f".into(),
+            "Parquet".into(),
+            zones.to_string_lossy().into_owned(),
+            pg.dsn.clone(),
+            format!("{SCRATCH_SCHEMA}.{table}"),
+            "-nln".into(),
+            "boundary".into(),
+            "-a_srs".into(),
+            "EPSG:4326".into(),
+            "-select".into(),
+            select.join(","),
+        ],
+        pg.password.as_deref(),
+        "writing the zone geometry",
+        RegistryError::Store,
+    )
+    .await?;
+
     Ok(Ingested {
         codes,
         feature_count: features,
@@ -591,6 +667,7 @@ async fn ingest_into(
         columns,
         tiles,
         geometry,
+        zones,
     })
 }
 

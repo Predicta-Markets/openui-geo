@@ -15,9 +15,11 @@ import { MapboxOverlay } from "@deck.gl/mapbox";
 import { resolveBasemap } from "./basemaps";
 import { LayerErrorCard, type RetryInfo } from "./LayerErrorCard";
 import { MapLoading } from "./MapLoading";
+import { ProjectedTag } from "./ProjectedTag";
+import { MAP_BACKGROUND } from "./palette";
 import { GeoMapContext, LayerRegistry } from "./layer-registry";
 import type { StackItem } from "./layer-stack";
-import { DEFAULT_STATE, drawnLayers, restyle, sameState, styleLayers, zoomInRange, type DrawnLayer, type LayerState } from "./layer-style";
+import { DEFAULT_STATE, drawnLayers, isLabelLayer, restyle, sameState, styleLayers, zoomInRange, type DrawnLayer, type LayerState } from "./layer-style";
 
 /** Turns a thrown render error in one layer into that layer's error status. */
 class LayerBoundary extends Component<
@@ -46,6 +48,8 @@ interface Owned {
   /** The MapLibre layer this one is drawn under, or undefined for the top. */
   beforeId: string | undefined;
   layerIds: string[];
+  /** The marked label layers (LABEL_METADATA_KEY). In the upper band they are kept above the other layers. */
+  labelIds: string[];
   sourceIds: string[];
   /** Each drawn layer's opacity property and base value, to change its state without a rebuild. */
   layers: DrawnLayer[];
@@ -71,12 +75,30 @@ function removeOwned(map: maplibregl.Map, rec: Owned): void {
   for (const id of rec.sourceIds) if (map.getSource(id)) map.removeSource(id);
 }
 
-/** The first drawn MapLibre layer above `stack[j]`, if one is drawn (not in error, not loading). */
+/**
+ * The first drawn MapLibre layer of `stack[j]`, if one is drawn (not in error, not loading). In the
+ * upper band its labels are skipped: they sit above every other layer (see `liftLabels`), so a
+ * layer drawn under them would land above the rest of the stack.
+ */
 function drawnAt(stack: readonly StackItem[], j: number, records: Map<string, Owned>, map: maplibregl.Map): string | undefined {
   const item = stack[j];
   if (!item || item.kind !== "maplibre") return undefined;
-  const first = records.get(item.id)?.layerIds[0];
+  const rec = records.get(item.id);
+  if (!rec) return undefined;
+  const first = item.beforeLabels ? rec.layerIds[0] : rec.layerIds.find((id) => !rec.labelIds.includes(id));
   return first && map.getLayer(first) ? first : undefined;
+}
+
+/**
+ * Moves the marked label layers of the upper band to the top of the map, in stack order, so an
+ * overlay drawn above a layer (UncertaintyLayer's hatch or fade) never covers its labels. Labels
+ * of the lower band stay where they are: that band is under the basemap labels on purpose.
+ */
+function liftLabels(stack: readonly StackItem[], records: Map<string, Owned>, map: maplibregl.Map): void {
+  for (const item of stack) {
+    if (item.kind !== "maplibre" || item.beforeLabels) continue;
+    for (const id of records.get(item.id)?.labelIds ?? []) if (map.getLayer(id)) map.moveLayer(id);
+  }
 }
 
 /**
@@ -165,7 +187,7 @@ export interface GeoMapProps {
 
 const card: CSSProperties = {
   position: "relative",
-  background: "#fff",
+  background: MAP_BACKGROUND,
   border: "1px solid #e5e7eb",
   borderRadius: 12,
   overflow: "hidden",
@@ -178,6 +200,17 @@ const zoomStack: CSSProperties = {
   flexDirection: "column",
   gap: 0,
   zIndex: 1,
+};
+// The Projected tag sits over the top centre of the map: the one corner no control uses (zoom is
+// top left, LayerControl top right, layer errors bottom left, the legend and attribution bottom
+// right). It is absolutely placed, so it takes no space and moves nothing.
+const projectedOverlay: CSSProperties = {
+  position: "absolute",
+  top: 16,
+  left: "50%",
+  transform: "translateX(-50%)",
+  zIndex: 2,
+  pointerEvents: "none",
 };
 const zoomButton: CSSProperties = {
   width: 36,
@@ -215,6 +248,7 @@ export function GeoMap({
   const registry = useMemo(() => new LayerRegistry(), []);
   const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
+  const projectedShown = useSyncExternalStore(registry.subscribe, registry.anyProjectedVisible);
   const [idle, setIdle] = useState(false);
   const initial = useRef({ center, zoom, style: resolveBasemap(basemap), controlled: view !== undefined });
   const style = resolveBasemap(basemap);
@@ -325,6 +359,8 @@ export function GeoMap({
           records.delete(id);
         }
       }
+      // Set when a layer is added or moved, which may put it above an upper-band layer's labels.
+      let moved = false;
       // Top to bottom, so every layer a lower one is drawn under already exists.
       for (let i = stack.length - 1; i >= 0; i--) {
         const item = stack[i]!;
@@ -347,6 +383,7 @@ export function GeoMap({
           if (rec.beforeId !== before) {
             for (const id of rec.layerIds) map.moveLayer(id, before);
             rec.beforeId = before;
+            moved = true;
           }
           // A toggle or fade changes the drawn layers in place; no source or layer is rebuilt.
           if (!sameState(rec.applied, state)) {
@@ -380,15 +417,18 @@ export function GeoMap({
           if (map.getLayer(layer.id)) map.removeLayer(layer.id);
           map.addLayer(layer, before);
         }
+        moved = true;
         records.set(item.id, {
           version,
           beforeId: before,
           layerIds: styled.map((l) => l.id),
+          labelIds: styled.filter(isLabelLayer).map((l) => l.id),
           sourceIds,
           layers: drawnLayers(bundle.layers),
           applied: state,
         });
       }
+      if (moved) liftLabels(stack, records, map);
       const deckLayers: unknown[] = [];
       // deck.gl has no zoom range, so the zoom check is made here and passed as `visible`.
       const zoom = map.getZoom();
@@ -457,6 +497,11 @@ export function GeoMap({
         </button>
       </div>
       <GeoMapContext.Provider value={ctx}>{wrapped}</GeoMapContext.Provider>
+      {projectedShown && (
+        <div style={projectedOverlay}>
+          <ProjectedTag />
+        </div>
+      )}
       {errors.length > 0 && (
         <div style={{ position: "absolute", left: 16, bottom: 16, zIndex: 3, display: "flex", flexDirection: "column", gap: 8 }}>
           {errors.map(([id, layer]) => (

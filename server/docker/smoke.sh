@@ -19,6 +19,8 @@ app="$run-app"
 work="$(mktemp -d)"
 # A per-run token in the host=token form that GEO_SERVER_TOKEN reads.
 token="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# A per-run tile signing key: the server does not start without GEO_TILE_SIGNING_SECRET.
+signing_secret="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 host_name=levdex
 
 cleanup() {
@@ -98,6 +100,7 @@ sys.exit(0 if public and not sidecar else 1)
 start_app() {
   docker run -d --name "$app" --network "$net" \
     -e GEO_SERVER_TOKEN="$host_name=$token" \
+    -e GEO_TILE_SIGNING_SECRET="$signing_secret" \
     -e GEO_DATABASE_URL="postgres://geo:geo@$pg:5432/geo" \
     -e GEO_PUBLIC_URL=http://localhost:8080 \
     "$image" >/dev/null
@@ -169,6 +172,11 @@ SQL
 fetch query "http://$app:8080/v1/query" "$token" \
   '{"sql":"SELECT count(*) AS n, min(ST_Area(geometry)) >= 0 AS areas FROM ds_smoke_wards","format":"json"}'
 [ "$STATUS" = 200 ] || die "/v1/query returned $STATUS: $(cat "$work/query.body")"
+
+step "guarded query path: the h3 extension HexLayer aggregates with"
+fetch hexquery "http://$app:8080/v1/query" "$token" \
+  '{"sql":"SELECT h3_h3_to_string(h3_latlng_to_cell(ST_Y(ST_Centroid(geometry)), ST_X(ST_Centroid(geometry)), 8)) AS h3, count(*) AS n FROM ds_smoke_wards GROUP BY 1","format":"json"}'
+[ "$STATUS" = 200 ] || die "h3 query returned $STATUS: $(cat "$work/hexquery.body")"
 
 step "runs as a non-root user"
 uid="$(docker exec "$app" id -u)"
