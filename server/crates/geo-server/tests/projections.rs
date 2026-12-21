@@ -294,7 +294,6 @@ async fn ward_boundary(pool: &sqlx::PgPool, id: &str) {
             licence: "CC-BY-4.0".into(),
             min_zoom: None,
             max_zoom: None,
-            geometry_location: None,
             repaired_count: 0,
             geometry_location: None,
         },
