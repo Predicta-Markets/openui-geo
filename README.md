@@ -17,6 +17,7 @@ has every step, with the code that the example host app typechecks.
 ```sh
 docker build -f server/Dockerfile -t geo-server .
 docker run --rm -p 127.0.0.1:8080:8080 \
+  -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
