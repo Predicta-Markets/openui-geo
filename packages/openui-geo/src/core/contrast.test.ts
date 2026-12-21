@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { composite, contrastRatio, hexToRgb, labelStyleFor, relativeLuminance, textColorFor } from "./contrast";
+import {
+  composite,
+  contrastRatio,
+  hexToRgb,
+  labelStyleFor,
+  relativeLuminance,
+  sequentialLabelColor,
+  textColorFor,
+} from "./contrast";
 import {
   DIVERGING_NEGATIVE_BY_COUNT,
   DIVERGING_POSITIVE_BY_COUNT,
   MAP_BACKGROUND,
   SEQUENTIAL_BY_COUNT,
+  TEXT_BLACK,
   TEXT_DARK,
   TEXT_LIGHT,
 } from "./palette";
@@ -12,6 +21,9 @@ import { FADE_MAX_OPACITY, HATCH_ALPHA, HATCH_COLOR, HATCH_COVERAGE } from "./un
 
 /** Every colour a diverging scale can draw: the darkest blue to the darkest orange. */
 const DIVERGING = [...DIVERGING_NEGATIVE_BY_COUNT[2], ...DIVERGING_POSITIVE_BY_COUNT[4]];
+
+/** Every colour a sequential scale can draw: the lightest blue to the darkest blue, for 2 to 5 classes. */
+const SEQUENTIAL = [...new Set(Object.values(SEQUENTIAL_BY_COUNT).flat())];
 
 describe("contrastRatio", () => {
   it("is 21 for black on white, and 1 for a colour on itself", () => {
@@ -80,7 +92,7 @@ describe("labelStyleFor", () => {
   });
 });
 
-describe("label contrast on the sequential ramp", () => {
+describe("labelStyleFor on the sequential ramp", () => {
   // Chip only where the plain colour fails: the helper must not hand out chips it does not need,
   // and must give one wherever it does. Checked on every table entry at both opacities.
   for (const opacity of [0.8, 0.5]) {
@@ -168,5 +180,37 @@ describe("label contrast over the uncertainty fade", () => {
     const glyph = composite("#ffffff", FADE_MAX_OPACITY, label);
     const faded = composite("#ffffff", FADE_MAX_OPACITY, composite(darkest, CHANGE_FILL_OPACITY));
     expect(contrastRatio(glyph, faded)).toBeLessThan(4.5);
+  });
+});
+
+describe("label contrast on the sequential ramp", () => {
+  // The sequential fills are drawn at 1, at the card's 0.8 and at 0.5 (a LayerControl fade). Each is
+  // measured on its composite over the map background. sequentialLabelColor must pass at every one.
+  for (const opacity of [1, 0.8, 0.5]) {
+    it(`gives every sequential fill at ${opacity} opacity at least 4.5:1 with its label colour`, () => {
+      for (const fill of SEQUENTIAL) {
+        const label = sequentialLabelColor(fill, opacity);
+        const ratio = contrastRatio(label, composite(fill, opacity));
+        expect(ratio, `${fill} at ${opacity}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+
+  it("shows the darkest blue at 0.8 fails 4.5:1 with both textColorFor colours", () => {
+    const seen = composite("#1d5c96", 0.8);
+    expect(contrastRatio(TEXT_DARK, seen)).toBeLessThan(4.5);
+    expect(contrastRatio(TEXT_LIGHT, seen)).toBeLessThan(4.5);
+  });
+
+  it("gives the darkest blue at 0.8 a passing label that is the black last resort", () => {
+    const label = sequentialLabelColor("#1d5c96", 0.8);
+    expect(label).toBe(TEXT_BLACK);
+    expect(contrastRatio(label, composite("#1d5c96", 0.8))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("returns the textColorFor colour where that already passes", () => {
+    // The lightest blue at 1 is light enough that dark text passes, so the helper keeps textColorFor's choice.
+    expect(sequentialLabelColor("#eff6fc", 1)).toBe(textColorFor("#eff6fc", 1));
+    expect(sequentialLabelColor("#1d5c96", 1)).toBe(textColorFor("#1d5c96", 1));
   });
 });
