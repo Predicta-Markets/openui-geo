@@ -1,7 +1,7 @@
 // Zod schema for VectorLayer. Public contract (rule 5): changes go in contract/ with a changeset.
 // Rule 1: `dataset` is a dataset ID only. Coordinates and GeoJSON never pass this schema.
 import { z } from "zod";
-import { DATASET_ID } from "./ids";
+import { BOUNDARY_ID, DATASET_ID } from "./ids";
 import { checkLayerProps, layerProps } from "./layer-props";
 
 /** A layer id: unique on the map; MapLegend refers to a layer by it. */
@@ -24,6 +24,24 @@ const column = z.string().regex(COLUMN, "Use a lower-case column name");
 const datasetId = z
   .string()
   .regex(DATASET_ID, "Use a dataset ID such as ds_wards (never coordinates or GeoJSON)");
+
+const boundaryId = z
+  .string()
+  .regex(BOUNDARY_ID, "Use a boundary ID such as bnd_ke_adm3_2022 (never coordinates or a dataset ID)");
+/**
+ * Boundary IDs, coarse to fine, for a layer that switches its level by zoom (OUG-32). `dataset` is
+ * the data at the finest level; each coarser level shows values summed up from it.
+ */
+const levelList = z
+  .array(boundaryId)
+  .min(2, "Give 2 to 4 boundaries, coarse to fine")
+  .max(4, "Give 2 to 4 boundaries, coarse to fine")
+  .superRefine((ids, ctx) => {
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "Levels must be unique" });
+  })
+  .describe(
+    "Boundary IDs, coarse to fine (2 to 4), each the parent of the next. Zoom switches the level, and the labels and legend title follow it. dataset is the data at the finest level. Coarser levels show rolled-up counts: sums, not estimates.",
+  );
 
 const FILTER_OPS = ["eq", "ne", "lt", "lte", "gt", "gte", "in"] as const;
 const scalarValue = z.union([z.string().max(200), z.number(), z.boolean()]);
@@ -110,6 +128,7 @@ const common = {
   colorBy: column.describe("Column to colour by: a number for sequential or diverging, a value for categorical"),
   filter: filterSchema.optional().describe("Simple condition on one column: column, op (eq, ne, lt, lte, gt, gte, in), value"),
   label: column.optional().describe("Column shown on each area in the hover tooltip"),
+  levels: levelList.optional(),
   ...layerProps,
 };
 
@@ -218,6 +237,7 @@ export const vectorLayerProps = z
     categories: categories.optional(),
     filter: common.filter,
     label: common.label,
+    levels: common.levels,
     ...layerProps,
   })
   .strict()

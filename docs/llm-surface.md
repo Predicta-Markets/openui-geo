@@ -152,3 +152,12 @@ server or the package. Re-measure when the reference fragment changes by a large
   positional call uses), then optional props alphabetically. The contract sorts object keys, so the
   declaration order of optional props is not kept. A positional call that uses an optional prop may
   need that order checked against the component's definition.
+
+## Levels (VectorLayer `levels`)
+
+`VectorLayer` takes `levels`: 2 to 4 boundary IDs, coarse to fine, each the parent of the next (for
+example `["bnd_ke_adm2_2022", "bnd_ke_adm3_2022"]`). Zoom switches the level with a short cross-fade,
+so the model writes one layer and no zoom makes a model call. `dataset` is the data at the finest
+level. Coarser levels show values summed up from it, labelled "Rolled up". Those are exact sums of
+counts, never estimates, and rates are not rolled up. Projected data, a `filter` on a text column
+with a coarse level, and `extraFilter` cannot be combined with `levels` yet.
