@@ -63,14 +63,16 @@ COPY server/raster/ ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
-# Stage 3: the DuckDB spatial extension geo-server loads at start (geo_server::serve refuses to start
-# without it). Same recipe and pin as .arya/Dockerfile: the duckdb crate 1.20001.0 bundles DuckDB v2.0.1.
+# Stage 3: the DuckDB extensions geo-server loads at start: spatial (geo_server::serve refuses to start
+# without it) and the h3 community extension (HexLayer's h3_* aggregation; soft at run time, so the build
+# fails here instead if it does not install and load). Same recipe and pin as .arya/Dockerfile: the duckdb
+# crate 1.20001.0 bundles DuckDB v2.0.1.
 FROM ${OSGEO_BASE} AS duckdb
 COPY --from=uv /uv /usr/local/bin/uv
 RUN uv venv --python python3 /tmp/duckdb-venv \
  && uv pip install --python /tmp/duckdb-venv/bin/python --no-cache duckdb==2.0.1 \
  && mkdir -p /opt/duckdb/extensions \
- && /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL spatial')" \
+ && /tmp/duckdb-venv/bin/python -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/opt/duckdb/extensions'\"); c.execute('INSTALL spatial'); c.execute('INSTALL h3 FROM community'); c.execute('LOAD h3'); assert c.execute('SELECT h3_latlng_to_cell(0, 0, 8)').fetchone()[0]" \
  && chmod -R a+rX /opt/duckdb \
  && rm -rf /tmp/duckdb-venv
 

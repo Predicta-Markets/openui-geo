@@ -25,6 +25,7 @@ export { GeoAnswer, useFeatureInteraction, type GeoSelectParams, type SelectExtr
 export { datasetRowsSql, DATASET_ID, quoteIdent, type DatasetRowsInput } from "./sql";
 export { FeatureTable, type FeatureTableProps, type FeatureTableColumn, type FeatureFormat } from "./FeatureTable";
 export { PointLayer, type PointLayerProps } from "./PointLayer";
+export { HexLayer, type HexLayerProps } from "./HexLayer";
 export { ChangeLayer, type ChangeLayerProps } from "./ChangeLayer";
 export { UncertaintyLayer, type UncertaintyLayerProps } from "./UncertaintyLayer";
 export { isUncertaintyMeta, type UncertaintyMeta, type UncertaintyStyle } from "./uncertainty";

@@ -4,6 +4,7 @@ Decisions taken after the design doc export in `docs/design.md`. Where the two d
 
 | Date | Decision | Consequence |
 | --- | --- | --- |
+| 2026-12-19 | DuckDB's `h3` community extension (Apache-2.0, source isaacbrodsky/h3-duckdb) is baked into the geo-server image for HexLayer aggregation. | Loaded at engine start-up next to `spatial`; it is a soft dependency (missing h3 fails only `h3_*` queries, with a clear message). The server never runs INSTALL. The image is pinned to DuckDB v2.0.1. Licence checked against the upstream README and the community registry entry, not against the binary. |
 | 2026-12-16 | Hosts compute projections in their own code. geo-server never runs projection methods. | `POST /v1/projections` registers a host-computed file in the projection contract, validates it and returns a dataset ID. The agent tool is `register_projection` (file URL in the contract plus `geometry_ref`), not `run_projection`. There is no projection engine in the image. |
 | 2026-12-16 | Hosts supply and maintain their own boundary datasets (counties, wards, ZCTAs). | geo-server ships the boundary catalog format, validation and tooling, not boundary data. Test fixtures carry a small sample only. |
 | 2026-12-16 | The host decides what data it sends to its LLM. This layer only renders. | No sample-row redaction logic in geo-server for now; briefs stay short by default. |

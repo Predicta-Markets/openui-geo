@@ -1185,6 +1185,146 @@
                     "id"
                   ],
                   "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "aggregation": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "count",
+                            "sum",
+                            "mean",
+                            "max"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How the points in a cell combine: count, sum, mean or max. Default count."
+                    },
+                    "beforeLabels": {
+                      "description": "Draw under the basemap's place labels. Default false.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "dataset": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Dataset ID to aggregate, for example ds_stages_sample. Use this or query, not both. Must be a file dataset with a WGS84 geometry point column; PostGIS datasets are not supported for HexLayer yet."
+                    },
+                    "id": {
+                      "description": "Layer ID, unique within the map",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Highest zoom the layer shows at, 0 to 22"
+                    },
+                    "metric": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Numeric column to aggregate, or count for the number of points. Default count."
+                    },
+                    "minZoom": {
+                      "anyOf": [
+                        {
+                          "maximum": 22,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Lowest zoom the layer shows at, 0 to 22"
+                    },
+                    "opacity": {
+                      "anyOf": [
+                        {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+                    },
+                    "order": {
+                      "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "query": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Read-only SQL SELECT that returns a WGS84 geometry point column, for example to filter points first. Use this or dataset, not both. PostGIS datasets are not supported for HexLayer yet."
+                    },
+                    "resolution": {
+                      "anyOf": [
+                        {
+                          "maximum": 10,
+                          "minimum": 4,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "H3 cell size, from 4 (largest cells) to 10 (smallest). Default 8."
+                    },
+                    "visible": {
+                      "description": "Show the layer. Default true. Users can hide it too.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -1215,6 +1355,151 @@
         },
         "required": [
           "join"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Points aggregated into H3 hexagon cells, from a dataset (dataset ID) or a SQL query (query). Set resolution (4 to 10, default 8), metric and aggregation (count, sum, mean or max). Give exactly one of dataset or query. Never pass coordinates.",
+      "name": "HexLayer",
+      "props": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "aggregation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "count",
+                  "sum",
+                  "mean",
+                  "max"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the points in a cell combine: count, sum, mean or max. Default count."
+          },
+          "beforeLabels": {
+            "description": "Draw under the basemap's place labels. Default false.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dataset ID to aggregate, for example ds_stages_sample. Use this or query, not both. Must be a file dataset with a WGS84 geometry point column; PostGIS datasets are not supported for HexLayer yet."
+          },
+          "id": {
+            "description": "Layer ID, unique within the map",
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest zoom the layer shows at, 0 to 22"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Numeric column to aggregate, or count for the number of points. Default count."
+          },
+          "minZoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest zoom the layer shows at, 0 to 22"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too."
+          },
+          "order": {
+            "description": "Position in the stack, lowest first. Without it, layers draw in the order they are listed.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "query": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read-only SQL SELECT that returns a WGS84 geometry point column, for example to filter points first. Use this or dataset, not both. PostGIS datasets are not supported for HexLayer yet."
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "maximum": 10,
+                "minimum": 4,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "H3 cell size, from 4 (largest cells) to 10 (smallest). Default 8."
+          },
+          "visible": {
+            "description": "Show the layer. Default true. Users can hide it too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       }
