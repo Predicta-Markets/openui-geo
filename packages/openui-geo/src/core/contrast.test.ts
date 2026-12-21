@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { composite, contrastRatio, hexToRgb, relativeLuminance, sequentialLabelColor, textColorFor } from "./contrast";
+import {
+  composite,
+  contrastRatio,
+  hexToRgb,
+  labelStyleFor,
+  relativeLuminance,
+  sequentialLabelColor,
+  textColorFor,
+} from "./contrast";
 import {
   DIVERGING_NEGATIVE_BY_COUNT,
   DIVERGING_POSITIVE_BY_COUNT,
@@ -59,6 +67,51 @@ describe("textColorFor", () => {
     expect(textColorFor("#000000", 1)).toBe(TEXT_LIGHT);
     expect(textColorFor("#ffffff", 1)).toBe(TEXT_DARK);
   });
+});
+
+describe("labelStyleFor", () => {
+  it("gives the darkest blue at 0.8 a solid chip, because neither label colour passes on it", () => {
+    const style = labelStyleFor("#1d5c96", 0.8);
+    expect(style.color).toBe(TEXT_LIGHT);
+    expect(style.chip).toBe(TEXT_DARK);
+    expect(contrastRatio(style.color, style.chip!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("gives the darkest blue at 0.5 plain dark text, with no chip", () => {
+    expect(labelStyleFor("#1d5c96", 0.5)).toEqual({ color: TEXT_DARK, chip: null });
+  });
+
+  it("gives diverging fills no chip at 0.8 or 0.5", () => {
+    for (const opacity of [0.8, 0.5]) {
+      for (const fill of DIVERGING) expect(labelStyleFor(fill, opacity).chip, `${fill} at ${opacity}`).toBeNull();
+    }
+  });
+
+  it("always returns the colour textColorFor gives", () => {
+    for (const fill of DIVERGING) expect(labelStyleFor(fill, 0.8).color).toBe(textColorFor(fill, 0.8));
+  });
+});
+
+describe("labelStyleFor on the sequential ramp", () => {
+  // Chip only where the plain colour fails: the helper must not hand out chips it does not need,
+  // and must give one wherever it does. Checked on every table entry at both opacities.
+  for (const opacity of [0.8, 0.5]) {
+    it(`reaches 4.5:1 on every sequential fill at ${opacity} opacity, with or without a chip`, () => {
+      for (const table of Object.values(SEQUENTIAL_BY_COUNT)) {
+        for (const fill of table) {
+          const seen = composite(fill, opacity);
+          const style = labelStyleFor(fill, opacity);
+          const ratio = style.chip
+            ? contrastRatio(style.color, style.chip)
+            : contrastRatio(style.color, seen);
+          expect(ratio, `${fill} at ${opacity}`).toBeGreaterThanOrEqual(4.5);
+          expect(style.chip === null, `${fill} at ${opacity}: chip only where the plain colour fails`).toBe(
+            contrastRatio(style.color, seen) >= 4.5,
+          );
+        }
+      }
+    });
+  }
 });
 
 describe("label contrast on the diverging ramp", () => {
