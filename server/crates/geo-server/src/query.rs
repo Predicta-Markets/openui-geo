@@ -306,6 +306,17 @@ async fn run_guarded_inner(
     }
 
     if postgis > 0 {
+        // Every live-source record's owner must still be in its connection's host scope (OUG-47),
+        // not only the first one, so a mixed-owner query is refused as a whole.
+        for d in records.iter().filter(|d| d.source == Source::Postgis) {
+            let Some(name) = d.connection.as_deref() else {
+                continue;
+            };
+            if !cfg.connection_serves(name, &d.owner_host) {
+                tracing::error!(id = %d.id, connection = %name, "live source connection does not serve the dataset's host");
+                return Err(ApiError::unavailable());
+            }
+        }
         // Legacy geo_data datasets run on the app's pool as geo_query_ro; a live source runs on its
         // connection's pool as that connection's login role.
         let connection = connections.iter().next().copied().flatten();

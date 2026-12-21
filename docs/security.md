@@ -87,8 +87,9 @@ private to its creator.
 A PostGIS connection (`GEO_PG_CONNECTIONS`) can be limited to a list of hosts. A host outside the list
 gets the same 400 as for an unknown connection, and the check runs before the connection's role is
 tried, so a refused host learns nothing about the database. The tests are in
-`server/crates/geo-server/tests/postgis_sources.rs`. The check runs at registration only: tiles and
-queries of datasets already registered keep working for a host removed from the list.
+`server/crates/geo-server/tests/postgis_sources.rs`. Tiles and queries check the dataset's owner
+against the list again, so removing a host from the list also stops its datasets (see "Per-host scope
+of PostGIS connections" below).
 
 Projections (`POST /v1/projections`) have no row yet because that route does not exist. The
 completeness test fails when the route lands without one.
@@ -195,7 +196,20 @@ CC0-1.0 (`tiny-keccak`), CDLA-Permissive-2.0 (the `webpki` root certificate data
 | `GEO_RATE_LIMIT_TILE_RPM` | 0 (off) | Tile requests per minute per host, in a separate bucket. |
 | `GEO_RATE_LIMIT_QUERY_SECONDS` | 0 (off) | Guarded-query seconds per minute per host. Geography matching is charged here. |
 | `GEO_CORS_ORIGINS` | empty | Browser origins allowed to call the API. A `*` entry is refused. |
-| `GEO_PG_CONNECTIONS` | empty | Named PostGIS connections for live sources. Each entry may carry `hosts`, the token hosts allowed to register on it. Unset means any host, so set it once there is more than one host. The scope is checked at registration only; datasets already registered, and their grants, stay readable after a host is removed from `hosts`. |
+| `GEO_PG_CONNECTIONS` | empty | Named PostGIS connections for live sources. Each may list `hosts` that can use it (see below). |
+
+### Per-host scope of PostGIS connections
+
+A connection in `GEO_PG_CONNECTIONS` with no `hosts` list is open to every host with a token. That keeps
+a single-host deployment working, but on a deployment shared by several hosts it lets any host expose
+the database behind the connection as a dataset. Multi-host deployments should set `hosts`, for example
+`"hosts": ["levdex"]`. Every listed host must have a token in `GEO_SERVER_TOKEN`, or the server does not
+start. A host that is not listed gets the same "not configured" answer as for an unknown connection.
+
+The scope is checked again on every tile, TileJSON and query request, against the host that registered the
+dataset. Narrowing a scope therefore also stops datasets registered earlier, and answers them with 503. A
+dataset shared by a grant keeps working while its owner is in scope. A query that reads datasets from
+several owners is refused as a whole if any owner is out of scope.
 
 ## Out of scope and follow-ups
 

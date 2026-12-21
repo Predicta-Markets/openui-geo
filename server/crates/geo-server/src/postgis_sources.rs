@@ -99,13 +99,8 @@ fn db_error(e: sqlx::Error) -> ApiError {
 /// list leaves `host` out get the same refusal, so a host cannot learn which connections exist. Runs
 /// before any use of the pool: a refused request never reaches the connection's role.
 fn connection_for<'a>(state: &'a AppState, host: &str, name: &str) -> Result<&'a PgPool, ApiError> {
-    let allowed = match state.config.pg_connections.get(name) {
-        None => false,
-        Some(c) => match &c.hosts {
-            None => true,
-            Some(hosts) => hosts.contains(host),
-        },
-    };
+    // Same rule as tiles and queries use for a dataset's owner (OUG-47).
+    let allowed = state.config.connection_serves(name, host);
     match state.pg.get(name) {
         Some(pool) if allowed => Ok(pool),
         _ => Err(ApiError::bad_request(format!(
