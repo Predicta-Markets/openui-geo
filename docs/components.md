@@ -309,6 +309,7 @@ Colours an area dataset by a column (numeric: sequential or diverging, centred o
 | `filter` | object | no |  | Simple condition on one column: column, op (eq, ne, lt, lte, gt, gte, in), value. |
 | `id` | string | yes | pattern `^[a-z][a-z0-9_-]{0,63}$` | Layer id, unique on the map. MapLegend uses it to refer to this layer. |
 | `label` | string | no | pattern `^[a-z_][a-z0-9_]{0,62}$` | Column shown on each area in the hover tooltip. |
+| `levels` | array of string | no | 2 to 4 items | Boundary IDs, coarse to fine (2 to 4), each the parent of the next. Zoom switches the level, and the labels and legend title follow it. dataset is the data at the finest level. Coarser levels show rolled-up counts: sums, not estimates. |
 | `maxZoom` | number or null | no |  | Highest zoom the layer shows at, 0 to 22. |
 | `minZoom` | number or null | no |  | Lowest zoom the layer shows at, 0 to 22. |
 | `opacity` | number or null | no |  | Opacity from 0 (clear) to 1 (solid). Default 1. Users can change it too. |
