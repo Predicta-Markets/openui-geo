@@ -48,6 +48,47 @@ export type Row = Record<string, unknown>;
 export interface RowsOptions {
   limit?: number;
   signal?: AbortSignal;
+  /**
+   * Sent as `materialize` on the query. `false` answers `row_limit` instead of writing a derived
+   * dataset when the result is over the limit (VectorLayer levels read rows this way).
+   */
+  materialize?: boolean;
+}
+
+/** One boundary of the catalog, as `GET /v1/boundaries` lists it (OUG-32 fields included). */
+export interface BoundaryEntry {
+  id: string;
+  brief: string;
+  min_zoom: number;
+  max_zoom: number;
+  code_field: string;
+  name_field: string | null;
+  parent: string | null;
+  vintage: string;
+  /** The plural display title of the level, such as "Wards". */
+  level_title: string;
+}
+
+export interface BoundaryList {
+  boundaries: BoundaryEntry[];
+}
+
+/** Request body for `POST /v1/boundaries/{id}/rollup`: counts summed from `from` up to `{id}`. */
+export interface RollupRequest {
+  dataset: string;
+  from: string;
+  columns: string[];
+}
+
+/** The rolled-up dataset. Its values are exact sums, labelled "Rolled up", never estimates. */
+export interface RollupResult {
+  dataset_id: string;
+  row_count: number;
+  expires_at: string;
+  label: string;
+  method: string;
+  from: string;
+  to: string;
 }
 
 /** Status of one distinct value in a geography join (geo-server `status.rs`). */

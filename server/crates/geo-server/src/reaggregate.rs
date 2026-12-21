@@ -64,12 +64,12 @@ pub struct ReaggregateResponse {
 
 const MAX_ROWS: i64 = crosswalk::MAX_ROWS as i64;
 
-fn unprocessable(message: impl Into<String>) -> ApiError {
+pub(crate) fn unprocessable(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "unprocessable", message)
 }
 
 /// The numeric SQL types a value column may have, as the registry records them.
-fn is_numeric(ty: &str) -> bool {
+pub(crate) fn is_numeric(ty: &str) -> bool {
     let t = ty.trim().to_ascii_lowercase();
     if t.starts_with("decimal") || t.starts_with("numeric") {
         return true;
@@ -118,6 +118,43 @@ async fn area_for_pair(
         rows: area.rows,
     };
     crosswalk::insert(&state.pool, &nc).await.map_err(api_error)
+}
+
+/// Runs the reaggregation over `rows` (crosswalk rows the caller has already loaded or built) and
+/// writes the result as Parquet under the derived directory. It writes no dataset row: the caller
+/// registers the result, or removes the file when it refuses it. Shared by the crosswalk roll-up
+/// and the parent-link roll-up of boundaries (OUG-32).
+pub(crate) async fn write_derived(
+    state: &AppState,
+    d: &geo_registry::Dataset,
+    rows: Vec<CrosswalkRow>,
+    spec: ReaggregateSpec,
+    file_name: &str,
+) -> Result<duck::Reaggregated, ApiError> {
+    let cfg = &state.config;
+    let Some(dir) = cfg.duckdb_extension_dir.as_deref() else {
+        return Err(ApiError::unavailable());
+    };
+    let opts = duck::Options {
+        extension_dir: PathBuf::from(dir),
+        timeout_ms: cfg.query_timeout_ms,
+        max_rows: cfg.query_max_rows,
+        max_estimated_rows: cfg.query_max_estimated_rows,
+    };
+    let api = |e: geo_query::QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
+    duck::reaggregate(
+        &opts,
+        duck::Dataset {
+            id: d.id.clone(),
+            location: d.location.clone(),
+        },
+        rows,
+        spec,
+        PathBuf::from(&cfg.query_derived_dir),
+        file_name.to_string(),
+    )
+    .await
+    .map_err(api)
 }
 
 /// Reaggregate a file dataset through a crosswalk and register the estimated result.
@@ -316,36 +353,15 @@ pub(crate) async fn run(
         )));
     }
 
-    let cfg = &state.config;
-    let Some(dir) = cfg.duckdb_extension_dir.as_deref() else {
-        return Err(ApiError::unavailable());
-    };
-    let opts = duck::Options {
-        extension_dir: PathBuf::from(dir),
-        timeout_ms: cfg.query_timeout_ms,
-        max_rows: cfg.query_max_rows,
-        max_estimated_rows: cfg.query_max_estimated_rows,
-    };
-    let api = |e: geo_query::QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
     let id = format!("ds_{}", uuid::Uuid::new_v4().simple());
-    let out = duck::reaggregate(
-        &opts,
-        duck::Dataset {
-            id: d.id.clone(),
-            location: d.location.clone(),
-        },
-        rows,
-        ReaggregateSpec {
-            key: key.clone(),
-            out_key: out_key.clone(),
-            columns: columns.clone(),
-            method,
-        },
-        PathBuf::from(&cfg.query_derived_dir),
-        format!("{id}.parquet"),
-    )
-    .await
-    .map_err(api)?;
+    let spec = ReaggregateSpec {
+        key: key.clone(),
+        out_key: out_key.clone(),
+        columns: columns.clone(),
+        method,
+    };
+    let out = write_derived(state, &d, rows, spec, &format!("{id}.parquet")).await?;
+    let cfg = &state.config;
 
     let label = crosswalk::label(&cw.weights).to_string();
     let uncovered: BTreeMap<String, f64> = out.uncovered.iter().cloned().collect();

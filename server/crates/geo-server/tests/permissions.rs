@@ -341,6 +341,9 @@ enum Expect {
     Filtered,
     /// Creation: A and B both succeed; the created object is then private to its creator.
     Create,
+    /// A's request is well formed but the route refuses it with 422 (a refusal by design); B gets
+    /// 403 or 404 and never the resource.
+    Refused,
 }
 
 struct Row {
@@ -552,6 +555,15 @@ fn matrix() -> Vec<Row> {
             "/v1/boundaries/bnd_ke_adm2_2022/codes",
             Payload::None,
             Expect::Own,
+        ),
+        // The reaggregate fixture is keyed to OLD, which does not descend from NEW: A is refused
+        // with 422 before any row is written, and B sees no boundary at all.
+        row(
+            "POST",
+            "/v1/boundaries/{id}/rollup",
+            "/v1/boundaries/bnd_rg_new_2022/rollup",
+            Payload::Json(json!({"dataset": "ds_rg", "from": OLD, "columns": ["people"]})),
+            Expect::Refused,
         ),
         row(
             "POST",
@@ -795,6 +807,20 @@ async fn host_isolation_holds_on_every_route() {
                     let v: Value = serde_json::from_slice(&a_body).unwrap();
                     vars.insert(key, v[field_for(key)].as_str().unwrap().to_string());
                 }
+            }
+            Expect::Refused => {
+                let (b_status, b_body) =
+                    body_of(&app, build(r.method, &path, B, &payload, "b")).await;
+                assert_refused(b_status, &what);
+                let _ = b_body;
+                let (a_status, a_body) =
+                    body_of(&app, build(r.method, &path, A, &payload, "a")).await;
+                assert_eq!(
+                    a_status,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{what}: host A got {a_status}: {}",
+                    String::from_utf8_lossy(&a_body)
+                );
             }
             Expect::Open => {
                 for token in [A, B] {

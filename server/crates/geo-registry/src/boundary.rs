@@ -388,6 +388,52 @@ pub async fn codes_of(pool: &PgPool, id: &str) -> Result<Vec<String>, RegistryEr
     )
 }
 
+/// True when `coarse` is an ancestor of `fine` along `boundaries.parent` (at least one step up).
+pub async fn is_ancestor(pool: &PgPool, fine: &str, coarse: &str) -> Result<bool, RegistryError> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE up(id) AS (\
+            SELECT parent FROM boundaries WHERE id = $1 \
+            UNION ALL \
+            SELECT b.parent FROM up JOIN boundaries b ON b.id = up.id WHERE up.id IS NOT NULL\
+         ) SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+    )
+    .bind(fine)
+    .bind(coarse)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The parent link of every code of `fine` up to the ancestor `coarse`, as `(from_code, to_code)`
+/// pairs. The links are composed along `boundaries.parent`, so a chain of 2 to 4 levels gives the
+/// code of `coarse` each fine code rolls up into. Codes whose chain stops short of `coarse` give no
+/// pair, so the caller compares the count with the fine codes before it trusts the sums.
+pub async fn parent_links(
+    pool: &PgPool,
+    fine: &str,
+    coarse: &str,
+) -> Result<Vec<(String, String)>, RegistryError> {
+    let rows = sqlx::query(
+        "WITH RECURSIVE up(from_code, cur_code, cur_boundary) AS (\
+            SELECT bc.code, bc.parent_code, b.parent \
+            FROM boundary_codes bc JOIN boundaries b ON b.id = bc.boundary_id \
+            WHERE bc.boundary_id = $1 \
+            UNION ALL \
+            SELECT up.from_code, bc.parent_code, pb.parent \
+            FROM up \
+            JOIN boundary_codes bc ON bc.boundary_id = up.cur_boundary AND bc.code = up.cur_code \
+            JOIN boundaries pb ON pb.id = up.cur_boundary \
+            WHERE up.cur_boundary <> $2 \
+         ) SELECT DISTINCT from_code, cur_code FROM up WHERE cur_boundary = $2 ORDER BY from_code",
+    )
+    .bind(fine)
+    .bind(coarse)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| Ok((r.try_get("from_code")?, r.try_get("cur_code")?)))
+        .collect()
+}
+
 /// True when some boundary names `id` as its parent.
 pub async fn has_children(conn: &mut PgConnection, id: &str) -> Result<bool, RegistryError> {
     Ok(
@@ -624,6 +670,17 @@ pub fn brief_line(b: &Boundary) -> String {
         b.dataset.id, b.spec.code_field
     );
     line.chars().take(BRIEF_MAX).collect()
+}
+
+/// The catalog's display title for a level: the plural of its unit label, sentence case, such as
+/// `Wards` or `Counties`. Falls back to `Units` when no unit label is set.
+pub fn level_title(b: &Boundary) -> String {
+    let plural = noun(b.spec.unit_label.as_deref(), false);
+    let mut chars = plural.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => plural,
+    }
 }
 
 fn noun(unit: Option<&str>, singular: bool) -> String {

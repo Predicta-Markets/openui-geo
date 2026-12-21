@@ -199,6 +199,11 @@ fn route_table(max_upload_bytes: usize, boundary_max_bytes: usize) -> Vec<Route>
                 .layer(DefaultBodyLimit::max(boundary_max_bytes)),
         ),
         route(
+            "/v1/boundaries/{id}/rollup",
+            &["POST"],
+            post(boundaries::rollup),
+        ),
+        route(
             "/v1/crosswalks",
             &["POST"],
             post(crosswalks::register).layer(DefaultBodyLimit::max(boundary_max_bytes)),

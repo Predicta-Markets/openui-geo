@@ -222,3 +222,30 @@ describe("VectorLayer schema", () => {
     expect(parse(sequential, { label: "ward name" }).success).toBe(false);
   });
 });
+
+describe("VectorLayer levels (OUG-32)", () => {
+  const levels = ["bnd_ke_adm2_2022", "bnd_ke_adm3_2022"];
+
+  it("accepts 2 to 4 boundary IDs, coarse to fine", () => {
+    expect(parse(sequential, { levels }).success).toBe(true);
+    expect(parse(sequential, { levels: [...levels, "bnd_ke_adm4_2022"] }).success).toBe(true);
+    expect(parse(sequential, { levels: [...levels, "bnd_a_2022", "bnd_b_2022", "bnd_c_2022"] }).success).toBe(false);
+  });
+
+  it("refuses a single level, a repeated level and an unknown ID shape", () => {
+    expect(parse(sequential, { levels: ["bnd_ke_adm2_2022"] }).success).toBe(false);
+    expect(parse(sequential, { levels: [levels[0], levels[0]] }).success).toBe(false);
+    expect(parse(sequential, { levels: ["KE047A", "bnd_ke_adm3_2022"] }).success).toBe(false);
+  });
+
+  it("refuses coordinates and dataset IDs in levels (rule 1)", () => {
+    expect(parse(sequential, { levels: [[36.8, -1.3], [36.9, -1.2]] }).success).toBe(false);
+    expect(parse(sequential, { levels: ["ds_wards", "bnd_ke_adm3_2022"] }).success).toBe(false);
+    expect(parse(sequential, { levels: [{ type: "FeatureCollection" }, "bnd_ke_adm3_2022"] }).success).toBe(false);
+  });
+
+  it("keeps levels optional, so a layer without it is the same as before", () => {
+    expect(parse(sequential).success).toBe(true);
+    expect(parse(diverging, { levels: undefined }).success).toBe(true);
+  });
+});
