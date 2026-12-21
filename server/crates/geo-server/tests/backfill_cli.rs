@@ -97,6 +97,11 @@ async fn legacy_boundary(db: &TestDb, id: &str, zones: Option<&Path>) {
 
 /// Runs `geo-server backfill-boundary-geometry` with the test database and this run's S3.
 fn run_backfill(db: &TestDb, geometry_dir: &str) -> Output {
+    run_backfill_without(db, geometry_dir, &[])
+}
+
+/// As [`run_backfill`], with the named environment variables left out.
+fn run_backfill_without(db: &TestDb, geometry_dir: &str, without: &[&str]) -> Output {
     let mut cmd = std::process::Command::new(geo_server_binary());
     cmd.arg("backfill-boundary-geometry")
         .env("GEO_SERVER_BIND", "127.0.0.1:0")
@@ -116,6 +121,10 @@ fn run_backfill(db: &TestDb, geometry_dir: &str) -> Output {
             cmd.env(key, v);
         }
     }
+    // The child inherits this process's environment, so the excluded keys are removed explicitly.
+    for key in without {
+        cmd.env_remove(key);
+    }
     cmd.output().expect("geo-server runs")
 }
 
@@ -129,6 +138,36 @@ async fn a_relative_geometry_dir_is_refused_before_any_boundary_is_read() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("must be an absolute path"), "{stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "nothing is printed before the checks pass"
+    );
+    assert!(
+        boundary::get(&db.pool, &id)
+            .await
+            .unwrap()
+            .unwrap()
+            .spec
+            .geometry_location
+            .is_none()
+    );
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn an_unconfigured_managed_store_is_refused_before_any_boundary_is_read() {
+    let db = TestDb::new().await;
+    let id = format!("bnd_old_{}_adm3_2022", unique());
+    legacy_boundary(&db, &id, None).await;
+    let dir = tempfile::tempdir().unwrap();
+
+    let out = run_backfill_without(&db, dir.path().to_str().unwrap(), &["GEO_S3_BUCKET"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("managed storage is not configured"),
+        "{stderr}"
+    );
     assert!(
         out.stdout.is_empty(),
         "nothing is printed before the checks pass"
