@@ -25,6 +25,7 @@ const nav = [
   'index',
   'integration',
   '---Guides---',
+  'vector-and-raster-maps',
   'use-with-openui',
   'use-in-your-app',
   'use-with-agents',
@@ -93,7 +94,9 @@ function rewrite(href, sourceDir, isImage) {
 }
 
 function write(slug, source, sourceDir, titleOverride) {
-  const { title, body } = convert(readFileSync(source, 'utf8'), sourceDir);
+  const { title, body: raw } = convert(readFileSync(source, 'utf8'), sourceDir);
+  // The README's chat mockup is a picture of a design, not of the product, so the site leaves it out.
+  const body = slug === 'index' ? raw.replace(/^!\[Map answer in chat\]\([^)]*\)\n+/m, '') : raw;
   const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\n---\n\n`;
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);
 }
