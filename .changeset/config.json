@@ -7,5 +7,5 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["host-app"]
+  "ignore": ["host-app", "docs-site"]
 }
