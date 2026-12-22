@@ -1,0 +1,37 @@
+# Documentation site
+
+The documentation site is built with [Fumadocs](https://fumadocs.dev) (Next.js, static export) and deployed to GitHub Pages. It
+publishes the Markdown in this `docs/` folder and the root `README.md`, so there is one source: edit the Markdown, not the site.
+
+## Run it locally
+
+```sh
+pnpm install
+pnpm -C apps/docs dev
+```
+
+The site is at <http://localhost:3000>. `pnpm -C apps/docs run sync` copies and adapts the Markdown into
+`apps/docs/content/docs/` first (`dev` and `build:site` do this for you). That folder is generated and git-ignored.
+To build exactly what Pages serves:
+
+```sh
+DOCS_BASE_PATH=/openui-geo pnpm -C apps/docs run build:site
+```
+
+The static files are in `apps/docs/out/`.
+
+## Add or move a page
+
+1. Add the Markdown file to `docs/`. Start it with a `# Title` line: the site turns it into the page title.
+2. Add its name to the `nav` list in `apps/docs/scripts/sync-content.mjs`. The script fails on a file that is not listed, so a
+   new doc is a deliberate choice about where it appears.
+3. Link to other pages with relative `.md` paths, as the other docs do. The script turns them into site links, and links to
+   other files in the repository (for example `../server/README.md`) into links to the file on GitHub.
+
+## Deployment
+
+`.github/workflows/docs-site.yml` builds the site on every pull request that touches the docs, and deploys it on a push to
+`main`. The workflow sets `DOCS_BASE_PATH` to `/<repository name>`, because a project site is served from
+`https://<owner>.github.io/<repo>/`. If the site moves to a custom domain, remove that variable.
+
+One-time setup, by a repository admin: Settings > Pages > Build and deployment > Source > **GitHub Actions**.

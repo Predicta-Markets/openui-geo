@@ -4,7 +4,7 @@
 # with a short message when its part of the repo does not exist yet, so checks pass
 # on a nearly empty repository.
 #
-#   ts        packages/ and examples/: lint, typecheck, unit tests (pnpm workspace)
+#   ts        packages/, examples/ and apps/: lint, typecheck, unit tests (pnpm workspace)
 #   contract  component Zod schemas: the public contract snapshot must match the code
 #   rust      server/: fmt, clippy, tests for the crates that changed
 #   python    server/raster/: ruff, mypy, pytest
@@ -25,12 +25,12 @@ skip() { echo "checks[$suite]: $1"; exit 0; }
 case "$suite" in
   ts)
     [ -f pnpm-workspace.yaml ] || skip "nothing to check yet (no pnpm-workspace.yaml)"
-    files="$(changed 'packages/*' 'packages/**/*' 'examples/*' 'examples/**/*' 'package.json' 'pnpm-lock.yaml' 'tsconfig*.json')"
+    files="$(changed 'packages/*' 'packages/**/*' 'examples/*' 'examples/**/*' 'apps/*' 'apps/**/*' 'package.json' 'pnpm-lock.yaml' 'tsconfig*.json')"
     [ -n "$files" ] || skip "no TypeScript workspace files changed"
     # Run per package that changed; fall back to every package when root config changed.
-    pkgs="$(echo "$files" | sed -n 's#^\(packages/[^/]*\)/.*#\1#p; s#^\(examples/[^/]*\)/.*#\1#p' | sort -u)"
+    pkgs="$(echo "$files" | sed -n 's#^\(packages/[^/]*\)/.*#\1#p; s#^\(examples/[^/]*\)/.*#\1#p; s#^\(apps/[^/]*\)/.*#\1#p' | sort -u)"
     if echo "$files" | grep -qE '^(package.json|pnpm-lock.yaml|tsconfig[^/]*\.json)$'; then
-      pkgs="$(ls -d packages/*/ examples/*/ 2>/dev/null | sed 's#/$##')"
+      pkgs="$(ls -d packages/*/ examples/*/ apps/*/ 2>/dev/null | sed 's#/$##')"
     fi
     for p in $pkgs; do
       [ -f "$p/package.json" ] || continue
