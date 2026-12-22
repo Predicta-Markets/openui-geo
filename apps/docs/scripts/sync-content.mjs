@@ -18,7 +18,8 @@ const docsDir = join(repoRoot, 'docs');
 const outDir = join(siteDir, 'content/docs');
 const repoUrl = 'https://github.com/Predicta-Markets/openui-geo/blob/main';
 
-// Page order and sections. Every Markdown file in docs/ must be listed, so a new doc is a conscious choice.
+// Page order and sections of the published site. A Markdown file in docs/ that is not listed here, and not in
+// `repoOnly`, fails the build, so a new doc is a conscious choice.
 const nav = [
   '---Start---',
   'index',
@@ -36,13 +37,15 @@ const nav = [
   'storage',
   'tiles',
   'security',
-  'versioning',
-  '---Project---',
-  'docs-site',
-  'decisions',
-  'design',
-  'implementation-plan',
 ];
+
+// Docs for people working on this repository, not for hosts. They stay in docs/ and links to them
+// go to the file on GitHub.
+const repoOnly = new Set(['versioning', 'docs-site', 'decisions', 'design', 'implementation-plan']);
+
+// Page titles that differ from the Markdown's own first heading.
+const titles = { index: 'Introduction', integration: 'Getting started' };
+const published = new Set(nav.filter((n) => !n.startsWith('---')));
 
 rmSync(outDir, { recursive: true, force: true });
 rmSync(join(siteDir, 'public/design'), { recursive: true, force: true });
@@ -83,7 +86,7 @@ function rewrite(href, sourceDir, isImage) {
     return `${repoUrl}/${repoPath}?raw=true`;
   }
   const page = repoPath.match(/^docs\/([^/]+)\.md$/);
-  if (page) return `/docs/${page[1] === 'index' ? '' : `${page[1]}/`}${suffix}`;
+  if (page && published.has(page[1])) return `/docs/${page[1] === 'index' ? '' : `${page[1]}/`}${suffix}`;
   if (repoPath === 'README.md') return `/docs/${suffix}`;
   if (repoPath === 'docs/design/architecture.png') return '/design/architecture.png';
   return `${repoUrl}/${repoPath}${suffix}`;
@@ -95,16 +98,16 @@ function write(slug, source, sourceDir, titleOverride) {
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);
 }
 
-write('index', join(repoRoot, 'README.md'), '', 'Introduction');
+write('index', join(repoRoot, 'README.md'), '', titles.index);
 
-const listed = new Set(nav);
 for (const file of readdirSync(docsDir).filter((f) => f.endsWith('.md')).sort()) {
   const slug = file.slice(0, -3);
-  if (!listed.has(slug)) {
+  if (repoOnly.has(slug)) continue;
+  if (!published.has(slug)) {
     console.error(`sync-content: docs/${file} is not in the nav list in apps/docs/scripts/sync-content.mjs`);
     process.exit(1);
   }
-  write(slug, join(docsDir, file), 'docs');
+  write(slug, join(docsDir, file), 'docs', titles[slug]);
 }
 
 writeFileSync(join(outDir, 'meta.json'), `${JSON.stringify({ title: 'openui-geo', pages: nav }, null, 2)}\n`);
