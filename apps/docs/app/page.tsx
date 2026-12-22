@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Logo } from '@/components/logo';
 import { SampleMap } from '@/components/sample-map';
 import { appDescription, appName } from '@/lib/shared';
 
@@ -6,6 +7,7 @@ export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-12 px-6 py-16">
       <section className="flex max-w-2xl flex-col gap-6">
+        <Logo size={56} />
         <h1 className="text-4xl font-semibold tracking-tight">{appName}</h1>
         <p className="text-lg text-fd-muted-foreground">{appDescription}</p>
         <div className="flex flex-wrap gap-3">
@@ -16,6 +18,19 @@ export default function Home() {
             Read the docs
           </Link>
         </div>
+      </section>
+
+      <section className="grid gap-4 md:grid-cols-3">
+        {[
+          ['/docs/use-with-openui/', 'Use with OpenUI', 'Add the geo components to your OpenUI library and render the model\'s answer.'],
+          ['/docs/use-in-your-app/', 'Use in your app', 'Render the map components as plain React, with no model involved.'],
+          ['/docs/use-with-agents/', 'Use with agents', 'Give Claude, an OpenAI-compatible model or an MCP client the geo tools.'],
+        ].map(([href, title, text]) => (
+          <Link key={href} href={href!} className="rounded-lg border bg-fd-card p-4 transition-colors hover:bg-fd-accent">
+            <span className="block font-medium">{title}</span>
+            <span className="mt-1 block text-sm text-fd-muted-foreground">{text}</span>
+          </Link>
+        ))}
       </section>
 
       <section className="flex flex-col gap-4">
