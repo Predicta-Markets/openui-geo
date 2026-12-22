@@ -15,4 +15,7 @@ pub enum Command {
     Serve,
     /// Print the OpenAPI document that GET /openapi.json serves. Needs no config or database.
     Openapi,
+    /// Build the joinable geometry copy for boundaries registered before it existed, from their
+    /// zones file. Run where `serve` runs, with the same config.
+    BackfillBoundaryGeometry,
 }

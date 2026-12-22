@@ -12,7 +12,7 @@ use sqlx::PgPool;
 
 use crate::boundary::{self, Boundary, NewBoundary};
 use crate::boundary_fetch::{self, FetchConfig};
-use crate::boundary_ingest::{self, IngestConfig, IngestSpec};
+use crate::boundary_ingest::{self, GEOM, IngestConfig, IngestSpec};
 use crate::{FileStore, Kind, RegistryError, Source};
 
 /// Everything a registration needs from the server's configuration.
@@ -245,4 +245,173 @@ async fn remove_quietly(store: &dyn FileStore, location: &str, id: &str) {
     if let Err(clean) = store.remove_location(location).await {
         tracing::warn!(id = %id, location = %location, error = %clean, "could not remove the uploaded boundary files after a failed commit");
     }
+}
+
+/// What the backfill did to one boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The copy was built from the zones file and recorded.
+    Filled,
+    /// The record had a copy by the time the backfill recorded its own; the new file was removed.
+    AlreadyHad,
+    /// No zones file to build from (registered before zones existed, or the tiles location is not
+    /// a `.pmtiles`). Such a boundary still needs registering again to join.
+    NoZones,
+    /// The boundary was deleted while the copy was being built; the new file was removed.
+    Gone,
+    /// The copy could not be built or recorded. The record is unchanged; the reason is given.
+    Failed(String),
+}
+
+/// The zones file as the backfill names it locally. Its stem is the layer name in the SQL below.
+const FETCHED_ZONES: &str = "zones.parquet";
+const ZONES_LAYER: &str = "zones";
+
+/// A scratch directory for one boundary's backfill, removed when dropped.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    fn new() -> Result<Self, RegistryError> {
+        let dir =
+            std::env::temp_dir().join(format!("geo-backfill-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| RegistryError::Store(format!("cannot create {}: {e}", dir.display())))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Builds the joinable copy (`code`, `geometry`) of one boundary registered before it existed,
+/// from its zones file, and records it. Every failure is reported as an [`Outcome`], so a batch
+/// can carry on past one boundary.
+///
+/// The record is updated only if it still has no copy, under the same dataset lock `remove`
+/// takes. A delete that runs first leaves no row (`Gone`); one that runs after finds the copy
+/// and removes it. Either way no file is left behind.
+pub async fn backfill_geometry(
+    pool: &PgPool,
+    store: &dyn FileStore,
+    cfg: &RegisterConfig,
+    id: &str,
+) -> Outcome {
+    match rebuild(pool, store, cfg, id).await {
+        Ok(outcome) => outcome,
+        Err(e) => Outcome::Failed(e.to_string()),
+    }
+}
+
+async fn rebuild(
+    pool: &PgPool,
+    store: &dyn FileStore,
+    cfg: &RegisterConfig,
+    id: &str,
+) -> Result<Outcome, RegistryError> {
+    let Some(b) = boundary::get(pool, id).await? else {
+        return Ok(Outcome::Gone);
+    };
+    if b.spec.geometry_location.is_some() {
+        return Ok(Outcome::AlreadyHad);
+    }
+    let Some(zones_at) = zones_location(&b.dataset.location) else {
+        return Ok(Outcome::NoZones);
+    };
+    let work = WorkDir::new()?;
+    let fetched = work.0.join(FETCHED_ZONES);
+    match store.fetch(&zones_at, &fetched).await {
+        Ok(()) => {}
+        Err(RegistryError::NotFound(_)) => return Ok(Outcome::NoZones),
+        Err(e) => return Err(e),
+    }
+
+    let rebuilt = work.0.join("boundary-geometry.parquet");
+    // The zones file keeps the scratch table's geometry column name (`_geom`), not `geometry`.
+    let sql = format!(
+        "SELECT CAST({code} AS TEXT) AS code, {GEOM} AS geometry FROM {layer}",
+        code = quoted(&b.spec.code_field),
+        layer = quoted(ZONES_LAYER),
+    );
+    boundary_ingest::run_ogr(
+        &cfg.ingest,
+        vec![
+            "-f".into(),
+            "Parquet".into(),
+            "-dialect".into(),
+            "SQLite".into(),
+            "-sql".into(),
+            sql,
+            "-lco".into(),
+            "GEOMETRY_ENCODING=WKB".into(),
+            "-lco".into(),
+            "GEOMETRY_NAME=geometry".into(),
+            "-a_srs".into(),
+            "EPSG:4326".into(),
+            rebuilt.to_string_lossy().into_owned(),
+            fetched.to_string_lossy().into_owned(),
+        ],
+        None,
+        "rewriting the zones file as a geometry copy",
+        RegistryError::Store,
+    )
+    .await?;
+
+    let geometry = store_geometry(&rebuilt, &cfg.geometry_dir, id)?;
+    let location = geometry.to_string_lossy().into_owned();
+    let outcome = match record(pool, id, &location).await {
+        Ok(outcome) => outcome,
+        Err(e) => Outcome::Failed(e.to_string()),
+    };
+    if outcome != Outcome::Filled
+        && let Err(e) = remove_geometry(&location)
+    {
+        tracing::warn!(id = %id, error = %e, "could not remove the geometry copy of an unused backfill");
+    }
+    Ok(outcome)
+}
+
+/// Records `location` as the boundary's copy, if it has none, under the dataset row lock.
+async fn record(pool: &PgPool, id: &str, location: &str) -> Result<Outcome, RegistryError> {
+    let mut tx = pool.begin().await?;
+    let locked = sqlx::query("SELECT 1 FROM datasets WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if locked.is_none() {
+        tx.rollback().await?;
+        return Ok(Outcome::Gone);
+    }
+    if !boundary::set_geometry_location(&mut tx, id, location).await? {
+        tx.rollback().await?;
+        return Ok(Outcome::AlreadyHad);
+    }
+    tx.commit().await?;
+    Ok(Outcome::Filled)
+}
+
+/// Backfills every boundary with no copy, one at a time, and reports each outcome. Per-boundary
+/// failures are returned as `Failed`; only a failure to list the boundaries is an error.
+pub async fn backfill_all(
+    pool: &PgPool,
+    store: &dyn FileStore,
+    cfg: &RegisterConfig,
+) -> Result<Vec<(String, Outcome)>, RegistryError> {
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM boundaries WHERE geometry_location IS NULL ORDER BY id")
+            .fetch_all(pool)
+            .await?;
+    let mut report = Vec::with_capacity(ids.len());
+    for id in ids {
+        let outcome = backfill_geometry(pool, store, cfg, &id).await;
+        report.push((id, outcome));
+    }
+    Ok(report)
+}
+
+/// A SQL identifier, quoted for the GDAL SQLite dialect.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }

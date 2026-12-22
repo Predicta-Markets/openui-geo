@@ -513,6 +513,24 @@ pub async fn list(pool: &PgPool, host: &str) -> Result<Vec<Boundary>, RegistryEr
 ///
 /// Checks the metadata, duplicate codes and parent resolution before writing. A duplicate ID
 /// is a conflict; a parent that does not exist (or was removed meanwhile) is not found.
+/// Sets `geometry_location` on a boundary that has none (registered before the copy existed).
+/// Runs in the caller's transaction, after the caller has locked the dataset row. Returns whether
+/// a row changed: `false` when the column is already set or the boundary is gone.
+pub async fn set_geometry_location(
+    conn: &mut PgConnection,
+    id: &str,
+    path: &str,
+) -> Result<bool, RegistryError> {
+    let done = sqlx::query(
+        "UPDATE boundaries SET geometry_location = $2 WHERE id = $1 AND geometry_location IS NULL",
+    )
+    .bind(id)
+    .bind(path)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 pub async fn insert(
     pool: &PgPool,
     nb: &NewBoundary,

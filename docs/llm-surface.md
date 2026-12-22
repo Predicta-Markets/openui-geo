@@ -29,7 +29,7 @@ so a host can cache the prompt fragment as a prompt prefix.
 | `describe_dataset` | `id`, `detail?` (`short` or `full`) | The short brief, or the full brief with schema, statistics and up to 10 stored sample rows. Runs no query. |
 | `run_sql` | `sql` | One read-only SELECT over datasets. See the result rules below. |
 | `raster_stats` | `raster`, `zones`, `stats`, `band?`, `zone_field?` | Per-zone statistics of one raster band over a boundary or a vector layer (GeoParquet), saved as a table dataset keyed by the zones' code field. The result gives the dataset ID, row count and columns, never rows or geometry. Raster and zones must both be EPSG:4326. Limits in [Zonal statistics](#zonal-statistics). |
-| `spatial_join` | `points`, `target`, `aggregates?` | Assigns the points of a file dataset to the areas of a boundary and saves the per-area counts and aggregates as a table dataset. Same as `POST /v1/geographies/spatial-join`; the result adds `kind: "spatial_join"`. |
+| `spatial_join` | `points`, `target`, `aggregates?` | Assigns the points of a file dataset to the areas of a boundary and saves the per-area counts and aggregates as a table dataset. Same as `POST /v1/geographies/spatial-join`; the result adds `kind: "spatial_join"`. A boundary with no geometry copy is refused (422 `boundary_no_geometry`) until the operator backfills it or registers it again. |
 | `register_projection` | `name`, `location` | Not available yet: 501. The argument shape is provisional and may change with the projections card. |
 
 Arguments are strict: an unknown field is a 400.

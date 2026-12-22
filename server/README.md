@@ -21,6 +21,27 @@ ws curl -s -H "Authorization: Bearer $GEO_SERVER_TOKEN" http://localhost:8080/v1
 so the database role needs the right to create extensions (a superuser, or a role the database
 trusts for postgis). If it does not, `migrate` fails with a message naming the extension.
 
+### Backfilling boundary geometry
+
+Boundaries registered before spatial joins existed have no GeoParquet copy of their polygons, so a join
+refuses them. `backfill-boundary-geometry` builds the copy from each boundary's zones file and records it:
+
+```sh
+ws cargo run --manifest-path server/Cargo.toml -- backfill-boundary-geometry
+```
+
+- Run it where `serve` runs, with the same config. The copy is a local file that `serve` reads, so
+  `GEO_BOUNDARY_GEOMETRY_DIR` must be the same absolute path `serve` uses. A relative path is refused
+  before any boundary is read, as is a run without managed storage (the S3 settings).
+- The first output line is `geometry directory: <path>`. Then one line per boundary (`filled`, `already had
+  a copy`, `no zones file; register it again to join it`, `deleted while the copy was built` or `failed: <reason>`)
+  and a summary line.
+- Exit codes: `0` when no boundary failed (boundaries without a zones file are reported, not failures);
+  `1` when a pre-flight check fails or any boundary fails; `2` when the configuration is invalid.
+- It is safe to run again: boundaries that have a copy are skipped.
+- A boundary with no zones file (registered before zone statistics) is not backfilled, and stays on the
+  `boundary_no_geometry` answer until it is registered again.
+
 ## Settings
 
 Missing or invalid values stop the process with one message that lists every problem.
@@ -35,7 +56,7 @@ Missing or invalid values stop the process with one message that lists every pro
 | `GEO_EXPIRY_INTERVAL_SECS` | `300` | How often the expiry job removes expired, unpinned datasets. `0` turns it off. |
 | `GEO_QUERY_DERIVED_TTL_DAYS` | `7` | Time to live of a query result written as a dataset (a materialized result or a spatial join). |
 | `GEO_QUERY_DERIVED_DIR` | `./data/derived` | Folder for query results written as datasets (materialized results and spatial joins). The image sets `/var/lib/geo-server/derived`. Mount a volume there: a restart otherwise loses the files while their registry rows remain. |
-| `GEO_BOUNDARY_GEOMETRY_DIR` | `./data/boundary-geometry` | Folder for the GeoParquet copy of each registered boundary, which spatial joins read. The image sets `/var/lib/geo-server/boundary-geometry`. Mount a volume there, or joins and re-registration are lost on restart. A local copy ties joins to the instance that registered the boundary; S3 is a later step. Boundaries registered before the copy existed have none and must be registered again. |
+| `GEO_BOUNDARY_GEOMETRY_DIR` | `./data/boundary-geometry` | Folder for the GeoParquet copy of each registered boundary, which spatial joins read. The image sets `/var/lib/geo-server/boundary-geometry`. Mount a volume there, or joins and re-registration are lost on restart. A local copy ties joins to the instance that registered the boundary; S3 is a later step. Boundaries registered before the copy existed have none: run `backfill-boundary-geometry` (see above) with the same absolute path as `serve`. |
 | `GEO_S3_ENDPOINT_URL`, `GEO_S3_BUCKET`, `GEO_S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unset | Managed storage in `GEO_S3_BUCKET`: dataset files under `datasets/`, boundary tiles under `boundaries/`. Setting the bucket requires both keys; without the bucket, registrations that store files answer 503. The endpoint is operator configuration and is never taken from a request. |
 | `GEO_SCRATCH_DIR` | `$TMPDIR/geo-server` | Work folder for fetched and uploaded boundary files. Each request gets its own folder, removed afterwards. |
 | `GEO_BOUNDARY_MAX_BYTES` | `268435456` (256 MiB) | Largest boundary file accepted, by URL or upload. Larger files answer 413. |

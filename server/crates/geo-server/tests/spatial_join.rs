@@ -591,6 +591,73 @@ async fn the_generated_sql_is_accepted_for_a_bnd_prefixed_boundary() {
     e.db.drop_db().await;
 }
 
+#[tokio::test]
+async fn a_boundary_registered_before_the_copy_joins_once_backfilled() {
+    let e = env().await;
+    let u = e
+        .ward_boundary
+        .trim_start_matches("bnd_ke_")
+        .split('_')
+        .next()
+        .unwrap()
+        .to_string();
+    // The state of a boundary registered before the copy existed: no geometry_location.
+    sqlx::query("UPDATE boundaries SET geometry_location = NULL WHERE id = $1")
+        .bind(&e.ward_boundary)
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
+    let (res, _) = send(
+        &e.app,
+        join(
+            "tok-levdex",
+            json!({"points": format!("ds_stages_{u}"), "target": e.ward_boundary}),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The backfill writes into the directory the app reads from (the first temp dir of `env`).
+    let cfg = config_with(&[
+        ("GEO_DATABASE_URL", e.db.url.as_str()),
+        (
+            "GEO_BOUNDARY_GEOMETRY_DIR",
+            e._dirs[0].path().to_str().unwrap(),
+        ),
+    ])
+    .register_config();
+    let store = S3FileStore::new(s3()).unwrap();
+    let report = geo_registry::boundary_register::backfill_all(&e.db.pool, &store, &cfg)
+        .await
+        .unwrap();
+    assert_eq!(
+        report,
+        vec![(
+            e.ward_boundary.clone(),
+            geo_registry::boundary_register::Outcome::Filled
+        )]
+    );
+
+    let (res, body) = send(
+        &e.app,
+        join(
+            "tok-levdex",
+            json!({"points": format!("ds_stages_{u}"), "target": e.ward_boundary, "aggregates": [{"column": "registrations", "fn": "sum"}]}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let out = json(&body);
+    assert_eq!(out["summary"]["matched"], 500);
+    assert_eq!(out["summary"]["areas"], 12);
+    e.db.drop_db().await;
+}
+
 fn tool_call(token: &str, body: Value) -> Request<Body> {
     Request::builder()
         .method("POST")

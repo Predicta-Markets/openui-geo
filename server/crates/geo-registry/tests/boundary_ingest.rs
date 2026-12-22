@@ -7,7 +7,10 @@ use common::*;
 use geo_registry::boundary::{self, BoundarySpec, NewBoundary};
 use geo_registry::boundary_fetch::FetchConfig;
 use geo_registry::boundary_ingest::{self, IngestConfig, IngestSpec};
-use geo_registry::boundary_register::{Input, RegisterConfig, register, tiles_key};
+use geo_registry::boundary_register::{
+    Input, Outcome, RegisterConfig, backfill_all, backfill_geometry, register, tiles_key,
+    zones_location,
+};
 use geo_registry::{Dataset, FileStore, Kind, NewDataset, RegistryError, S3FileStore, Source};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectPath;
@@ -806,5 +809,293 @@ async fn failed_commit_leaves_no_geometry_copy_behind() {
         .clone()
         .expect("winner uploaded");
     inner.remove_location(&winner).await.unwrap();
+    db.drop().await;
+}
+
+/// Registers a boundary for real, then makes it look like one registered before the copy existed:
+/// the column is cleared and the copy file removed. Its zones file stays, as it did then.
+async fn register_legacy(db: &TestDb, store: &dyn FileStore, cfg: &RegisterConfig, id: &str) {
+    let work = tempfile::tempdir().unwrap();
+    let b = register(
+        &db.pool,
+        store,
+        cfg,
+        boundary(id, "adm3", "pcode", None, None),
+        Input::File(testdata("nairobi_wards_sample.geoparquet")),
+        work.path(),
+    )
+    .await
+    .unwrap();
+    let old = PathBuf::from(
+        b.spec
+            .geometry_location
+            .expect("registration records a copy"),
+    );
+    sqlx::query("UPDATE boundaries SET geometry_location = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(old).unwrap();
+}
+
+/// The column types and the `code` values of a GeoParquet file, as GDAL's `ogrinfo` reads them.
+fn ogr_codes(path: &Path) -> (String, Vec<String>) {
+    let out = std::process::Command::new("ogrinfo")
+        .arg("-al")
+        .arg(path)
+        .output()
+        .expect("ogrinfo runs");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let codes = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("code (String) = "))
+        .map(str::to_string)
+        .collect();
+    (text, codes)
+}
+
+#[tokio::test]
+async fn a_boundary_registered_before_the_copy_gets_a_joinable_one() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    let legacy = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    assert!(legacy.spec.geometry_location.is_none());
+
+    let report = backfill_all(&db.pool, &store, &cfg).await.unwrap();
+    assert_eq!(report, vec![(id.clone(), Outcome::Filled)]);
+
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    let copy = PathBuf::from(
+        b.spec
+            .geometry_location
+            .clone()
+            .expect("the copy is recorded"),
+    );
+    assert!(copy.is_absolute() && copy.exists(), "{copy:?}");
+    assert_eq!(feature_count(&copy), b.dataset.row_count.unwrap());
+    let (text, mut codes) = ogr_codes(&copy);
+    assert!(
+        text.contains("code: String"),
+        "code must be a string column:\n{text}"
+    );
+    assert!(text.contains("Geometry Column = geometry"), "{text}");
+    let mut expected = boundary::codes_of(&db.pool, &id).await.unwrap();
+    expected.sort();
+    codes.sort();
+    assert_eq!(codes, expected);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_second_backfill_finds_nothing_to_do() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    backfill_all(&db.pool, &store, &cfg).await.unwrap();
+    let before = geometry_files_for(&cfg.geometry_dir, &id);
+    assert_eq!(before.len(), 1);
+
+    assert!(
+        backfill_all(&db.pool, &store, &cfg)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::AlreadyHad
+    );
+    assert_eq!(geometry_files_for(&cfg.geometry_dir, &id), before);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_boundary_without_a_zones_file_is_reported_and_stays_unjoinable() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    store
+        .remove_location(&zones_location(&b.dataset.location).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::NoZones
+    );
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    assert!(b.spec.geometry_location.is_none());
+    assert!(geometry_files_for(&cfg.geometry_dir, &id).is_empty());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_location_that_is_not_pmtiles_has_no_zones_file_to_read() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    sqlx::query(
+        "UPDATE datasets SET location = 's3://openui-geo/not-tiles.geoparquet' WHERE id = $1",
+    )
+    .bind(&id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        backfill_geometry(&db.pool, &store, &cfg, &id).await,
+        Outcome::NoZones
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_zones_file_that_is_not_geoparquet_fails_and_changes_nothing() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    let zones = zones_location(&b.dataset.location).unwrap();
+    let key = zones
+        .strip_prefix("s3://")
+        .unwrap()
+        .split_once('/')
+        .unwrap()
+        .1;
+    let junk = tempfile::tempdir().unwrap();
+    let junk_file = junk.path().join("junk.parquet");
+    std::fs::write(&junk_file, b"not a parquet file").unwrap();
+    store.put(key, &junk_file).await.unwrap();
+
+    let outcome = backfill_geometry(&db.pool, &store, &cfg, &id).await;
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    assert!(b.spec.geometry_location.is_none());
+    assert!(geometry_files_for(&cfg.geometry_dir, &id).is_empty());
+    db.drop().await;
+}
+
+/// Passes reads through, then records a copy for the boundary, as a re-registration would while
+/// the zones file is being read. The backfill must keep that copy and remove its own file.
+struct RecordOnFetch {
+    inner: S3FileStore,
+    pool: sqlx::PgPool,
+    id: String,
+    path: String,
+}
+
+#[async_trait::async_trait]
+impl FileStore for RecordOnFetch {
+    async fn remove(&self, d: &Dataset) -> Result<(), String> {
+        self.inner.remove(d).await
+    }
+    async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
+        self.inner.fetch(location, dest).await?;
+        sqlx::query("UPDATE boundaries SET geometry_location = $2 WHERE id = $1")
+            .bind(&self.id)
+            .bind(&self.path)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+    async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
+        self.inner.remove_location(location).await
+    }
+}
+
+/// Passes reads through, then deletes the boundary, as a delete would while the zones file is
+/// being read.
+struct DeleteOnFetch {
+    inner: S3FileStore,
+    pool: sqlx::PgPool,
+    id: String,
+}
+
+#[async_trait::async_trait]
+impl FileStore for DeleteOnFetch {
+    async fn remove(&self, d: &Dataset) -> Result<(), String> {
+        self.inner.remove(d).await
+    }
+    async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
+        self.inner.fetch(location, dest).await?;
+        geo_registry::remove(&self.pool, self, &self.id, false).await?;
+        Ok(())
+    }
+    async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
+        self.inner.remove_location(location).await
+    }
+}
+
+#[tokio::test]
+async fn a_copy_recorded_during_the_backfill_is_kept_and_the_new_file_removed() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    let racing = RecordOnFetch {
+        inner: S3FileStore::new(s3_settings()).unwrap(),
+        pool: db.pool.clone(),
+        id: id.clone(),
+        path: "/elsewhere/recorded-first.parquet".into(),
+    };
+
+    assert_eq!(
+        backfill_geometry(&db.pool, &racing, &cfg, &id).await,
+        Outcome::AlreadyHad
+    );
+    let b = boundary::get(&db.pool, &id).await.unwrap().unwrap();
+    assert_eq!(
+        b.spec.geometry_location.as_deref(),
+        Some("/elsewhere/recorded-first.parquet")
+    );
+    assert!(
+        geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
+        "the new file must be removed"
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_boundary_deleted_during_the_backfill_leaves_no_file_or_row() {
+    let db = TestDb::new().await;
+    let store = S3FileStore::new(s3_settings()).unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300));
+    let id = format!("bnd_ke_{}_adm3_2022", unique());
+    register_legacy(&db, &store, &cfg, &id).await;
+    let deleting = DeleteOnFetch {
+        inner: S3FileStore::new(s3_settings()).unwrap(),
+        pool: db.pool.clone(),
+        id: id.clone(),
+    };
+
+    assert_eq!(
+        backfill_geometry(&db.pool, &deleting, &cfg, &id).await,
+        Outcome::Gone
+    );
+    assert!(
+        geometry_files_for(&cfg.geometry_dir, &id).is_empty(),
+        "the new file must be removed"
+    );
+    assert!(boundary::get(&db.pool, &id).await.unwrap().is_none());
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM datasets WHERE id = $1")
+        .bind(&id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
     db.drop().await;
 }

@@ -55,6 +55,7 @@ async fn run(command: Command, config: Config) -> Result<(), String> {
             geo_server::telemetry::init();
             geo_server::serve(config).await
         }
+        Command::BackfillBoundaryGeometry => geo_server::backfill::run(config).await,
         Command::Openapi => unreachable!("handled before the config is loaded"),
     }
 }

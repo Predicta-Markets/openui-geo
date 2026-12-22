@@ -27,7 +27,8 @@ use crate::boundary::{self, CodeRow, LIST_LIMIT};
 pub const SCRATCH_SCHEMA: &str = "bnd_scratch";
 /// Scratch tables older than this are dropped on start-up.
 pub const SCRATCH_MAX_AGE_SECS: i64 = 3600;
-const GEOM: &str = "_geom";
+/// The geometry column of the scratch table. The zones file keeps this name, so the backfill reads it.
+pub(crate) const GEOM: &str = "_geom";
 const FID: &str = "_fid";
 
 /// How to run GDAL and reach PostGIS.
@@ -243,7 +244,7 @@ pub const GDAL_ENV: &[(&str, &str)] = &[
 ];
 
 /// Runs GDAL with a timeout. A run that is too slow is killed (`kill_on_drop`) and reported.
-async fn run_ogr(
+pub(crate) async fn run_ogr(
     cfg: &IngestConfig,
     args: Vec<String>,
     password: Option<&str>,
