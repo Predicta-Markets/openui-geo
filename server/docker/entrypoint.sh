@@ -14,6 +14,17 @@ set -euo pipefail
 
 log() { printf 'geo-entrypoint: %s\n' "$*" >&2; }
 
+# Started as root (a platform that mounts a root-owned volume on /var/lib/geo-server, such as Railway
+# with RAILWAY_RUN_UID=0): make the data directories and hand them to the geo user, then run this
+# script again as geo. Nothing else runs as root.
+GEO_DATA_DIR="${GEO_DATA_DIR:-/var/lib/geo-server}"
+if [ "$(id -u)" = 0 ] && id geo >/dev/null 2>&1; then
+  mkdir -p "$GEO_DATA_DIR/scratch" "$GEO_DATA_DIR/derived" "$GEO_DATA_DIR/boundary-geometry"
+  chown -R geo:geo "$GEO_DATA_DIR"
+  log "data directories handed to the geo user; dropping root"
+  exec setpriv --reuid=geo --regid=geo --init-groups -- env HOME="$GEO_DATA_DIR" bash "$0" "$@"
+fi
+
 # The sidecar is reached only from this container. Forced, not defaulted, so an .env cannot widen it.
 export GEO_RASTER_HOST=127.0.0.1
 export GEO_RASTER_PORT=8081
