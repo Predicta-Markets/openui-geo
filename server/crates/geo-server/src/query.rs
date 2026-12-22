@@ -33,6 +33,22 @@ pub struct QueryRequest {
     /// `true` always writes a derived dataset; `false` fails when over the row limit; unset
     /// writes a derived dataset only when the result is over the row limit.
     pub materialize: Option<bool>,
+    /// With `materialize: true`: key the written table to a boundary, so it can be passed to
+    /// `VectorLayer` as its `dataset`. `boundary` is a boundary ID, `join_key` the result column that
+    /// holds the boundary's codes. Every value of that column must be a code of the boundary, or the
+    /// request answers 422 and writes nothing.
+    #[serde(default)]
+    pub geometry_ref: Option<GeometryRef>,
+}
+
+/// A boundary a result table is keyed to.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryRef {
+    /// The boundary ID, for example `bnd_kenya_provinces_2013`.
+    pub boundary: String,
+    /// The result column that holds the boundary's codes. It must be the boundary's code field.
+    pub join_key: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -133,7 +149,7 @@ pub(crate) fn internal(e: geo_registry::RegistryError) -> ApiError {
         (status = 403, description = "A dataset belongs to another host", body = crate::error::ErrorEnvelope),
         (status = 404, description = "No such dataset", body = crate::error::ErrorEnvelope),
         (status = 413, description = "Over the row limit (code row_limit)", body = crate::error::ErrorEnvelope),
-        (status = 422, description = "Dataset location not supported (code dataset_unsupported_location)", body = crate::error::ErrorEnvelope),
+        (status = 422, description = "Dataset location not supported (code dataset_unsupported_location), or a geometry_ref key holds values that are not codes of the boundary (code unknown_boundary_codes)", body = crate::error::ErrorEnvelope),
         (status = 504, description = "Timeout (code query_timeout)", body = crate::error::ErrorEnvelope),
     )
 )]
@@ -304,6 +320,18 @@ async fn run_guarded_inner(
             "Only file datasets can be materialized for now.",
         )));
     }
+    // The boundary a result is keyed to is checked before anything runs.
+    let keyed_to = match &req.geometry_ref {
+        None => None,
+        Some(g) => {
+            if materialize != Some(true) {
+                return Err(api(QueryError::rejected(
+                    "geometry_ref needs materialize: true, because it keys the written table to a boundary.",
+                )));
+            }
+            Some(check_geometry_ref(state, host, g).await?)
+        }
+    };
 
     if postgis > 0 {
         // Every live-source record's owner must still be in its connection's host scope (OUG-47),
@@ -374,9 +402,17 @@ async fn run_guarded_inner(
         });
     }
     if materialize == Some(true) {
-        return materialize_result(state, host, &opts, sets, &validated, &ids)
-            .await
-            .map(QueryOutcome::Derived);
+        return materialize_result(
+            state,
+            host,
+            &opts,
+            sets,
+            &validated,
+            &ids,
+            keyed_to.as_ref(),
+        )
+        .await
+        .map(QueryOutcome::Derived);
     }
     let out = duck::run(&opts, sets.clone(), validated.sql())
         .await
@@ -387,9 +423,93 @@ async fn run_guarded_inner(
     if materialize == Some(false) {
         return Ok(QueryOutcome::OverLimit);
     }
-    materialize_result(state, host, &opts, sets, &validated, &ids)
+    materialize_result(state, host, &opts, sets, &validated, &ids, None)
         .await
         .map(QueryOutcome::Derived)
+}
+
+/// A boundary a result is keyed to, once checked: its ID, its code field and its codes.
+struct KeyedTo {
+    boundary: String,
+    join_key: String,
+    codes: std::collections::HashSet<String>,
+}
+
+/// The boundary must be visible to the host, and `join_key` must be its code field. The same
+/// visibility rule as `readable`: another host's boundary reads as "no such dataset".
+async fn check_geometry_ref(
+    state: &AppState,
+    host: &str,
+    g: &GeometryRef,
+) -> Result<KeyedTo, ApiError> {
+    let b = readable(state, &g.boundary, host).await?;
+    if b.kind != Kind::Boundary {
+        return Err(ApiError::bad_request(format!(
+            "{} is not a boundary.",
+            g.boundary
+        )));
+    }
+    let nb = geo_registry::boundary::get(&state.pool, &b.id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(ApiError::dataset_not_found)?;
+    if nb.spec.code_field != g.join_key {
+        return Err(ApiError::bad_request(format!(
+            "join_key must be the boundary's code field {}, got {:?}.",
+            nb.spec.code_field, g.join_key
+        )));
+    }
+    let codes = geo_registry::boundary::codes_of(&state.pool, &b.id)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .collect();
+    Ok(KeyedTo {
+        boundary: b.id,
+        join_key: g.join_key.clone(),
+        codes,
+    })
+}
+
+/// The first values of `column` in the written file that are not codes of the boundary, and how
+/// many there are. A blank value counts as unmatched.
+async fn unknown_codes(
+    opts: &duck::Options,
+    file: &std::path::Path,
+    column: &str,
+    keyed: &KeyedTo,
+) -> Result<(usize, Vec<String>), QueryError> {
+    let view = format!("ds_key_{}", uuid::Uuid::new_v4().simple());
+    let quoted = format!("\"{}\"", column.replace('"', "\"\""));
+    let sql = geo_query::validate(&format!(
+        "SELECT DISTINCT CAST({quoted} AS VARCHAR) AS k FROM {view}"
+    ))?;
+    // Distinct keys, not rows: a boundary can have more codes than the row limit.
+    let wide = duck::Options {
+        max_rows: 1_000_000,
+        ..opts.clone()
+    };
+    let out = duck::run(
+        &wide,
+        vec![duck::Dataset {
+            id: view,
+            location: file.to_string_lossy().to_string(),
+        }],
+        sql.sql(),
+    )
+    .await?;
+    let mut unknown: Vec<String> = Vec::new();
+    for row in to_json_rows(&out.schema, &out.batches)? {
+        match row.get("k").and_then(|v| v.as_str()) {
+            Some(code) if keyed.codes.contains(code) => {}
+            Some(code) => unknown.push(code.to_string()),
+            None => unknown.push(String::new()),
+        }
+    }
+    unknown.sort();
+    let total = unknown.len();
+    unknown.truncate(20);
+    Ok((total, unknown))
 }
 
 async fn materialize_result(
@@ -399,6 +519,7 @@ async fn materialize_result(
     sets: Vec<duck::Dataset>,
     validated: &geo_query::Validated,
     ids: &BTreeSet<String>,
+    keyed_to: Option<&KeyedTo>,
 ) -> Result<Derived, ApiError> {
     let cfg = &state.config;
     let api = |e: QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
@@ -416,6 +537,56 @@ async fn materialize_result(
         .columns
         .iter()
         .any(|(_, t)| t.to_ascii_uppercase().starts_with("GEOMETRY"));
+    // A table keyed to a boundary: the key must be a column of the result, and every value of it a
+    // code of the boundary. On any refusal the file goes and no dataset row is written.
+    let mut geometry_ref = None;
+    if let Some(k) = keyed_to {
+        let refuse = |e: ApiError| {
+            let _ = std::fs::remove_file(&m.path);
+            e
+        };
+        if has_geometry {
+            return Err(refuse(ApiError::bad_request(
+                "A result with a geometry column is already drawable; geometry_ref keys a table of values.",
+            )));
+        }
+        if !m.columns.iter().any(|(n, _)| *n == k.join_key) {
+            return Err(refuse(ApiError::bad_request(format!(
+                "join_key {:?} is not a column of the result. Select it, for example SELECT {}, ...",
+                k.join_key, k.join_key
+            ))));
+        }
+        let (total, first) = unknown_codes(opts, &m.path, &k.join_key, k)
+            .await
+            .map_err(|e| refuse(api(e)))?;
+        if total > 0 {
+            let shown = first
+                .iter()
+                .map(|c| {
+                    if c.is_empty() {
+                        "(blank)".to_string()
+                    } else {
+                        c.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(refuse(
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "unknown_boundary_codes",
+                    format!(
+                        "{total} value(s) of {} are not codes of {}; first {}: {shown}. Match the column to the boundary first, or fix the values.",
+                        k.join_key,
+                        k.boundary,
+                        first.len()
+                    ),
+                )
+                .with_detail(json!({"unmatched": total, "first": first})),
+            ));
+        }
+        geometry_ref = Some(json!({"boundary": k.boundary, "join_key": k.join_key}));
+    }
     let expires_at = rfc3339_in_days(cfg.query_derived_ttl_days);
     let new = NewDataset {
         id: id.clone(),
@@ -427,7 +598,7 @@ async fn materialize_result(
         source: Source::Duckdb,
         name: "Query result".into(),
         location: m.path.to_string_lossy().to_string(),
-        geometry_ref: None,
+        geometry_ref,
         tiles_path: None,
         crs_source: None,
         schema: json!({ "columns": m.columns.iter().map(|(n, t)| json!({"name": n, "type": t.to_ascii_lowercase()})).collect::<Vec<_>>() }),
@@ -443,7 +614,7 @@ async fn materialize_result(
     };
     if let Err(e) = geo_registry::insert(&state.pool, &new).await {
         let _ = std::fs::remove_file(&m.path);
-        return Err(internal(e));
+        return Err(crate::boundaries::api_error(e));
     }
     Ok(Derived {
         dataset_id: id,

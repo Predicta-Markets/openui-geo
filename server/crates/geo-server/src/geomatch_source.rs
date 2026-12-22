@@ -89,6 +89,7 @@ impl ColumnSource for GuardedColumnSource<'_> {
             datasets: Vec::new(),
             format: Some("json".into()),
             materialize: Some(false),
+            geometry_ref: None,
         };
         match run_guarded(self.state, host, &req, limit).await? {
             QueryOutcome::Rows(out) => {
