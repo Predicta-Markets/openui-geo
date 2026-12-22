@@ -20,19 +20,19 @@ and [projections](projection-contract.md).
 
 ## Step 1: Run geo-server
 
-Run the published image, `ghcr.io/predicta-markets/geo-server:0.4.0` (a public image on GitHub's container registry, so no login is needed;
+Run the published image, `ghcr.io/predicta-markets/geo-server:0.4.4` (a public image on GitHub's container registry, so no login is needed;
 the tag is the release version). The image sets the bind address and the DuckDB spatial extension. `GEO_SERVER_TOKEN` takes one entry per host, `host=token`, and `GEO_TILE_SIGNING_SECRET`
 signs tile URLs, so use a random value of your own:
 
 ```sh
-docker pull ghcr.io/predicta-markets/geo-server:0.4.0
+docker pull ghcr.io/predicta-markets/geo-server:0.4.4
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
   -e GEO_PUBLIC_URL=http://127.0.0.1:8080 \
-  ghcr.io/predicta-markets/geo-server:0.4.0
+  ghcr.io/predicta-markets/geo-server:0.4.4
 ```
 
 To build the image from a checkout instead, run `docker build -f server/Dockerfile -t geo-server .` from the repository root
