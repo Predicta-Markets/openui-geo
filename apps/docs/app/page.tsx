@@ -12,7 +12,7 @@ export default function Home() {
         <p className="text-lg text-fd-muted-foreground">{appDescription}</p>
         <div className="flex flex-wrap gap-3">
           <Link href="/docs/integration/" className="rounded-md bg-fd-primary px-4 py-2 text-fd-primary-foreground">
-            Integrate in five steps
+            Get started
           </Link>
           <Link href="/docs/" className="rounded-md border px-4 py-2">
             Read the docs
