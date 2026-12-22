@@ -37,9 +37,9 @@ fn role_name() -> String {
     )
 }
 
-/// A router whose only configured connection is `levdex_ro`, logging in as `url`.
-async fn app_for(db: &TestDb, url: &str) -> geo_server::app::Router {
-    let connections = j!({ "levdex_ro": { "url": url, "max_age": 30 } }).to_string();
+/// A router with the given `GEO_PG_CONNECTIONS` value.
+async fn app_with(db: &TestDb, connections: Value) -> geo_server::app::Router {
+    let connections = connections.to_string();
     let config: Config = common::config_with(&[
         ("GEO_PG_CONNECTIONS", &connections),
         ("GEO_PUBLIC_URL", "http://geo.test"),
@@ -49,6 +49,20 @@ async fn app_for(db: &TestDb, url: &str) -> geo_server::app::Router {
         db.pool.clone(),
         std::sync::Arc::new(geo_registry::LoggingFileStore),
     )
+}
+
+/// A router whose only configured connection is `levdex_ro`, logging in as `url`, open to every host.
+async fn app_for(db: &TestDb, url: &str) -> geo_server::app::Router {
+    app_scoped(db, url, None).await
+}
+
+/// Like `app_for`, with the connection's `hosts` scope (OUG-47) when given.
+async fn app_scoped(db: &TestDb, url: &str, hosts: Option<Value>) -> geo_server::app::Router {
+    let mut conn = j!({ "url": url, "max_age": 30 });
+    if let Some(h) = hosts {
+        conn["hosts"] = h;
+    }
+    app_with(db, j!({ "levdex_ro": conn })).await
 }
 
 /// A non-superuser LOGIN role with the given privileges on `public.live_wards` only.
@@ -99,7 +113,16 @@ fn post(body: &Value, token: &str) -> Request<Body> {
 }
 
 async fn register(app: &geo_server::app::Router, body: Value) -> (StatusCode, Value) {
-    let (res, bytes) = send(app, post(&body, "tok-levdex")).await;
+    register_as(app, "tok-levdex", body).await
+}
+
+/// Register with the bearer token of a given host.
+async fn register_as(
+    app: &geo_server::app::Router,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let (res, bytes) = send(app, post(&body, token)).await;
     let v = if bytes.is_empty() {
         Value::Null
     } else {
@@ -286,6 +309,107 @@ async fn dblink_installed_is_refused() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"]["message"].as_str().unwrap().contains("dblink"));
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_scoped_connection_refuses_other_hosts_like_an_unknown_name() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let app = app_scoped(&db, &role_url(&db.url, &role, &pw), Some(j!(["levdex"]))).await;
+
+    let (status, v) = register(
+        &app,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "the allowed host registers: {v}"
+    );
+
+    // Host levdex asks for a name that does not exist; host other asks for levdex_ro, which is
+    // scoped to levdex. The answers must match exactly once the name is replaced.
+    let (s_unknown, v_unknown) = register_as(
+        &app,
+        "tok-levdex",
+        j!({"source": "postgis", "connection": "nope_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    let (s_scoped, v_scoped) = register_as(
+        &app,
+        "tok-other",
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(s_unknown, StatusCode::BAD_REQUEST, "{v_unknown}");
+    assert_eq!(s_scoped, StatusCode::BAD_REQUEST, "{v_scoped}");
+    assert_eq!(
+        v_unknown.to_string().replace("nope_ro", "NAME"),
+        v_scoped.to_string().replace("levdex_ro", "NAME"),
+    );
+    assert_eq!(
+        v_scoped["error"]["message"],
+        "Connection \"levdex_ro\" is not configured on this server."
+    );
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_refused_request_never_reaches_the_scoped_role() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let app = app_scoped(&db, &role_url(&db.url, &role, &pw), Some(j!(["levdex"]))).await;
+
+    // A fresh app: the refused host must get no connection to the role's database at all.
+    let refused_body =
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"});
+    let (status, _) = register_as(&app, "tok-other", refused_body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let opened = role_sessions(&db, &role).await;
+    assert_eq!(opened, 0, "a refused request opened a connection");
+
+    // Control: the allowed host does open one, so the count above would have seen it.
+    let (status, v) = register(
+        &app,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    assert!(role_sessions(&db, &role).await > 0);
+    db.drop_db().await;
+}
+
+async fn role_sessions(db: &TestDb, role: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE usename::text = $1")
+        .bind(role)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_unscoped_connection_serves_every_host() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let app = app_with(
+        &db,
+        j!({ "shared_ro": { "url": role_url(&db.url, &role, &pw) } }),
+    )
+    .await;
+    for token in ["tok-levdex", "tok-other"] {
+        let (status, v) = register_as(
+            &app,
+            token,
+            j!({"source": "postgis", "connection": "shared_ro", "table": "public.live_wards"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{token}: {v}");
+    }
     db.drop_db().await;
 }
 
@@ -540,6 +664,226 @@ async fn function_tiles_are_served_and_not_queried() {
             .unwrap()
             .contains("served as tiles, not queried"),
         "{v}"
+    );
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn connection_hosts_scope_registration() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let body = j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"});
+
+    // Listed for levdex only: levdex registers, other gets the same answer as an unknown connection.
+    let scoped = app_scoped(&db, &url, Some(j!(["levdex"]))).await;
+    let (status, d) = register_as(&scoped, "tok-levdex", body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let (status, refused) = register_as(&scoped, "tok-other", body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // Same wording as a connection that does not exist; only the name the caller sent differs.
+    assert_eq!(
+        refused["error"]["message"],
+        "Connection \"levdex_ro\" is not configured on this server."
+    );
+    assert_eq!(refused["error"]["code"], "bad_request");
+    assert!(!refused.to_string().contains("postgres://"), "{refused}");
+
+    // No list: every host may register on the connection.
+    let open = app_for(&db, &url).await;
+    let (status, d) = register_as(&open, "tok-other", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    assert_eq!(d["owner_host"], "other");
+    db.drop_db().await;
+}
+
+/// A guarded query as `token`, returning the status and the raw body.
+async fn query_as(app: &geo_server::app::Router, token: &str, sql: &str) -> (StatusCode, Vec<u8>) {
+    let (res, bytes) = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/query")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(j!({"sql": sql, "format": "json"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    (res.status(), bytes)
+}
+
+#[tokio::test]
+async fn a_tightened_scope_stops_earlier_registrations_at_use() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let open = app_for(&db, &url).await;
+    let (status, d) = register(
+        &open,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+
+    let (res, _) = send(
+        &open,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "before the scope is tightened"
+    );
+
+    // The operator now lists only `other`. levdex's dataset, registered earlier, is refused on
+    // every path: tilejson, tile and query.
+    let narrowed = app_scoped(&db, &url, Some(j!(["other"]))).await;
+    let (res, bytes) = send(
+        &narrowed,
+        common::get_with_token(&format!("/v1/tiles/{id}.json"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "tilejson");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (res, bytes) = send(
+        &narrowed,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "tile");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (status, bytes) = query_as(
+        &narrowed,
+        "tok-levdex",
+        &format!("SELECT ward_name FROM {id}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "query");
+    common::assert_error_shape(&bytes, "unavailable");
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_granted_dataset_stays_servable_on_a_connection_scoped_to_its_owner() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    let url = role_url(&db.url, &role, &pw);
+    let scoped = app_scoped(&db, &url, Some(j!(["levdex"]))).await;
+    let (status, d) = register(
+        &scoped,
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_str().unwrap().to_string();
+    // Shared with `other`: the owner (levdex) is in scope, so the grant keeps working.
+    exec(
+        &db.pool,
+        &format!("INSERT INTO dataset_grants (dataset_id, host) VALUES ('{id}', 'other')"),
+    )
+    .await;
+
+    let (res, _) = send(
+        &scoped,
+        common::get_with_token(&format!("/v1/tiles/{id}/{TILE}"), "tok-other"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK, "granted tiles");
+    let (res, _) = send(
+        &scoped,
+        common::get_with_token(&format!("/v1/tiles/{id}.json"), "tok-other"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK, "granted tilejson");
+    let (status, bytes) = query_as(
+        &scoped,
+        "tok-other",
+        &format!("SELECT ward_name FROM {id} ORDER BY id"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(json(&bytes)["row_count"], 3);
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_mixed_owner_query_is_refused_when_one_owner_is_out_of_scope() {
+    let db = TestDb::new().await;
+    wards_table(&db).await;
+    let (role, pw) = login_role(&db, "SELECT").await;
+    // A second table, so the two datasets are two FROM items in one query.
+    exec(
+        &db.pool,
+        "CREATE TABLE public.live_wards_b AS SELECT * FROM public.live_wards",
+    )
+    .await;
+    exec(
+        &db.pool,
+        &format!("GRANT SELECT ON public.live_wards_b TO {role}"),
+    )
+    .await;
+    let url = role_url(&db.url, &role, &pw);
+    let open = app_for(&db, &url).await;
+    let (status, d) = register_as(
+        &open,
+        "tok-levdex",
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let levdex_id = d["id"].as_str().unwrap().to_string();
+    let (status, d) = register_as(
+        &open,
+        "tok-other",
+        j!({"source": "postgis", "connection": "levdex_ro", "table": "public.live_wards_b"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let other_id = d["id"].as_str().unwrap().to_string();
+    exec(
+        &db.pool,
+        &format!("INSERT INTO dataset_grants (dataset_id, host) VALUES ('{levdex_id}', 'other')"),
+    )
+    .await;
+    let mixed = format!("SELECT count(*) AS n FROM {levdex_id}, {other_id}");
+
+    // With the connection open, the mixed query runs.
+    let (status, bytes) = query_as(&open, "tok-other", &mixed).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    // Scope the connection to `other`: the mixed query is refused as a whole, while a query over
+    // `other`'s own dataset still answers.
+    let scoped = app_scoped(&db, &url, Some(j!(["other"]))).await;
+    let (status, bytes) = query_as(&scoped, "tok-other", &mixed).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "mixed");
+    common::assert_error_shape(&bytes, "unavailable");
+    let (status, bytes) = query_as(
+        &scoped,
+        "tok-other",
+        &format!("SELECT ward_name FROM {other_id}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
     );
     db.drop_db().await;
 }

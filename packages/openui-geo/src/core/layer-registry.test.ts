@@ -68,6 +68,27 @@ describe("LayerRegistry version and meta", () => {
   });
 });
 
+describe("LayerRegistry stack place across re-registration", () => {
+  it("keeps a layer's place when it is unregistered and registered again in one task", () => {
+    const r = new LayerRegistry();
+    const off = r.register({ id: "a", kind: "maplibre", create: () => null });
+    r.register({ id: "b", kind: "maplibre", create: () => null });
+    off();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    expect(r.stack().map((s) => s.id)).toEqual(["a", "b"]);
+  });
+
+  it("puts a layer added again in a later task on top", async () => {
+    const r = new LayerRegistry();
+    const off = r.register({ id: "a", kind: "maplibre", create: () => null });
+    r.register({ id: "b", kind: "maplibre", create: () => null });
+    off();
+    await Promise.resolve();
+    r.register({ id: "a", kind: "maplibre", create: () => null });
+    expect(r.stack().map((s) => s.id)).toEqual(["b", "a"]);
+  });
+});
+
 describe("LayerRegistry shared props and overrides", () => {
   it("reports the effective state: schema props, overridden by the user", () => {
     const r = new LayerRegistry();

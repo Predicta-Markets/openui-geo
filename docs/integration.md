@@ -18,26 +18,25 @@ and [projections](projection-contract.md).
 - An OpenAI-compatible model endpoint for step 4. vLLM is what production uses; any compatible
   endpoint works.
 
-> **Pending:** the commands below build the image from this repository. The npm package is published as
-> `@levdex/openui-geo`. Replace the image build with the published image name once the release card
-> confirms it.
-
 ## Step 1: Run geo-server
 
-Build the image from the repository root and run it. The image sets the bind address and the DuckDB
-spatial extension. `GEO_SERVER_TOKEN` takes one entry per host, `host=token`, and `GEO_TILE_SIGNING_SECRET`
+Run the published image, `ghcr.io/predicta-markets/geo-server:0.4.0` (a public image on GitHub's container registry, so no login is needed;
+the tag is the release version). The image sets the bind address and the DuckDB spatial extension. `GEO_SERVER_TOKEN` takes one entry per host, `host=token`, and `GEO_TILE_SIGNING_SECRET`
 signs tile URLs, so use a random value of your own:
 
 ```sh
-docker build -f server/Dockerfile -t geo-server .
+docker pull ghcr.io/predicta-markets/geo-server:0.4.0
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
   -e GEO_PUBLIC_URL=http://127.0.0.1:8080 \
-  geo-server
+  ghcr.io/predicta-markets/geo-server:0.4.0
 ```
+
+To build the image from a checkout instead, run `docker build -f server/Dockerfile -t geo-server .` from the repository root
+and use `geo-server` as the image name.
 
 From source, the same settings are environment variables, and `GEO_DUCKDB_EXTENSION_DIR` must point at a
 folder with the DuckDB spatial extension:
@@ -284,6 +283,23 @@ answer that breaks it through `onError` instead of drawing it wrongly.
 Run the loop from step 4 on your backend, because it holds the model endpoint and the token. Send the
 returned text to the browser, and render it there with `MapAnswer`. The browser then loads tiles and rows
 from geo-server with the token that `GeoProvider` holds.
+
+## Levdex as host
+
+Levdex, the first host, keeps the geo-server token on its API and never in the browser. Its API serves
+geo-server at `/geo/{path}` and checks each request against the signed-in user's study before it forwards
+it. The browser's `GeoProvider` calls that proxy with the session cookie and a study header, and no
+`Authorization` header.
+
+- **Token.** The host's token lives in the API's environment (`LEVDEX_GEO_TOKEN`, matching the `host=token`
+  entry in `GEO_SERVER_TOKEN`). The browser never sees it.
+- **Tile URLs.** Set `GEO_PUBLIC_URL` to the proxy's public address (in Levdex's compose file,
+  `http://localhost:8000/geo`), so TileJSON points tile requests back through the proxy. Signed tile URLs
+  (`exp`, `host`, `sig`) are passed through without a token, as the signature checks them.
+- **Package.** Levdex installs `@levdex/openui-geo` (0.3.0 at the time of writing) and imports
+  `@levdex/openui-geo/core` for `GeoProvider` and `@levdex/openui-geo/openui` for `geoComponents`.
+- **Prompt and tools.** The API fetches `/v1/llm/prompt` and `/v1/llm/tools` from geo-server and wraps each
+  tool with a `geo_` prefix, so a geo tool can't clash with a host tool of the same name.
 
 ## Troubleshooting
 

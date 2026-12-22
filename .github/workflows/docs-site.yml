@@ -1,0 +1,69 @@
+name: docs-site
+
+# The documentation site (apps/docs, built with Fumadocs) is a static export of the Markdown in docs/ and
+# README.md. Pull requests build it to catch broken pages; a push to main deploys it to GitHub Pages at
+# https://openuigeo.levdex.io/ (the custom domain set in Settings > Pages).
+#
+# One-time setup by a repository admin: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# See docs/docs-site.md.
+
+on:
+  pull_request:
+    paths:
+      - "apps/docs/**"
+      - "docs/**"
+      - "README.md"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/docs-site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/docs/**"
+      - "docs/**"
+      - "README.md"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/docs-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build site
+        env:
+          # The site is served from the custom domain openuigeo.levdex.io (Settings > Pages), so it lives at the root.
+          # On the default https://<owner>.github.io/<repo>/ address, set this to /<repo> instead.
+          DOCS_BASE_PATH: ""
+        run: pnpm -C apps/docs run build:site
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: apps/docs/out
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

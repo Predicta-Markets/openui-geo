@@ -90,10 +90,17 @@ impl Provider {
 fn pool_for(state: &AppState, d: &Dataset) -> Result<PgPool, ApiError> {
     match d.connection.as_deref() {
         None => Ok(state.pool.clone()),
-        Some(name) => state.pg.get(name).cloned().ok_or_else(|| {
-            tracing::error!(id = %d.id, connection = %name, "live source connection is not configured");
-            ApiError::unavailable()
-        }),
+        Some(name) => {
+            // The dataset's owner must still be in the connection's host scope (OUG-47).
+            if !state.config.connection_serves(name, &d.owner_host) {
+                tracing::error!(id = %d.id, connection = %name, "live source connection does not serve the dataset's host");
+                return Err(ApiError::unavailable());
+            }
+            state.pg.get(name).cloned().ok_or_else(|| {
+                tracing::error!(id = %d.id, connection = %name, "live source connection is not configured");
+                ApiError::unavailable()
+            })
+        }
     }
 }
 

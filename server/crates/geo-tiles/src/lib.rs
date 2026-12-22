@@ -385,6 +385,43 @@ mod tests {
         assert!(!msg.contains("10.0.0.1") && !msg.contains("http"), "{msg}");
     }
 
+    /// The resolver every connection of a remote tile source goes through. A name that resolves to
+    /// a non-public address is refused unless it is on the private-source list; when it is listed,
+    /// the connection gets exactly the addresses `resolve_checked` returns. Uses `localhost` and IP
+    /// literals only, so the test makes no external lookup.
+    #[tokio::test]
+    async fn checked_resolver_refuses_private_names_and_pins_allowed_ones() {
+        use reqwest::dns::{Name, Resolve};
+        use std::net::IpAddr;
+
+        let refused = CheckedResolver {
+            allow: geo_net::PrivateSources::default(),
+        };
+        let localhost: Name = "localhost".parse().unwrap();
+        assert!(refused.resolve(localhost).await.is_err());
+        let literal: Name = "127.0.0.1".parse().unwrap();
+        assert!(refused.resolve(literal).await.is_err());
+
+        let allow = geo_net::PrivateSources::parse(["localhost"]).unwrap();
+        let allowed = CheckedResolver {
+            allow: allow.clone(),
+        };
+        let localhost: Name = "localhost".parse().unwrap();
+        let mut got: Vec<IpAddr> = allowed
+            .resolve(localhost)
+            .await
+            .unwrap()
+            .map(|sa| sa.ip())
+            .collect();
+        let mut checked = geo_net::resolve_checked("localhost", None, &allow)
+            .await
+            .unwrap();
+        got.sort();
+        checked.sort();
+        assert!(!got.is_empty());
+        assert_eq!(got, checked);
+    }
+
     #[tokio::test]
     async fn disallowed_locations_are_refused() {
         let none = SourceSettings::default();
