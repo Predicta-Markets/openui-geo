@@ -490,7 +490,7 @@ Request body:
 | 403 | A dataset belongs to another host. | [ErrorEnvelope](#errorenvelope) |
 | 404 | No such dataset. | [ErrorEnvelope](#errorenvelope) |
 | 413 | Over the row limit (code row_limit). | [ErrorEnvelope](#errorenvelope) |
-| 422 | Dataset location not supported (code dataset_unsupported_location). | [ErrorEnvelope](#errorenvelope) |
+| 422 | Dataset location not supported (code dataset_unsupported_location), or a geometry_ref key holds values that are not codes of the boundary (code unknown_boundary_codes). | [ErrorEnvelope](#errorenvelope) |
 | 504 | Timeout (code query_timeout). | [ErrorEnvelope](#errorenvelope) |
 
 ### POST /v1/raster/{id}/stats
@@ -687,6 +687,15 @@ The registered crosswalk.
 | --- | --- | --- | --- |
 | `error` | [ErrorBody](#errorbody) | yes |  |
 
+### GeometryRef
+
+A boundary a result table is keyed to.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `boundary` | string | yes | The boundary ID, for example `bnd_kenya_provinces_2013`. |
+| `join_key` | string | yes | The result column that holds the boundary's codes. It must be the boundary's code field. |
+
 ### HealthResponse
 
 | Property | Type | Required | Notes |
@@ -776,6 +785,7 @@ A join: its header counts, the target, and every row.
 | --- | --- | --- | --- |
 | `datasets` | array of string | no | Extra dataset IDs to check access for (IDs in the SQL are always checked). |
 | `format` | string or null | no | `arrow` (default, Arrow IPC stream) or `json`. |
+| `geometry_ref` | null or [GeometryRef](#geometryref) | no |  |
 | `materialize` | boolean or null | no | `true` always writes a derived dataset; `false` fails when over the row limit; unset writes a derived dataset only when the result is over the row limit. |
 | `sql` | string | yes | One SELECT. Datasets are tables named by ID, for example `FROM ds_wards_2022`. |
 

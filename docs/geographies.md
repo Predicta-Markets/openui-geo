@@ -57,6 +57,14 @@ host's data into codes:
   The table can be passed straight to `VectorLayer` as its `dataset`, with the count column as `colorBy`: the
   areas of the boundary are drawn and coloured by the counts, with no tiles of the table itself.
 
+- **Keying a table that already has codes.** When a file dataset has a column of the boundary's own codes, ask
+  `POST /v1/query` to write the result with `materialize: true` and
+  `geometry_ref: {"boundary": "bnd_ke_adm1_2013", "join_key": "code"}`. `join_key` is the boundary's code field and
+  must be a column of the result. Every value of it has to be a code of the boundary: if not, the answer is `422`
+  `unknown_boundary_codes` with the first unmatched values, and nothing is written. The result is a table dataset
+  keyed to the boundary, like a spatial join's, so it goes to `VectorLayer` as its `dataset`, with a value column as
+  `colorBy`. It expires after `GEO_QUERY_DERIVED_TTL_DAYS`.
+
 A model reaches the same routes through the tools in [LLM surface](llm-surface.md#tools). Its `spatial_join` tool
 is the same join as `POST /v1/geographies/spatial-join`.
 

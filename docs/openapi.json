@@ -1773,7 +1773,7 @@
             }
           },
           "422": {
-            "description": "Dataset location not supported (code dataset_unsupported_location)",
+            "description": "Dataset location not supported (code dataset_unsupported_location), or a geometry_ref key holds values that are not codes of the boundary (code unknown_boundary_codes)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2604,6 +2604,25 @@
           }
         }
       },
+      "GeometryRef": {
+        "type": "object",
+        "description": "A boundary a result table is keyed to.",
+        "required": [
+          "boundary",
+          "join_key"
+        ],
+        "properties": {
+          "boundary": {
+            "type": "string",
+            "description": "The boundary ID, for example `bnd_kenya_provinces_2013`."
+          },
+          "join_key": {
+            "type": "string",
+            "description": "The result column that holds the boundary's codes. It must be the boundary's code field."
+          }
+        },
+        "additionalProperties": false
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -2880,6 +2899,17 @@
               "null"
             ],
             "description": "`arrow` (default, Arrow IPC stream) or `json`."
+          },
+          "geometry_ref": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GeometryRef",
+                "description": "With `materialize: true`: key the written table to a boundary, so it can be passed to\n`VectorLayer` as its `dataset`. `boundary` is a boundary ID, `join_key` the result column that\nholds the boundary's codes. Every value of that column must be a code of the boundary, or the\nrequest answers 422 and writes nothing."
+              }
+            ]
           },
           "materialize": {
             "type": [

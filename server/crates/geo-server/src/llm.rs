@@ -268,6 +268,7 @@ async fn run_sql(state: &AppState, host: &str, a: SqlArgs) -> Result<Value, ApiE
         datasets: Vec::new(),
         format: None,
         materialize: None,
+        geometry_ref: None,
     };
     let result = match run_guarded(state, host, &req, max).await? {
         QueryOutcome::Rows(out) => {
