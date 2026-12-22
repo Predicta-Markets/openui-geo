@@ -40,7 +40,8 @@ Pre-release. Work is planned in Arya project OUG; see [docs/implementation-plan.
 
 ## Docs
 
-- Host guides: [integration](docs/integration.md) (five steps), [storage](docs/storage.md),
+- Host guides: [integration](docs/integration.md) (five steps), [use with OpenUI](docs/use-with-openui.md),
+  [use in your app](docs/use-in-your-app.md), [use with agents](docs/use-with-agents.md), [storage](docs/storage.md),
   [geographies](docs/geographies.md), [projection contract](docs/projection-contract.md)
 - Reference: [components](docs/components.md) (generated from the contract), [API](docs/api.md)
   (generated from the OpenAPI document), [LLM surface](docs/llm-surface.md), [tiles](docs/tiles.md),
