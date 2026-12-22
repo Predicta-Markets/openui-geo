@@ -558,7 +558,7 @@ describe("GeoMap shared layer props", () => {
       expect(requests.length).toBe(fetched);
       expect(map.specs.get("change-fill")?.filter).toEqual(PERIOD_FILTER);
       expect(map.specs.get("change-line")?.filter).toEqual(PERIOD_FILTER);
-      expect(map.specs.get("change-highlight")?.filter).toEqual(["all", PERIOD_FILTER, ["==", 1, 0]]);
+      expect(map.specs.get("change-highlight")?.filter).toEqual(["all", PERIOD_FILTER, ["==", ["literal", 1], 0]]);
     });
 
     it("keeps the model's own filter and requires both conditions", async () => {
