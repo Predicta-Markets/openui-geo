@@ -166,9 +166,10 @@ async fn source_for(state: &AppState, d: &Dataset) -> Result<Provider, ApiError>
             let info = postgis::describe(&pool, &t).await.map_err(fail)?;
             Ok(Provider::Postgis(t, info, pool))
         }
-        // A table that keeps drawing tiles beside its GeoParquet. Today only statistics results
-        // (`raster::stats`) set `tiles_path` on a table; any other table with tiles is served too.
-        Source::Duckdb if d.kind == Kind::Table => match d.tiles_path.as_deref() {
+        // A dataset that keeps drawing tiles beside its GeoParquet: a managed vector or points upload
+        // (the PMTiles made at registration) or a statistics result (`raster::stats`). Any DuckDB
+        // dataset with a `tiles_path` is served; one without answers 404.
+        Source::Duckdb => match d.tiles_path.as_deref() {
             Some(tiles) => state
                 .tiles
                 .get(&d.id, tiles, &settings(state))

@@ -49,6 +49,11 @@ async fn setup() -> (TestDb, geo_server::app::Router) {
     let mut csv = wards("ds_csv", "levdex");
     csv.source = Source::Duckdb;
     geo_registry::insert(&db.pool, &csv).await.unwrap();
+    // A managed upload: a DuckDB dataset of kind vector whose PMTiles were made at registration.
+    let mut upload = wards("ds_upload", "levdex");
+    upload.source = Source::Duckdb;
+    upload.tiles_path = Some(format!("{}wards_sample.pmtiles", testdata()));
+    geo_registry::insert(&db.pool, &upload).await.unwrap();
     let cfg = config_with(&[
         ("GEO_ALLOWED_SOURCE_PREFIXES", &testdata()),
         ("GEO_PUBLIC_URL", "http://geo.test"),
@@ -178,6 +183,30 @@ async fn permissions_and_unknown_datasets() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let (res, _) = send(&app, get(TILE)).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_managed_vector_upload_is_served_from_its_registration_tiles() {
+    let (db, app) = setup().await;
+    let (res, body) = send(
+        &app,
+        get_with_token("/v1/tiles/ds_upload.json", "tok-levdex"),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let (res, _) = send(
+        &app,
+        get_with_token("/v1/tiles/ds_upload/8/154/128", "tok-levdex"),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-encoding"], "gzip");
     db.drop_db().await;
 }
 
