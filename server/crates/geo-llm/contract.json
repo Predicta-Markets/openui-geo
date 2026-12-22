@@ -547,6 +547,16 @@
                       "pattern": "^[a-z_][a-z0-9_]{0,62}$",
                       "type": "string"
                     },
+                    "levels": {
+                      "description": "Boundary IDs, coarse to fine (2 to 4), each the parent of the next. Zoom switches the level, and the labels and legend title follow it. dataset is the data at the finest level. Coarser levels show rolled-up counts: sums, not estimates.",
+                      "items": {
+                        "pattern": "^bnd_[a-z0-9_]{1,96}$",
+                        "type": "string"
+                      },
+                      "maxItems": 4,
+                      "minItems": 2,
+                      "type": "array"
+                    },
                     "maxZoom": {
                       "anyOf": [
                         {
@@ -2593,6 +2603,16 @@
             "description": "Column shown on each area in the hover tooltip",
             "pattern": "^[a-z_][a-z0-9_]{0,62}$",
             "type": "string"
+          },
+          "levels": {
+            "description": "Boundary IDs, coarse to fine (2 to 4), each the parent of the next. Zoom switches the level, and the labels and legend title follow it. dataset is the data at the finest level. Coarser levels show rolled-up counts: sums, not estimates.",
+            "items": {
+              "pattern": "^bnd_[a-z0-9_]{1,96}$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
           },
           "maxZoom": {
             "anyOf": [
