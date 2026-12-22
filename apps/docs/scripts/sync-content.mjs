@@ -20,9 +20,13 @@ const repoUrl = 'https://github.com/Predicta-Markets/openui-geo/blob/main';
 
 // Page order and sections. Every Markdown file in docs/ must be listed, so a new doc is a conscious choice.
 const nav = [
-  '---Get started---',
+  '---Start---',
   'index',
   'integration',
+  '---Guides---',
+  'use-with-openui',
+  'use-in-your-app',
+  'use-with-agents',
   '---Reference---',
   'components',
   'api',
@@ -33,8 +37,8 @@ const nav = [
   'tiles',
   'security',
   'versioning',
-  'docs-site',
   '---Project---',
+  'docs-site',
   'decisions',
   'design',
   'implementation-plan',
