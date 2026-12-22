@@ -309,15 +309,16 @@ jobs:
 
   docker:
     # One image for geo-server and the raster sidecar (server/Dockerfile). Runs on a GitHub-hosted runner
-    # like every other job (x64, Docker). amd64 builds natively on every pull request.
-    # arm64 is built under QEMU, which is slow for a Rust release build, so it runs only on pushes to main.
+    # like every other job. Both architectures build natively on every pull request and push: amd64 on
+    # ubuntu-latest, arm64 on the GitHub-hosted arm runner. QEMU is not used: it took over an hour for the
+    # Rust release build.
     # The build only loads the image: nothing is pushed. A 429 from Docker Hub or ghcr is a retry, not a code
     # failure.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ github.event_name == 'push' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
-    runs-on: ubuntu-latest
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     env:
       IMAGE: geo-server:ci-${{ matrix.arch }}
     steps:
@@ -342,11 +343,6 @@ jobs:
       # Other jobs share this runner's Docker, so nothing here prunes it: the job removes only its own image.
       - run: df -h /
         if: steps.paths.outputs.run == 'true'
-      - name: QEMU (arm64 only)
-        if: steps.paths.outputs.run == 'true' && matrix.arch == 'arm64'
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@v3
         if: steps.paths.outputs.run == 'true'
       - name: Build (gha cache, loads the image, does not push)

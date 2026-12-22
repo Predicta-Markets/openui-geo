@@ -125,8 +125,8 @@ tile, a `/v1/query` over the GeoParquet (DuckDB with the spatial extension), the
 ## Image size, licences and scans
 
 The CI `docker` job (`.github/workflows/ci.yml`) runs on a GitHub-hosted runner like the other jobs
-(x64). amd64 builds natively on every pull request and push. arm64 is built under QEMU, so
-it runs only on pushes to main. Pull requests read the BuildKit cache and only main writes it. For each
+(x64 for amd64, the GitHub-hosted arm runner for arm64). Both architectures build natively on every
+pull request and push. Pull requests read the BuildKit cache and only main writes it. For each
 architecture it:
 
 - **Size budget.** Fails when the image is over `server/docker/size-budget-bytes` (4,500,000,000 bytes).
