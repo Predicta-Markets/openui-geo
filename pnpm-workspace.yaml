@@ -6,3 +6,9 @@ packages:
 onlyBuiltDependencies:
   - '@openuidev/lang-core'
   - esbuild
+# apps/docs uses React 19 types while the packages use React 18. react-lang's declarations import "react"
+# without declaring @types/react, so without this pnpm resolves them to whichever version it hoists.
+packageExtensions:
+  "@openuidev/react-lang":
+    peerDependencies:
+      "@types/react": "*"
