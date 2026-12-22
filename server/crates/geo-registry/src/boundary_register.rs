@@ -68,13 +68,15 @@ pub fn known_extension(name: &str) -> &'static str {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    const KNOWN: [&str; 6] = [
+    const KNOWN: [&str; 8] = [
         ".geojson",
         ".json",
         ".geoparquet",
         ".parquet",
         ".gpkg",
         ".fgb",
+        ".zip",
+        ".kml",
     ];
     KNOWN
         .into_iter()

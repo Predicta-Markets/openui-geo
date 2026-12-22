@@ -58,8 +58,9 @@ pub struct Ingested {
     pub codes: Vec<CodeRow>,
     pub feature_count: i64,
     pub repaired_count: i32,
-    /// `EPSG:4326`, or `None` when the file declares no CRS (WGS 84 is assumed, as for GeoJSON and
-    /// GeoParquet files without a CRS).
+    /// The file's own CRS (`EPSG:4326`, or for example `EPSG:32737`, whose geometry was moved to
+    /// EPSG:4326), or `None` when the file declares no CRS (WGS 84 is assumed, as for GeoJSON
+    /// and GeoParquet files without a CRS).
     pub crs_source: Option<String>,
     /// `[west, south, east, north]` in EPSG:4326.
     pub extent: Option<Vec<f64>>,
@@ -205,11 +206,27 @@ pub fn input_driver(file: &Path) -> Result<&'static str, RegistryError> {
         "geoparquet" | "parquet" => Ok("Parquet"),
         "gpkg" => Ok("GPKG"),
         "fgb" => Ok("FlatGeobuf"),
+        "zip" => Ok("ESRI Shapefile"),
+        "kml" => Ok("LIBKML"),
         _ => Err(RegistryError::Invalid(
             "boundary files must be GeoJSON (.geojson, .json), GeoParquet (.parquet, \
-             .geoparquet), GeoPackage (.gpkg) or FlatGeobuf (.fgb); name the file with its extension"
+             .geoparquet), GeoPackage (.gpkg), FlatGeobuf (.fgb), a zipped Shapefile (.zip) or \
+             KML (.kml); name the file with its extension"
                 .into(),
         )),
+    }
+}
+
+/// The path GDAL opens for a boundary file: a zipped Shapefile is read inside the archive.
+pub fn input_path(file: &Path) -> String {
+    let zipped = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if zipped {
+        format!("/vsizip/{}", file.display())
+    } else {
+        file.to_string_lossy().into_owned()
     }
 }
 
@@ -356,7 +373,7 @@ async fn ingest_into(
 ) -> Result<Ingested, RegistryError> {
     let driver = input_driver(file)?;
     let pg = pg_target(&cfg.database_url)?;
-    let file_arg = file.to_string_lossy().into_owned();
+    let file_arg = input_path(file);
     run_ogr(
         cfg,
         vec![
@@ -453,9 +470,21 @@ async fn ingest_into(
         0 => None,
         4326 => Some("EPSG:4326".to_string()),
         other => {
-            return Err(RegistryError::Invalid(format!(
-                "the boundary file is in EPSG:{other}; reproject it to EPSG:4326 before upload"
-            )));
+            // Shapefiles and GeoPackages are often in a projected CRS (UTM, Web Mercator):
+            // the geometry is moved to WGS 84 here, and the original CRS is kept as metadata.
+            sqlx::query(&format!(
+                "ALTER TABLE {scratch_table} ALTER COLUMN {g} TYPE geometry(Geometry, 4326) \
+                 USING ST_Transform({g}, 4326)",
+                g = ident(GEOM)
+            ))
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| {
+                RegistryError::Invalid(format!(
+                    "the boundary file is in EPSG:{other} and could not be moved to EPSG:4326: {e}"
+                ))
+            })?;
+            Some(format!("EPSG:{other}"))
         }
     };
 
@@ -744,9 +773,30 @@ mod tests {
         );
         assert_eq!(input_driver(Path::new("w/a.gpkg")).unwrap(), "GPKG");
         assert_eq!(input_driver(Path::new("w/a.fgb")).unwrap(), "FlatGeobuf");
-        for refused in ["w/upload", "w/a.vrt", "w/a.shp", "w/a.csv", "w/a.sqlite"] {
+        assert_eq!(
+            input_driver(Path::new("w/a.ZIP")).unwrap(),
+            "ESRI Shapefile"
+        );
+        assert_eq!(input_driver(Path::new("w/a.kml")).unwrap(), "LIBKML");
+        for refused in [
+            "w/upload",
+            "w/a.vrt",
+            "w/a.shp",
+            "w/a.csv",
+            "w/a.sqlite",
+            "w/a.kmz",
+        ] {
             assert!(input_driver(Path::new(refused)).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_zipped_shapefile_is_read_inside_the_archive() {
+        assert_eq!(
+            input_path(Path::new("/w/source.zip")),
+            "/vsizip//w/source.zip"
+        );
+        assert_eq!(input_path(Path::new("/w/source.kml")), "/w/source.kml");
     }
 
     #[test]

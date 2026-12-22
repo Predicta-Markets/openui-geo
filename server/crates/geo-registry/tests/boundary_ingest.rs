@@ -358,11 +358,12 @@ async fn hostile_field_name_is_refused_before_any_query_runs() {
 }
 
 #[tokio::test]
-async fn non_wgs84_and_non_polygon_files_are_refused() {
+async fn projected_files_are_moved_to_wgs84_and_non_polygon_files_are_refused() {
     let db = TestDb::new().await;
     let dir = tempfile::tempdir().unwrap();
     let cfg = reg_config(&db, Duration::from_secs(300)).ingest;
 
+    // Web Mercator metres: the geometry is moved to WGS 84 and the CRS is kept as metadata.
     let metres = write_geojson(
         dir.path(),
         vec![(
@@ -378,13 +379,14 @@ async fn non_wgs84_and_non_polygon_files_are_refused() {
         )],
         Some("urn:ogc:def:crs:EPSG::3857"),
     );
-    let err = boundary_ingest::ingest(&db.pool, &cfg, &metres, &ingest_spec("pcode"), dir.path())
+    let out = boundary_ingest::ingest(&db.pool, &cfg, &metres, &ingest_spec("pcode"), dir.path())
         .await
-        .unwrap_err();
-    let RegistryError::Invalid(m) = err else {
-        panic!("expected Invalid, got {err:?}")
-    };
-    assert!(m.contains("EPSG:3857") && m.contains("reproject"), "{m}");
+        .unwrap();
+    assert_eq!(out.crs_source.as_deref(), Some("EPSG:3857"));
+    let extent = out.extent.expect("an extent");
+    assert!((extent[0] - 35.93).abs() < 0.01, "{extent:?}");
+    assert!(extent[1].abs() < 0.01, "{extent:?}");
+    assert_eq!(scratch_tables(&db.pool).await, 0);
 
     let points = dir.path().join("points.geojson");
     std::fs::write(
@@ -399,6 +401,54 @@ async fn non_wgs84_and_non_polygon_files_are_refused() {
         panic!("expected Invalid, got {err:?}")
     };
     assert!(m.contains("must be polygons"), "{m}");
+    assert_eq!(scratch_tables(&db.pool).await, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_zipped_shapefile_in_utm_is_read_and_moved_to_wgs84() {
+    let db = TestDb::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300)).ingest;
+    // Three parcels in UTM 37S (EPSG:32737), as a zip of .shp, .shx, .dbf and .prj.
+    let file = dir.path().join("parcels.zip");
+    std::fs::copy(testdata("parcels_utm37s.zip"), &file).unwrap();
+    let out = boundary_ingest::ingest(&db.pool, &cfg, &file, &ingest_spec("parcel_id"), dir.path())
+        .await
+        .unwrap();
+    assert_eq!(out.feature_count, 3);
+    assert_eq!(out.crs_source.as_deref(), Some("EPSG:32737"));
+    let extent = out.extent.expect("an extent");
+    // Nairobi: longitude about 36.8, latitude about -1.3.
+    assert!(extent[0] > 30.0 && extent[2] < 42.0, "{extent:?}");
+    assert!(extent[1] > -5.0 && extent[3] < 5.0, "{extent:?}");
+    assert!(out.columns.iter().any(|(c, _)| c == "area_name"));
+    assert_eq!(scratch_tables(&db.pool).await, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_kml_file_is_read() {
+    let db = TestDb::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = reg_config(&db, Duration::from_secs(300)).ingest;
+    let file = dir.path().join("wards.kml");
+    std::fs::write(
+        &file,
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Schema name="wards" id="wards">
+<SimpleField name="pcode" type="string"/></Schema><Folder><name>wards</name>
+<Placemark><name>Kilimani</name><ExtendedData><SchemaData schemaUrl="#wards">
+<SimpleData name="pcode">KE047001</SimpleData></SchemaData></ExtendedData>
+<Polygon><outerBoundaryIs><LinearRing><coordinates>36.7,-1.3 36.8,-1.3 36.8,-1.2 36.7,-1.3</coordinates></LinearRing></outerBoundaryIs></Polygon>
+</Placemark></Folder></Document></kml>"##,
+    )
+    .unwrap();
+    let out = boundary_ingest::ingest(&db.pool, &cfg, &file, &ingest_spec("pcode"), dir.path())
+        .await
+        .unwrap();
+    assert_eq!(out.feature_count, 1);
+    assert_eq!(out.codes[0].code, "KE047001");
     assert_eq!(scratch_tables(&db.pool).await, 0);
     db.drop().await;
 }
