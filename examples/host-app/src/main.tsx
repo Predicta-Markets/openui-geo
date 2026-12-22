@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { TileView } from "./TileView";
+import { DocsMaps } from "./DocsMaps";
 import { EvalRender } from "./eval/EvalRender";
 import {
   ChangeLayer,
@@ -193,6 +194,8 @@ function App() {
   const state = params.get("state") ?? "error";
   const view = params.get("view");
   if (view === "tiles") return <TileView />;
+  if (view === "docs") return <DocsMaps />;
+
   const loading = state === "loading";
   if (state === "uncertainty") {
     return (

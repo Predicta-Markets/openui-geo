@@ -63,6 +63,15 @@ import { GeoMap, GeoProvider, MapLegend, VectorLayer } from "@levdex/openui-geo/
 </GeoProvider>;
 ```
 
+Drawn by the example app against a real geo-server, from the eight Kenya provinces with an `area_km2` column:
+
+![A choropleth of Kenya's eight provinces coloured by area, with a legend in square kilometres](design/examples/vector-map-kenya-provinces.png)
+
+The source file has one row per province: `pcode`, `province` and `area_km2`. The layer above is
+`VectorLayer` with `colorBy="area_km2"`, `scale="sequential"`, `breaks={[0, 50000, 100000, 200000]}` and `label="province"`.
+Every area needs a `pcode` column holding its code. Layers use it to pick out the area under the pointer, so a file
+without one is refused with "The tiles have no column pcode", naming the columns it did find.
+
 Choosing how the colours work:
 
 - **`scale`** is `sequential` (low to high), `diverging` (centred on 0, for change) or `categorical` (named groups).
@@ -86,6 +95,10 @@ curl -s -X POST https://geo.example.com/v1/datasets \
   -H "Authorization: Bearer <token>" \
   -F kind=raster -F file=@rainfall.tif
 ```
+
+A raster uploaded to managed storage is read by the tile service from `s3://`, so the service's allow-list has to include
+your bucket: set `GEO_RASTER_ALLOWED_PREFIXES=s3://<bucket>/` and, for a non-AWS store such as rustfs or MinIO, the
+GDAL settings `AWS_S3_ENDPOINT`, `AWS_HTTPS` and `AWS_VIRTUAL_HOSTING`. Without the prefix every tile answers 400.
 
 A raster you already host must be an `s3://` URL, because the tile service reads only local files and `s3://` objects. An
 `https://` COG is refused when it is served ([Storage](storage.md)).
@@ -111,6 +124,14 @@ As React:
   </GeoMap>
 </GeoProvider>
 ```
+
+Drawn the same way, from the 48 by 36 cell synthetic rainfall grid in `testdata/`:
+
+![A blue gradient raster of synthetic rainfall over Nairobi, with a legend from 0 to 100 mm](design/examples/raster-map-rainfall.png)
+
+Raster tiles are not signed, so the browser has to reach them through a route that adds your bearer token. A host
+does this with a small proxy on its own server, and sets `GEO_PUBLIC_URL` to the proxy so the TileJSON points at it.
+The same proxy keeps the token out of the browser for every other request too.
 
 `opacity`, `minZoom` and `maxZoom` work as on every layer. Every prop is in [Components](components.md#rasterlayer).
 
