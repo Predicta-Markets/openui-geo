@@ -113,7 +113,9 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   and `GEO_BOUNDARY_GEOMETRY_DIR` at `/var/lib/geo-server/boundary-geometry`). Mount a named volume over
   `/var/lib/geo-server`, as in the example above, so the boundary copies and derived results outlive the
   container. A named volume copies the image's uid 10001 ownership; a bind mount is root-owned, so
-  `chown 10001` the host folder first. Keep the Postgres data and these volumes together: registry rows
+  `chown 10001` the host folder first. Platforms that mount a root-owned volume and cannot chown it
+  (Railway) can start the container as root (on Railway, `RAILWAY_RUN_UID=0`): the entrypoint then
+  creates the data folders, hands `/var/lib/geo-server` to `geo` and runs everything as `geo`. Keep the Postgres data and these volumes together: registry rows
   that point at a missing copy are broken until the boundary is registered again.
 - **No secrets in the image.** The token, the database URL and any S3 keys come at run time (`-e` or
   `--env-file`). The build context excludes `.env*` and `.git` (`server/Dockerfile.dockerignore`).
