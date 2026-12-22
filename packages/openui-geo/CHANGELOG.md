@@ -1,5 +1,11 @@
 # @levdex/openui-geo
 
+## 0.4.2
+
+### Patch Changes
+
+- c1e17b3: geo-server image: when the container starts as root (for example Railway with `RAILWAY_RUN_UID=0`, whose volumes are root-owned), the entrypoint creates the data folders under `/var/lib/geo-server`, gives them to the `geo` user and drops root before starting anything.
+
 ## 0.4.1
 
 ### Patch Changes
