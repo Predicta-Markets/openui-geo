@@ -22,13 +22,13 @@ Run the published geo-server image, then point a host app at it. The [integratio
 has every step, with the code that the example host app typechecks.
 
 ```sh
-docker pull ghcr.io/predicta-markets/geo-server:0.4.0
+docker pull ghcr.io/predicta-markets/geo-server:0.4.4
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
-  ghcr.io/predicta-markets/geo-server:0.4.0
+  ghcr.io/predicta-markets/geo-server:0.4.4
 curl -s http://127.0.0.1:8080/health
 ```
 
