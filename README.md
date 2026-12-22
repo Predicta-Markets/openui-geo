@@ -11,17 +11,17 @@ Host tools keep their own LLM, RAG and prompting. The model sends dataset IDs an
 
 ## Quick start
 
-Run geo-server from this repository, then point a host app at it. The [integration guide](docs/integration.md)
+Run the published geo-server image, then point a host app at it. The [integration guide](docs/integration.md)
 has every step, with the code that the example host app typechecks.
 
 ```sh
-docker build -f server/Dockerfile -t geo-server .
+docker pull ghcr.io/predicta-markets/geo-server:0.4.0
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
-  geo-server
+  ghcr.io/predicta-markets/geo-server:0.4.0
 curl -s http://127.0.0.1:8080/health
 ```
 
