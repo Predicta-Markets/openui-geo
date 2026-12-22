@@ -18,26 +18,25 @@ and [projections](projection-contract.md).
 - An OpenAI-compatible model endpoint for step 4. vLLM is what production uses; any compatible
   endpoint works.
 
-> **Pending:** the commands below build the image from this repository. The npm package is published as
-> `@levdex/openui-geo`. Replace the image build with the published image name once the release card
-> confirms it.
-
 ## Step 1: Run geo-server
 
-Build the image from the repository root and run it. The image sets the bind address and the DuckDB
-spatial extension. `GEO_SERVER_TOKEN` takes one entry per host, `host=token`, and `GEO_TILE_SIGNING_SECRET`
+Run the published image, `ghcr.io/predicta-markets/geo-server:0.4.0` (a public image on GitHub's container registry, so no login is needed;
+the tag is the release version). The image sets the bind address and the DuckDB spatial extension. `GEO_SERVER_TOKEN` takes one entry per host, `host=token`, and `GEO_TILE_SIGNING_SECRET`
 signs tile URLs, so use a random value of your own:
 
 ```sh
-docker build -f server/Dockerfile -t geo-server .
+docker pull ghcr.io/predicta-markets/geo-server:0.4.0
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v geo-server-data:/var/lib/geo-server \
   -e GEO_SERVER_TOKEN=levdex=<token> \
   -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
   -e GEO_TILE_SIGNING_SECRET=<random-secret> \
   -e GEO_PUBLIC_URL=http://127.0.0.1:8080 \
-  geo-server
+  ghcr.io/predicta-markets/geo-server:0.4.0
 ```
+
+To build the image from a checkout instead, run `docker build -f server/Dockerfile -t geo-server .` from the repository root
+and use `geo-server` as the image name.
 
 From source, the same settings are environment variables, and `GEO_DUCKDB_EXTENSION_DIR` must point at a
 folder with the DuckDB spatial extension:

@@ -63,6 +63,9 @@ string, request id, host, status and latency. Never tokens, headers, bodies or q
 
 ## Docker image
 
+Releases publish the image as `ghcr.io/predicta-markets/geo-server:0.4.0` (public, no login). To use it, replace `geo-server` with that name
+in the `docker run` below and skip the build.
+
 `server/Dockerfile` is one image for a host: geo-server (release build, `--locked`), the TiTiler raster
 sidecar, GDAL and tini. Build it from the repository root, because the build reads `server/` and `testdata/`:
 
