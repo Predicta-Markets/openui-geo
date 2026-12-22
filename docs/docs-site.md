@@ -12,10 +12,10 @@ pnpm -C apps/docs dev
 
 The site is at <http://localhost:3000>. `pnpm -C apps/docs run sync` copies and adapts the Markdown into
 `apps/docs/content/docs/` first (`dev` and `build:site` do this for you). That folder is generated and git-ignored.
-To build exactly what Pages serves:
+To build exactly what Pages serves (the custom domain serves the site at the root, so no base path):
 
 ```sh
-DOCS_BASE_PATH=/openui-geo pnpm -C apps/docs run build:site
+pnpm -C apps/docs run build:site
 ```
 
 The static files are in `apps/docs/out/`.
@@ -31,7 +31,11 @@ The static files are in `apps/docs/out/`.
 ## Deployment
 
 `.github/workflows/docs-site.yml` builds the site on every pull request that touches the docs, and deploys it on a push to
-`main`. The workflow sets `DOCS_BASE_PATH` to `/<repository name>`, because a project site is served from
-`https://<owner>.github.io/<repo>/`. If the site moves to a custom domain, remove that variable.
+`main`. The site is served at https://openuigeo.levdex.io/ (Settings > Pages > Custom domain), so it has no base path.
+If the custom domain is ever removed, the site moves to `https://<owner>.github.io/<repo>/`: set `DOCS_BASE_PATH` in the
+workflow to `/<repository name>` (for example `/openui-geo`), or every asset and link breaks.
+
+The custom domain needs a DNS `CNAME` record, `openuigeo` pointing at `predicta-markets.github.io`. Once GitHub's DNS check
+passes, turn on Enforce HTTPS.
 
 One-time setup, by a repository admin: Settings > Pages > Build and deployment > Source > **GitHub Actions**.

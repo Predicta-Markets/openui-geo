@@ -2,7 +2,7 @@ import { createMDX } from 'fumadocs-mdx/next';
 
 const withMDX = createMDX();
 
-// On GitHub Pages the site lives at /<repo>/, so the deploy workflow sets DOCS_BASE_PATH=/openui-geo.
+// Empty on the custom domain (the site is at the root). On a github.io project address the workflow would set DOCS_BASE_PATH=/<repo>.
 // Locally and in `next dev` it is empty and the site is served from /.
 const basePath = process.env.DOCS_BASE_PATH ?? '';
 
