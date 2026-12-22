@@ -44,7 +44,8 @@ or a name, at most 50 results).
 Joins use codes. The codes come from the boundary, and no model and no host guesses them. Two routes turn a
 host's data into codes:
 
-- **Matching a name column.** `POST /v1/geographies/match` takes a dataset, the column that holds the names,
+- **Matching a name column.** `POST /v1/geographies/match` takes a dataset, the column that holds the names
+  (or the boundary's own codes, which match exactly),
   the target boundary and, optionally, a `parent_scope` (only names under one parent code, such as one
   district). It returns a join with a code suggestion and a confidence for each row, and the rows it could not
   match. Rows are never dropped silently. A person resolves them with `PATCH /v1/geographies/match/{join_id}`:

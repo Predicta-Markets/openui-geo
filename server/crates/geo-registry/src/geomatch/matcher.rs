@@ -1,7 +1,9 @@
 //! Matches distinct source values to boundary codes. Pure: no database, no request data.
 //!
-//! Per value: exact match on a normalised name or alt name (one code is `auto`; several codes
-//! are a tie, `suggested`). Otherwise the best Jaro-Winkler score over the names and alt names
+//! Per value: exact match on a normalised name, alt name or the boundary's own code (one code is
+//! `auto`; several codes are a tie, `suggested`). A column that already holds the boundary's codes
+//! therefore matches itself. Codes take no part in the fuzzy score, so a misspelt name is never
+//! suggested a code. Otherwise the best Jaro-Winkler score over the names and alt names
 //! (`suggested` at or above `SUGGEST_AT_LEAST`, with the top three candidates; else `unmatched`).
 
 use crate::boundary::BoundaryName;
@@ -103,6 +105,8 @@ fn round2(x: f64) -> f64 {
 /// A name that a value may match: the normalised name and each normalised alt name.
 struct Forms {
     code: String,
+    /// The boundary's own code in matching form; it matches exactly, never fuzzily.
+    code_form: String,
     name: Option<String>,
     forms: Vec<String>,
 }
@@ -137,6 +141,7 @@ pub fn match_values(
             forms.retain(|f| !f.is_empty());
             Forms {
                 code: n.code.clone(),
+                code_form: normalise(&n.code),
                 name: n.name.clone(),
                 forms,
             }
@@ -188,7 +193,7 @@ fn match_one(raw: &str, row_count: i64, names: &[Forms]) -> MatchRow {
     // Exact: a normalised name or alt name is the same as the value.
     let mut exact: Vec<Candidate> = names
         .iter()
-        .filter(|n| n.forms.contains(&norm))
+        .filter(|n| n.forms.contains(&norm) || n.code_form == norm)
         .map(|n| Candidate {
             code: n.code.clone(),
             name: n.name.clone(),
@@ -301,6 +306,36 @@ mod tests {
         assert!((jaro_winkler("martha", "marhta") - 0.961).abs() < 0.001);
         assert!((jaro_winkler("abc", "abc") - 1.0).abs() < 1e-12);
         assert_eq!(jaro_winkler("abc", "xyz"), 0.0);
+    }
+
+    #[test]
+    fn a_value_that_is_a_boundary_code_matches_it_exactly() {
+        let r = one("KE047004");
+        assert_eq!(r.status, Status::Auto);
+        assert_eq!(r.code.as_deref(), Some("KE047004"));
+        assert_eq!(r.confidence, Some(1.0));
+        // Case and spacing do not matter, as for names.
+        assert_eq!(one(" ke047004 ").code.as_deref(), Some("KE047004"));
+    }
+
+    #[test]
+    fn codes_with_a_prefix_and_dash_match_themselves() {
+        let names = vec![
+            name("KEN-890", "Rift Valley", None, &[]),
+            name("KEN-891", "Western", None, &[]),
+        ];
+        let rows = match_values(&values(&["KEN-890", "KEN-891"]), &names, None);
+        assert_eq!(rows[0].code.as_deref(), Some("KEN-890"));
+        assert_eq!(rows[1].code.as_deref(), Some("KEN-891"));
+        assert!(rows.iter().all(|r| r.status == Status::Auto));
+    }
+
+    #[test]
+    fn a_misspelt_code_is_not_suggested_a_code() {
+        // Codes are exact only: "KE047009" is not near-matched to KE047001..5.
+        let r = one("KE047009");
+        assert_eq!(r.status, Status::Unmatched);
+        assert_eq!(r.code, None);
     }
 
     #[test]
