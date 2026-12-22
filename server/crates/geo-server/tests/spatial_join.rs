@@ -269,6 +269,56 @@ async fn stages_join_to_wards_with_counts_that_match_the_reference() {
     e.db.drop_db().await;
 }
 
+/// Points registered by `s3://` URL (or uploaded) are copied to the server's query cache and joined
+/// exactly as the same file on local disk is.
+#[tokio::test]
+async fn points_at_an_s3_location_join_the_same_as_a_local_file() {
+    let e = env().await;
+    let u = unique();
+    let store = S3FileStore::new(s3()).unwrap();
+    let key = format!("testdata/query-cache-{u}/stages.geoparquet");
+    let location =
+        geo_registry::FileStore::put(&store, &key, &testdata("stages_sample.geoparquet"))
+            .await
+            .unwrap();
+    assert!(location.starts_with("s3://"), "{location}");
+    let remote = format!("ds_stages_s3_{u}");
+    geo_registry::insert(
+        &e.db.pool,
+        &NewDataset {
+            location,
+            ..file_dataset(
+                &remote,
+                "levdex",
+                Kind::Points,
+                "stages_sample.geoparquet",
+                Some("EPSG:4326"),
+            )
+        },
+    )
+    .await
+    .unwrap();
+    let (res, body) = send(
+        &e.app,
+        join("tok-levdex", json!({"points": remote, "target": e.ward_boundary, "aggregates": [{"column": "registrations", "fn": "sum"}]})),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let summary = &json(&body)["summary"];
+    assert_eq!(summary["points_total"], 500);
+    assert_eq!(summary["matched"], 500);
+    assert_eq!(summary["areas"], 12);
+    let _ =
+        geo_registry::FileStore::remove_location(&store, &format!("s3://{}/{key}", s3().bucket))
+            .await;
+    e.db.drop_db().await;
+}
+
 #[tokio::test]
 async fn points_on_shared_edges_count_once_and_points_outside_are_reported() {
     let e = env().await;

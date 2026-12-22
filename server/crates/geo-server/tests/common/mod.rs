@@ -45,6 +45,14 @@ pub fn config_with(extra: &[(&str, &str)]) -> Config {
             "test-signing-secret".into(),
         ),
         ("GEO_DUCKDB_EXTENSION_DIR".into(), extension_dir()),
+        // Copies of `s3://` files go in one folder for the whole test run, not the working directory.
+        (
+            "GEO_QUERY_CACHE_DIR".into(),
+            std::env::temp_dir()
+                .join("geo-server-tests-query-cache")
+                .to_string_lossy()
+                .into_owned(),
+        ),
     ];
     // The S3 settings of this run (rustfs), so registration tests can store objects.
     for key in [

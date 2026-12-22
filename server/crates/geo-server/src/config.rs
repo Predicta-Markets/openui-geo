@@ -219,6 +219,14 @@ pub struct Config {
     pub query_derived_dir: String,
     /// Days a materialized result lives unless pinned.
     pub query_derived_ttl_days: u32,
+    /// Where `s3://` dataset files are copied so a query can read them (`GEO_QUERY_CACHE_DIR`).
+    pub query_cache_dir: String,
+    /// Largest file copied into the query cache, in bytes (`GEO_QUERY_CACHE_MAX_FILE_BYTES`).
+    pub query_cache_max_file_bytes: u64,
+    /// Most the query cache holds, in bytes; the oldest copies go first (`GEO_QUERY_CACHE_MAX_BYTES`).
+    pub query_cache_max_bytes: u64,
+    /// Seconds a cached copy is used before the file is read again (`GEO_QUERY_CACHE_TTL_SECS`).
+    pub query_cache_ttl_secs: u64,
     /// Work directory for uploads and fetched files; each request gets its own folder under it.
     pub scratch_dir: PathBuf,
     /// Largest boundary file accepted, in bytes.
@@ -269,6 +277,13 @@ impl fmt::Debug for Config {
             .field("duckdb_extension_dir", &self.duckdb_extension_dir)
             .field("query_derived_dir", &self.query_derived_dir)
             .field("query_derived_ttl_days", &self.query_derived_ttl_days)
+            .field("query_cache_dir", &self.query_cache_dir)
+            .field(
+                "query_cache_max_file_bytes",
+                &self.query_cache_max_file_bytes,
+            )
+            .field("query_cache_max_bytes", &self.query_cache_max_bytes)
+            .field("query_cache_ttl_secs", &self.query_cache_ttl_secs)
             .field("scratch_dir", &self.scratch_dir)
             .field("boundary_max_bytes", &self.boundary_max_bytes)
             .field("ingest_timeout_secs", &self.ingest_timeout_secs)
@@ -384,6 +399,9 @@ impl Config {
         let raster_stats_timeout_secs = number("GEO_RASTER_STATS_TIMEOUT_SECS", 60);
         let query_derived_ttl_days =
             number("GEO_QUERY_DERIVED_TTL_DAYS", 7).min(u32::MAX as u64) as u32;
+        let query_cache_max_file_bytes = number("GEO_QUERY_CACHE_MAX_FILE_BYTES", 536_870_912);
+        let query_cache_max_bytes = number("GEO_QUERY_CACHE_MAX_BYTES", 2_147_483_648);
+        let query_cache_ttl_secs = number("GEO_QUERY_CACHE_TTL_SECS", 3600);
         let boundary_max_bytes = number("GEO_BOUNDARY_MAX_BYTES", DEFAULT_BOUNDARY_MAX_BYTES);
         let ingest_timeout_secs = number("GEO_INGEST_TIMEOUT", 600);
         if projection_ttl_days > projection_ttl_max_days {
@@ -404,6 +422,11 @@ impl Config {
         if async_threshold_bytes > max_upload_bytes {
             problems.push(format!(
                 "GEO_ASYNC_THRESHOLD_BYTES ({async_threshold_bytes}) must not be greater than GEO_MAX_UPLOAD_BYTES ({max_upload_bytes})"
+            ));
+        }
+        if query_cache_max_file_bytes > query_cache_max_bytes {
+            problems.push(format!(
+                "GEO_QUERY_CACHE_MAX_FILE_BYTES ({query_cache_max_file_bytes}) must not be greater than GEO_QUERY_CACHE_MAX_BYTES ({query_cache_max_bytes})"
             ));
         }
         let scratch_dir = get("GEO_SCRATCH_DIR")
@@ -541,6 +564,11 @@ impl Config {
             query_derived_dir: get("GEO_QUERY_DERIVED_DIR")
                 .unwrap_or_else(|| "./data/derived".into()),
             query_derived_ttl_days,
+            query_cache_dir: get("GEO_QUERY_CACHE_DIR")
+                .unwrap_or_else(|| "./data/query-cache".into()),
+            query_cache_max_file_bytes,
+            query_cache_max_bytes,
+            query_cache_ttl_secs,
             scratch_dir,
             boundary_max_bytes,
             ingest_timeout_secs,

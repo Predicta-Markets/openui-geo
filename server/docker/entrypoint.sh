@@ -19,7 +19,7 @@ log() { printf 'geo-entrypoint: %s\n' "$*" >&2; }
 # script again as geo. Nothing else runs as root.
 GEO_DATA_DIR="${GEO_DATA_DIR:-/var/lib/geo-server}"
 if [ "$(id -u)" = 0 ] && id geo >/dev/null 2>&1; then
-  mkdir -p "$GEO_DATA_DIR/scratch" "$GEO_DATA_DIR/derived" "$GEO_DATA_DIR/boundary-geometry"
+  mkdir -p "$GEO_DATA_DIR/scratch" "$GEO_DATA_DIR/derived" "$GEO_DATA_DIR/boundary-geometry" "$GEO_DATA_DIR/query-cache"
   chown -R geo:geo "$GEO_DATA_DIR"
   log "data directories handed to the geo user; dropping root"
   exec setpriv --reuid=geo --regid=geo --init-groups -- env HOME="$GEO_DATA_DIR" bash "$0" "$@"
