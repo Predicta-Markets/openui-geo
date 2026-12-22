@@ -56,7 +56,7 @@ Releases are driven by `.github/workflows/release.yml`, which runs on every push
    `changeset publish`), which publishes `@levdex/openui-geo` to npm with provenance.
 3. **Tag.** The job pushes `vX.Y.Z` to the release commit. `changeset publish` creates
    `@levdex/openui-geo@X.Y.Z` tags as well; the image and release jobs use `vX.Y.Z`.
-4. **Image.** The image job checks out `vX.Y.Z` and builds `server/Dockerfile` for amd64 and arm64.
+4. **Image.** The image job checks out `vX.Y.Z` and builds `server/Dockerfile` natively for amd64 and arm64 at the same time, each on its own runner (no QEMU). The `image-manifest` job then joins the two into the one `X.Y.Z` tag. The per-architecture images carry no SBOM or provenance attestations, because those would stop the merge.
    It pushes `ghcr.io/predicta-markets/geo-server:X.Y.Z` with an SBOM and provenance attached.
 5. **GitHub release.** The release job creates a GitHub release for `vX.Y.Z` with the changelog notes.
 

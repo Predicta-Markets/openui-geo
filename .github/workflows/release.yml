@@ -133,6 +133,8 @@ jobs:
           git push origin "refs/tags/$tag"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  # One native build per architecture, in parallel: amd64 on ubuntu-latest, arm64 on the GitHub-hosted
+  # arm runner (free for public repositories). No QEMU. Each build pushes its image by digest only.
   image:
     needs: release
     # always(): on a manual run the release job is skipped, which would skip this job too.
@@ -141,7 +143,17 @@ jobs:
         (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
       )
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -154,30 +166,72 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: v${{ env.VERSION }}
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Multi-arch, with an SBOM and provenance attached. No build cache: the arm64 build runs under QEMU
-      # once per release, and release builds must not write the cache the pull requests read.
-      - name: Build and push ghcr.io/predicta-markets/geo-server
+      # No build cache: release builds must not write the cache the pull requests read. Provenance and
+      # SBOM attestations are off here: they would make each per-arch push an index, which cannot be
+      # merged into one multi-arch tag.
+      - name: Build and push ${{ matrix.arch }} by digest
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/predicta-markets/geo-server:${{ env.VERSION }}
-          sbom: true
-          provenance: true
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/predicta-markets/geo-server,push-by-digest=true,name-canonical=true,push=true
+      - name: Export the digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins the two per-architecture images into the one tag hosts pull.
+  image-manifest:
+    needs: [release, image]
+    if: always() && needs.image.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version || needs.release.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the multi-arch tag
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          docker buildx imagetools create \
+            -t "ghcr.io/predicta-markets/geo-server:$VERSION" \
+            $(printf 'ghcr.io/predicta-markets/geo-server@sha256:%s ' *)
+      - name: Show the result
+        run: docker buildx imagetools inspect "ghcr.io/predicta-markets/geo-server:$VERSION"
 
   github-release:
-    needs: [release, image]
+    needs: [release, image-manifest]
     if: >-
-      always() && needs.image.result == 'success' && (
+      always() && needs.image-manifest.result == 'success' && (
         (github.event_name == 'push' && needs.release.outputs.published == 'true') ||
         github.event_name == 'workflow_dispatch'
       )
