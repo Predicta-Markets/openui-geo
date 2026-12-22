@@ -1,3 +1,4 @@
+import { validateStyleMin, type StyleSpecification } from "@maplibre/maplibre-gl-style-spec";
 import { describe, expect, it } from "vitest";
 import { filterExpression, highlightFilter, NO_MATCH, periodExpression, withPeriod } from "./filter";
 
@@ -75,6 +76,21 @@ describe("highlightFilter", () => {
   it("matches the hovered pcode, or nothing", () => {
     expect(highlightFilter("KE001")).toEqual(["==", ["get", "pcode"], "KE001"]);
     expect(highlightFilter(undefined)).toBe(NO_MATCH);
+  });
+});
+
+describe("the highlight filters in a style", () => {
+  const styleWith = (filter: unknown): StyleSpecification =>
+    ({
+      version: 8,
+      sources: { a: { type: "vector", tiles: ["https://t.test/{z}/{x}/{y}"] } },
+      layers: [{ id: "h", type: "line", source: "a", "source-layer": "data", filter }],
+    }) as StyleSpecification;
+
+  it("are valid MapLibre filters, so loading a map logs no style error", () => {
+    expect(validateStyleMin(styleWith(NO_MATCH))).toEqual([]);
+    expect(validateStyleMin(styleWith(highlightFilter("KE001")))).toEqual([]);
+    expect(validateStyleMin(styleWith(withPeriod({ field: "period", value: "2020" }, NO_MATCH)))).toEqual([]);
   });
 });
 

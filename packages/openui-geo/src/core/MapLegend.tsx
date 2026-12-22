@@ -198,7 +198,7 @@ function Ramp({ scale, units }: { scale: NumericScale; units?: string }) {
           <div key={i} style={{ flex: 1, background: c }} />
         ))}
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: LEGEND_TEXT }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 11, color: LEGEND_TEXT }}>
         {labels.map((l, i) => (
           <span key={i}>{l}</span>
         ))}

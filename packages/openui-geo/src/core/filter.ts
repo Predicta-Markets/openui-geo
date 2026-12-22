@@ -30,8 +30,11 @@ export function filterExpression(f: VectorFilter): unknown[] {
   return [COMPARE[f.op], ["get", f.column], value];
 }
 
-/** Matches no feature: the empty highlight. */
-export const NO_MATCH: unknown[] = ["==", 1, 0];
+/**
+ * Matches no feature: the empty highlight. The literal makes MapLibre read it as an expression;
+ * a bare `["==", 1, 0]` is taken for the legacy `[op, key, value]` form and logs "string expected".
+ */
+export const NO_MATCH: unknown[] = ["==", ["literal", 1], 0];
 
 /** The highlight filter: the features whose `pcode` is `pcode`, or none when it is undefined. */
 export function highlightFilter(pcode: string | number | undefined): unknown[] {
