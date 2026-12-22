@@ -419,9 +419,9 @@ async fn a_zipped_shapefile_in_utm_is_read_and_moved_to_wgs84() {
     assert_eq!(out.feature_count, 3);
     assert_eq!(out.crs_source.as_deref(), Some("EPSG:32737"));
     let extent = out.extent.expect("an extent");
-    // Nairobi: longitude about 36.8, latitude about -1.3.
-    assert!(extent[0] > 30.0 && extent[2] < 42.0, "{extent:?}");
-    assert!(extent[1] > -5.0 && extent[3] < 5.0, "{extent:?}");
+    // Dar es Salaam: longitude about 39.2, latitude about -6.8 (UTM metres would be far larger).
+    assert!(extent[0] > 39.0 && extent[2] < 39.5, "{extent:?}");
+    assert!(extent[1] > -7.0 && extent[3] < -6.5, "{extent:?}");
     assert!(out.columns.iter().any(|(c, _)| c == "area_name"));
     assert_eq!(scratch_tables(&db.pool).await, 0);
     db.drop().await;
