@@ -418,6 +418,25 @@ pub trait FileStore: Send + Sync {
         Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))
     }
 
+    /// As [`FileStore::fetch`], but stops and answers [`RegistryError::TooLarge`] as soon as the object
+    /// is over `max_bytes`, leaving no file at `dest`. The default fetches first and checks after.
+    async fn fetch_capped(
+        &self,
+        location: &str,
+        dest: &std::path::Path,
+        max_bytes: u64,
+    ) -> Result<(), RegistryError> {
+        self.fetch(location, dest).await?;
+        let len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+        if len > max_bytes {
+            let _ = std::fs::remove_file(dest);
+            return Err(RegistryError::TooLarge(format!(
+                "{location} is larger than {max_bytes} bytes"
+            )));
+        }
+        Ok(())
+    }
+
     /// Deletes an object stored by `put`, named by its location.
     async fn remove_location(&self, _location: &str) -> Result<(), RegistryError> {
         Err(RegistryError::Unavailable(NOT_CONFIGURED.into()))

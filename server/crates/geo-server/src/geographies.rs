@@ -591,13 +591,16 @@ pub async fn run_spatial_join(
         max_rows,
         max_estimated_rows: cfg.query_max_estimated_rows,
     };
+    let points_location = crate::query_cache::local_location(state, &points)
+        .await
+        .map_err(api)?;
     // Server-chosen view names: the request never names a view, a file or a column in SQL.
     let pts = view_name("ds_pts");
     let bnd = view_name("ds_bnd");
     let sets = vec![
         DuckDataset {
             id: pts.clone(),
-            location: points.location.clone(),
+            location: points_location,
         },
         DuckDataset {
             id: bnd.clone(),

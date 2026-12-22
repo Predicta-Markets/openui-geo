@@ -364,13 +364,15 @@ async fn run_guarded_inner(
         max_rows,
         max_estimated_rows: cfg.query_max_estimated_rows,
     };
-    let sets: Vec<duck::Dataset> = records
-        .iter()
-        .map(|d| duck::Dataset {
+    let mut sets: Vec<duck::Dataset> = Vec::with_capacity(records.len());
+    for d in &records {
+        sets.push(duck::Dataset {
             id: d.id.clone(),
-            location: d.location.clone(),
-        })
-        .collect();
+            location: crate::query_cache::local_location(state, d)
+                .await
+                .map_err(api)?,
+        });
+    }
     if materialize == Some(true) {
         return materialize_result(state, host, &opts, sets, &validated, &ids)
             .await

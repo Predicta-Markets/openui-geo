@@ -85,7 +85,7 @@ RUN apt-get update \
 
 RUN groupadd --system --gid 10001 geo \
  && useradd --system --uid 10001 --gid geo --home-dir /var/lib/geo-server --no-create-home --shell /usr/sbin/nologin geo \
- && mkdir -p /var/lib/geo-server/scratch /var/lib/geo-server/derived /var/lib/geo-server/boundary-geometry /opt/geo/fixtures \
+ && mkdir -p /var/lib/geo-server/scratch /var/lib/geo-server/derived /var/lib/geo-server/boundary-geometry /var/lib/geo-server/query-cache /opt/geo/fixtures \
  && chown -R geo:geo /var/lib/geo-server
 
 COPY --from=build /out/geo-server /usr/local/bin/geo-server
@@ -118,6 +118,7 @@ ENV PATH=/opt/raster/.venv/bin:${PATH} \
     GEO_SCRATCH_DIR=/var/lib/geo-server/scratch \
     GEO_QUERY_DERIVED_DIR=/var/lib/geo-server/derived \
     GEO_BOUNDARY_GEOMETRY_DIR=/var/lib/geo-server/boundary-geometry \
+    GEO_QUERY_CACHE_DIR=/var/lib/geo-server/query-cache \
     GEO_RASTER_ALLOWED_PREFIXES=/opt/geo/fixtures/
 
 WORKDIR /var/lib/geo-server

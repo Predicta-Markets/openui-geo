@@ -90,9 +90,9 @@ repository checkout for that file, not S3 access. The prefix note covers the fou
 
 `scripts/seed.sh` uploads `testdata/` to the bucket. It does not register datasets; `seed.ts` does.
 
-Seed scripts use `FeatureTable` with `sortBy` and `limit` for top-N answers, not `run_sql`. At the
-time of writing geo-server refuses `run_sql` on these datasets ("only local datasets can be queried
-for now"), so the scripts never call it. The SQL inside `PointLayer` and `HexLayer` `query` props is
+Seed scripts use `FeatureTable` with `sortBy` and `limit` for top-N answers, not `run_sql`. Before
+geo-server copied `s3://` files into a local query cache it refused `run_sql` on these datasets ("only
+local datasets can be queried for now"), so the scripts never call it. The SQL inside `PointLayer` and `HexLayer` `query` props is
 checked as text by the validator, and it is not executed by the eval.
 
 ## Refreshing the snapshots

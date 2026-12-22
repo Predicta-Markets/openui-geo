@@ -53,6 +53,22 @@ Limits:
 - Jobs run in the server process. A job still running when the server restarts is marked failed, and the host
   can upload the file again.
 
+## Querying a stored file
+
+SQL queries, spatial joins and reaggregation read local files only. For a dataset whose file is at an `s3://`
+location, a managed upload or a registered `s3://` URL, geo-server first copies the file into `GEO_QUERY_CACHE_DIR`
+and the query reads that copy. A request never names the file: the copy is made only for a dataset the host may
+read, and the query engine is allowed that one path.
+
+- A file larger than `GEO_QUERY_CACHE_MAX_FILE_BYTES` (512 MiB by default) is refused with `422`
+  `dataset_unsupported_location`, and nothing is kept.
+- A copy is used for `GEO_QUERY_CACHE_TTL_SECS` (an hour by default). After that the file is read again, so a
+  file you replace at the same URL shows up within the hour.
+- The folder holds at most `GEO_QUERY_CACHE_MAX_BYTES` (2 GiB by default); the oldest copies go first.
+- A deleted or expired dataset can no longer be queried. Its copy is removed the next time any query makes a
+  copy after the TTL has passed.
+- An `https://` file cannot be queried yet. Register it as an `s3://` URL, or upload it.
+
 ## Time to live
 
 Each dataset expires after a number of days, and an expired dataset is removed:
@@ -90,5 +106,6 @@ granted, and cannot read another host's dataset. Tokens and host names are set i
 | `GEO_MAX_UPLOAD_BYTES`, `GEO_ASYNC_THRESHOLD_BYTES` | Upload size, and the size above which an upload becomes a job |
 | `GEO_PROJECTION_TTL_DAYS`, `GEO_PROJECTION_TTL_MAX_DAYS`, `GEO_PROJECTION_MAX_BYTES` | Projection lifetime and size |
 | `GEO_QUERY_DERIVED_TTL_DAYS`, `GEO_EXPIRY_INTERVAL_SECS` | Query results and the expiry job |
+| `GEO_QUERY_CACHE_DIR`, `GEO_QUERY_CACHE_MAX_FILE_BYTES`, `GEO_QUERY_CACHE_MAX_BYTES`, `GEO_QUERY_CACHE_TTL_SECS` | Where files at `s3://` locations are copied for queries, and how large and how long the copies are kept |
 
 The full list with defaults is in [`server/README.md`](../server/README.md#settings).

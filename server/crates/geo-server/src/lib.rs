@@ -21,6 +21,7 @@ pub mod postgis_sources;
 pub mod projection_source;
 pub mod projections;
 pub mod query;
+pub mod query_cache;
 pub mod raster;
 pub mod ratelimit;
 pub mod reaggregate;

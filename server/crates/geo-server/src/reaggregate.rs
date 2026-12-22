@@ -142,11 +142,14 @@ pub(crate) async fn write_derived(
         max_estimated_rows: cfg.query_max_estimated_rows,
     };
     let api = |e: geo_query::QueryError| to_api(e, cfg.query_max_rows, cfg.query_timeout_ms);
+    let location = crate::query_cache::local_location(state, d)
+        .await
+        .map_err(api)?;
     duck::reaggregate(
         &opts,
         duck::Dataset {
             id: d.id.clone(),
-            location: d.location.clone(),
+            location,
         },
         rows,
         spec,

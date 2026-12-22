@@ -80,6 +80,66 @@ pub struct S3FileStore {
 }
 
 impl S3FileStore {
+    /// Copies the object to `dest`. With `max_bytes`, stops at that size, removes the partial file and
+    /// answers `TooLarge`; the object's own length is checked first so an oversized object is not read.
+    async fn fetch_limited(
+        &self,
+        location: &str,
+        dest: &Path,
+        max_bytes: Option<u64>,
+    ) -> Result<(), RegistryError> {
+        use futures::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let (bucket, key) = split_s3_url(location)
+            .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;
+        let client = if bucket == self.settings.bucket {
+            self.client.clone()
+        } else {
+            client(&self.settings, bucket)?
+        };
+        let got = client
+            .get(&ObjectPath::from(key))
+            .await
+            .map_err(|e| match e {
+                // A missing object is not a store failure: callers can tell "no such file" apart.
+                object_store::Error::NotFound { .. } => {
+                    RegistryError::NotFound(format!("no object at {location}"))
+                }
+                e => RegistryError::Unavailable(format!("reading {location}: {e}")),
+            })?;
+        let too_large = || {
+            RegistryError::TooLarge(format!(
+                "{location} is larger than {} bytes",
+                max_bytes.unwrap_or(0)
+            ))
+        };
+        if max_bytes.is_some_and(|max| got.meta.size > max) {
+            return Err(too_large());
+        }
+        let mut stream = got.into_stream();
+        let mut written: u64 = 0;
+        let mut out = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| RegistryError::Store(format!("creating {}: {e}", dest.display())))?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk
+                .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
+            written += chunk.len() as u64;
+            if max_bytes.is_some_and(|max| written > max) {
+                drop(out);
+                let _ = tokio::fs::remove_file(dest).await;
+                return Err(too_large());
+            }
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        }
+        out.flush()
+            .await
+            .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
+        Ok(())
+    }
+
     pub fn new(settings: S3Settings) -> Result<Self, RegistryError> {
         let client = client(&settings, &settings.bucket)?;
         Ok(Self { settings, client })
@@ -190,40 +250,16 @@ impl FileStore for S3FileStore {
     }
 
     async fn fetch(&self, location: &str, dest: &Path) -> Result<(), RegistryError> {
-        use futures::StreamExt;
-        use tokio::io::AsyncWriteExt;
-        let (bucket, key) = split_s3_url(location)
-            .ok_or_else(|| RegistryError::Store(format!("not an s3 location: {location}")))?;
-        let client = if bucket == self.settings.bucket {
-            self.client.clone()
-        } else {
-            client(&self.settings, bucket)?
-        };
-        let got = client
-            .get(&ObjectPath::from(key))
-            .await
-            .map_err(|e| match e {
-                // A missing object is not a store failure: callers can tell "no such file" apart.
-                object_store::Error::NotFound { .. } => {
-                    RegistryError::NotFound(format!("no object at {location}"))
-                }
-                e => RegistryError::Unavailable(format!("reading {location}: {e}")),
-            })?;
-        let mut stream = got.into_stream();
-        let mut out = tokio::fs::File::create(dest)
-            .await
-            .map_err(|e| RegistryError::Store(format!("creating {}: {e}", dest.display())))?;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk
-                .map_err(|e| RegistryError::Unavailable(format!("reading {location}: {e}")))?;
-            out.write_all(&chunk)
-                .await
-                .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
-        }
-        out.flush()
-            .await
-            .map_err(|e| RegistryError::Store(format!("writing {}: {e}", dest.display())))?;
-        Ok(())
+        self.fetch_limited(location, dest, None).await
+    }
+
+    async fn fetch_capped(
+        &self,
+        location: &str,
+        dest: &Path,
+        max_bytes: u64,
+    ) -> Result<(), RegistryError> {
+        self.fetch_limited(location, dest, Some(max_bytes)).await
     }
 
     async fn remove_location(&self, location: &str) -> Result<(), RegistryError> {
