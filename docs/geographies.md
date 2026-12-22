@@ -12,6 +12,10 @@ Register it with `POST /v1/boundaries`. The body is JSON, with `url` pointing at
 `https://` or `s3://` URL), or `multipart/form-data` with the file in a `file` part and the metadata as text parts.
 Send the file or the URL, not both.
 
+The file is GeoJSON, GeoParquet, GeoPackage (`.gpkg`), FlatGeobuf (`.fgb`), a zipped Shapefile (`.zip`) or
+KML (`.kml`), named with its extension. The features are polygons or multipolygons. A file in a projected CRS, such
+as UTM, is moved to EPSG:4326 on the way in, and its original CRS is kept as `crs_source`.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | `bnd_<name>_<vintage>`, for example `bnd_ke_adm3_2022`. Ids are unique; a second registration gets `409`. |

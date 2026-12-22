@@ -102,6 +102,8 @@ COPY testdata/rainfall_sample.tif /opt/geo/fixtures/rainfall_sample.tif
 RUN python3 --version | grep -q '^Python 3\.14\.' \
  && command -v bash ogr2ogr tini >/dev/null \
  && ogrinfo --formats | grep -Eq '^ *Parquet -vector- \(rw' \
+ && ogrinfo --formats | grep -Eq '^ *LIBKML -vector- ' \
+ && ogrinfo --formats | grep -Eq '^ *ESRI Shapefile -vector- ' \
  && gdalinfo --formats | grep -Eq '^ *COG -raster- \(.*w' \
  && /opt/raster/.venv/bin/python -c "import geo_raster.app" \
  && ldd /usr/local/bin/geo-server | grep -Eq 'libduckdb\.so => /opt/geo-server/lib/libduckdb\.so' \
