@@ -15,7 +15,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const siteDir = resolve(here, '..');
 const repoRoot = resolve(siteDir, '../..');
 const docsDir = join(repoRoot, 'docs');
-const { version } = JSON.parse(readFileSync(join(repoRoot, 'packages/openui-geo/package.json'), 'utf8'));
 const outDir = join(siteDir, 'content/docs');
 const repoUrl = 'https://github.com/Predicta-Markets/openui-geo/blob/main';
 
@@ -53,6 +52,21 @@ rmSync(outDir, { recursive: true, force: true });
 rmSync(join(siteDir, 'public/design'), { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 cpSync(join(docsDir, 'design'), join(siteDir, 'public/design'), { recursive: true });
+
+// The version readers can install. package.json can be ahead of it, when a version bump merged but was not
+// published, so npm is asked first. The npm package and the Docker image are released under one version.
+async function releasedVersion() {
+  try {
+    const res = await fetch('https://registry.npmjs.org/@levdex/openui-geo/latest', { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`npm answered ${res.status}`);
+    return (await res.json()).version;
+  } catch (error) {
+    console.warn(`sync-content: using the version in package.json, npm could not be read (${error.message})`);
+    return JSON.parse(readFileSync(join(repoRoot, 'packages/openui-geo/package.json'), 'utf8')).version;
+  }
+}
+const version = await releasedVersion();
+writeFileSync(join(siteDir, 'content/release.json'), `${JSON.stringify({ version })}\n`);
 
 /** sourceDir is the repo-relative directory of the Markdown file, used to resolve its relative links. */
 function convert(markdown, sourceDir) {
@@ -110,7 +124,7 @@ function forSite(readme) {
 function write(slug, source, sourceDir, titleOverride) {
   const { title, body: raw } = convert(readFileSync(source, 'utf8'), sourceDir);
   const text = slug === 'index' ? forSite(raw) : raw;
-  // The image is released with the package, so the site always shows the current version's tag.
+  // The image is released with the package, so the site always shows the released version's tag.
   const body = text.replace(/(ghcr\.io\/predicta-markets\/geo-server:)\d+\.\d+\.\d+/g, `$1${version}`);
   const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\n---\n\n`;
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);

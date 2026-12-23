@@ -1,17 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { HomeLayout } from 'fumadocs-ui/layouts/home';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Goals } from '@/components/goals';
 import { SystemDiagram } from '@/components/system-diagram';
+import release from '@/content/release.json';
 import { baseOptions } from '@/lib/layout.shared';
 import { basePath } from '@/lib/shared';
-
-// The npm package and the Docker image are released together under one version.
-const { version } = JSON.parse(
-  readFileSync(join(process.cwd(), '../../packages/openui-geo/package.json'), 'utf8'),
-) as { version: string };
 
 const renders = [
   ['RasterLayer', 'Raster grid', 'Population per square kilometre'],
@@ -64,8 +58,8 @@ export default function Home() {
 
         <Section title="Two things to install" intro="They share a version number, so matching numbers always work together.">
           <div className="grid gap-6 md:grid-cols-2">
-            <Install title="The components, in your app" command={`pnpm add @levdex/openui-geo@${version}`} />
-            <Install title="The server, next to your data" command={`docker pull ghcr.io/predicta-markets/geo-server:${version}`} />
+            <Install title="The components, in your app" command={`pnpm add @levdex/openui-geo@${release.version}`} />
+            <Install title="The server, next to your data" command={`docker pull ghcr.io/predicta-markets/geo-server:${release.version}`} />
           </div>
         </Section>
 
