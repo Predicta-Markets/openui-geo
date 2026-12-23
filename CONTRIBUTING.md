@@ -42,7 +42,7 @@ pnpm -C apps/docs dev              # the documentation site, at http://localhost
 
 ```sh
 cp .env.example .env
-docker compose up -d               # PostGIS and the S3 store (add --profile app to run geo-server and the host app too)
+docker compose up -d               # PostGIS and the S3 store. For geo-server too: docker compose --profile app up -d geo-server
 cargo run --manifest-path server/Cargo.toml -- migrate
 cargo run --manifest-path server/Cargo.toml -- serve
 curl -s http://localhost:8080/health
