@@ -12,3 +12,10 @@ packageExtensions:
   "@openuidev/react-lang":
     peerDependencies:
       "@types/react": "*"
+# Fixed versions of packages that deck.gl brings in through loaders.gl, which pins the vulnerable ones.
+# Remove an entry once `pnpm why -r --prod <package>` shows the fixed version without it.
+overrides:
+  # GHSA-w3rx-r6r6-pgpr. Only texture-compressor's command line tool uses it, and the maps never run that.
+  image-size@<2.0.3: ^2.0.3
+  # GHSA-px8p-9vwx-vf98
+  fflate@>=0.7.0 <0.7.5: ^0.7.5
