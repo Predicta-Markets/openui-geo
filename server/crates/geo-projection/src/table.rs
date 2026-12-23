@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::contract::{COLUMNS, ColumnKind};
+use crate::contract::{COLUMNS, ColumnKind, idx};
 
 /// A `period` value. Dates sort before years; within a kind, order is chronological.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +71,94 @@ impl Table {
                 Value::Object(obj)
             })
             .collect()
+    }
+
+    /// The table as a Parquet file with the contract's columns, so the query engine can read it.
+    /// A year `period` is written as an integer and a date `period` as text (`YYYY-MM-DD`).
+    pub fn to_parquet(&self) -> Result<Vec<u8>, String> {
+        use std::sync::Arc;
+
+        use arrow_array::{
+            ArrayRef, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
+        };
+        use arrow_schema::{DataType, Field, Schema};
+        use parquet::arrow::ArrowWriter;
+
+        let years = self
+            .rows
+            .iter()
+            .all(|r| matches!(r.get(idx::PERIOD), Some(Cell::Period(Period::Year(_)))));
+        let text = |j: usize| -> ArrayRef {
+            Arc::new(StringArray::from_iter(self.rows.iter().map(
+                |r| match r.get(j) {
+                    Some(Cell::Text(s)) => Some(s.clone()),
+                    Some(Cell::Period(p)) => Some(p.label()),
+                    _ => None,
+                },
+            )))
+        };
+        let number = |j: usize| -> ArrayRef {
+            Arc::new(Float64Array::from_iter(self.rows.iter().map(
+                |r| match r.get(j) {
+                    Some(Cell::Number(v)) => Some(*v),
+                    _ => None,
+                },
+            )))
+        };
+        let period: ArrayRef = if years {
+            Arc::new(Int64Array::from_iter(self.rows.iter().map(
+                |r| match r.get(idx::PERIOD) {
+                    Some(Cell::Period(Period::Year(y))) => Some(*y),
+                    _ => None,
+                },
+            )))
+        } else {
+            text(idx::PERIOD)
+        };
+        let projected: ArrayRef =
+            Arc::new(BooleanArray::from_iter(self.rows.iter().map(
+                |r| match r.get(idx::IS_PROJECTED) {
+                    Some(Cell::Bool(b)) => Some(*b),
+                    _ => None,
+                },
+            )));
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("feature_id", DataType::Utf8, false),
+            Field::new(
+                "period",
+                if years {
+                    DataType::Int64
+                } else {
+                    DataType::Utf8
+                },
+                false,
+            ),
+            Field::new("scenario", DataType::Utf8, true),
+            Field::new("value", DataType::Float64, true),
+            Field::new("low", DataType::Float64, true),
+            Field::new("high", DataType::Float64, true),
+            Field::new("is_projected", DataType::Boolean, true),
+            Field::new("method", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                text(idx::FEATURE_ID),
+                period,
+                text(idx::SCENARIO),
+                number(idx::VALUE),
+                number(idx::LOW),
+                number(idx::HIGH),
+                projected,
+                text(idx::METHOD),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let mut writer = ArrowWriter::try_new(&mut out, schema, None).map_err(|e| e.to_string())?;
+        writer.write(&batch).map_err(|e| e.to_string())?;
+        writer.close().map_err(|e| e.to_string())?;
+        Ok(out)
     }
 
     /// Min, max and mean of each numeric column that has at least one value.

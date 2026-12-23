@@ -131,7 +131,7 @@ fn valid_ident(s: &str) -> bool {
 }
 
 fn is_dataset_name(s: &str) -> bool {
-    s.starts_with("ds_") && valid_ident(s)
+    (s.starts_with("ds_") || s.starts_with("proj_")) && valid_ident(s)
 }
 
 struct Walker {
