@@ -5,3 +5,18 @@
 html {
   scrollbar-gutter: stable;
 }
+
+/* Dots that travel along the wires of the home page schematic, in the direction the data moves. */
+@keyframes wire-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.wire-flow {
+  animation: wire-flow 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wire-flow {
+    animation: none;
+  }
+}

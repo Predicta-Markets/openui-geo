@@ -2,221 +2,488 @@
 import { useState, type ReactNode } from 'react';
 import kenya from '@/data/kenya-counties.json';
 
-// How an answer becomes a map, from the question down to the host's storage. The site has no
-// geo-server behind it, so the map is SVG, drawn from the same county data as the captures
-// in docs/design/examples (see scripts/make-kenya-counties.py).
+// How an answer becomes a map, from the question down to the host's storage, drawn as a map sheet.
+// The site has no geo-server behind it, so the layers are SVG, drawn from the same data as the
+// captures in docs/design/examples (see scripts/make-kenya-counties.py).
+//
+// There are two sheets, wide and tall, built from the same parts. A container query picks one, so
+// the text stays readable on a phone and in the narrower docs column.
+
+const navy = '#001f3f';
+const panel = '#0b2f57';
+const line = '#3d6289';
+const ink = '#ffffff';
+const soft = '#b9cbdd';
+const lime = '#dbe64c';
+const mono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 type County = (typeof kenya.counties)[number];
 
-interface Scale {
-  title: string;
-  labels: string[];
-  colors: string[];
-  classOf: (c: County) => number;
-  text: (c: County) => string;
+const classOf = (value: number, breaks: number[]) => breaks.filter((b) => value >= b).length;
+const blues = ['#e9f1f9', '#c3d8ed', '#85bbdb', '#4393c7', '#1d5c99'];
+const oranges = ['#f8e3ce', '#f3c296', '#dd9058', '#b85f2f'];
+const viridis = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];
+
+interface Example {
+  question: string;
+  dataset: string;
+  about: string[];
+  code: string[];
+  layers: { name: string; note: string; plate: ReactNode }[];
 }
 
-const breaksToClass = (value: number, breaks: number[]) => breaks.filter((b) => value >= b).length;
-
-const density: Scale = {
-  title: 'People per km², 2020',
-  labels: ['0', '50', '150', '400', '1,000+'],
-  colors: ['#e9f1f9', '#c3d8ed', '#85bbdb', '#4393c7', '#1d5c99'],
-  classOf: (c) => breaksToClass(c.density, [50, 150, 400, 1000]),
-  text: (c) => `${c.name}: ${c.density.toLocaleString('en')} people per km²`,
-};
-
-const change: Scale = {
-  title: 'Change, 2020 to 2030',
-  labels: ['+10%', '+15%', '+25%', '+35%'],
-  colors: ['#f8e3ce', '#f3c296', '#dd9058', '#b85f2f'],
-  classOf: (c) => breaksToClass(c.change, [15, 25, 35]),
-  text: (c) => `${c.name}: +${c.change}%, projected`,
-};
-
-const examples = [
+const examples: Example[] = [
   {
-    question: 'Where do most people live in Kenya?',
-    brief: ['ds_ke_counties', '47 counties: population, and density in people per km²'],
-    code: `counties = VectorLayer("counties", "ds_ke_counties",
-  "density", "sequential", [0, 50, 150, 400, 1000, 6000])
-legend = MapLegend("People per km²", "counties")
-root = GeoMap([37.9, 0.3], 5, "light", [counties, legend])`,
-    scale: density,
-    projected: false,
+    question: 'Where do people live in Kenya?',
+    dataset: 'ds_ke_counties',
+    about: ['47 counties, 2020', 'population', 'density, people per km²'],
+    code: [
+      'grid = RasterLayer("grid",',
+      '  "ds_ke_grid", "viridis", [0, 300])',
+      'counties = VectorLayer("counties",',
+      '  "ds_ke_counties", "density",',
+      '  "sequential", [0, 50, 150,',
+      '  400, 1000, 6000])',
+      'towns = PointLayer("towns",',
+      '  "ds_ke_towns", null, "population")',
+      'root = GeoMap([37.9, 0.3], 5,',
+      '  "light", [grid, counties, towns])',
+    ],
+    layers: [
+      { name: 'PointLayer', note: 'towns', plate: <Towns /> },
+      { name: 'VectorLayer', note: 'people per km²', plate: <Counties /> },
+      { name: 'RasterLayer', note: 'population grid', plate: <Grid /> },
+    ],
   },
   {
     question: 'How could that change by 2030?',
-    brief: ['proj_ke_population', 'Observed 2020, projected to 2030: low, baseline and high'],
-    code: `change = ChangeLayer("change", "proj_ke_population",
-  2020, 2030, "baseline", "percent")
-years = TimeSlider("proj_ke_population", "period",
-  false, "year", 2030)
-root = GeoMap([37.9, 0.3], 5, "light", [change, years])`,
-    scale: change,
-    projected: true,
+    dataset: 'proj_ke_population',
+    about: ['Observed 2020', 'Projected to 2030', 'low, baseline and high'],
+    code: [
+      'grid = RasterLayer("grid",',
+      '  "ds_ke_grid", "viridis", [0, 300])',
+      'change = ChangeLayer("change",',
+      '  "proj_ke_population",',
+      '  2020, 2030, "baseline", "percent")',
+      'years = TimeSlider(',
+      '  "proj_ke_population", "period")',
+      'root = GeoMap([37.9, 0.3], 5,',
+      '  "light", [grid, change, years])',
+    ],
+    layers: [
+      { name: 'TimeSlider', note: '2020 to 2030', plate: <Years /> },
+      { name: 'ChangeLayer', note: 'projected', plate: <Counties projected /> },
+      { name: 'RasterLayer', note: 'population grid', plate: <Grid /> },
+    ],
   },
 ];
 
-const serverParts = [
-  ['Dataset registry', 'Uploads and links, each with an ID'],
-  ['Read-only SQL', 'SELECT only, row limit, timeout'],
-  ['Tiles', 'Vector and raster, for the map'],
-  ['Boundaries', 'Matches place names to codes'],
-  ['Projection checks', 'Validates forecasts you computed'],
-];
-
-const storage = ['PostGIS', 'GeoParquet', 'PMTiles', 'Cloud-optimised GeoTIFF', 'S3-compatible storage'];
-
 export function SystemDiagram() {
   const [picked, setPicked] = useState(0);
-  const example = examples[picked]!;
+  const props = { example: examples[picked]!, picked, onPick: setPicked };
   return (
     <figure className="not-prose @container">
-      <div className="rounded-xl border bg-fd-card p-4 @3xl:p-6">
-        <PartHeading title="Your app" note="Your model, your prompts, your users" />
-        <div className="mt-4 grid gap-4 @3xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @3xl:gap-6">
-          <div className="flex min-w-0 flex-col gap-4">
-            <div role="group" aria-label="Pick a question" className="flex flex-col gap-2">
-              <span className="text-sm text-fd-muted-foreground">Someone asks</span>
-              {examples.map((e, i) => (
-                <button
-                  key={e.question}
-                  type="button"
-                  aria-pressed={i === picked}
-                  onClick={() => setPicked(i)}
-                  className="w-fit cursor-pointer rounded-2xl rounded-bl-sm border px-4 py-2 text-left text-sm font-medium transition-colors hover:border-[#00804c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00804c] aria-pressed:border-[#dbe64c] aria-pressed:bg-[#dbe64c] aria-pressed:text-[#001f3f]"
-                >
-                  {e.question}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-col gap-2">
-              <span className="text-sm text-fd-muted-foreground">geo-server tells your model what data there is</span>
-              <p className="rounded-lg border bg-fd-background px-4 py-3 text-sm">
-                <code className="font-medium">{example.brief[0]}</code>
-                <span className="mt-0.5 block text-fd-muted-foreground">{example.brief[1]}</span>
-              </p>
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <span className="text-sm text-fd-muted-foreground">Your model names the data and how to show it, never the shapes</span>
-              <pre className="min-h-32 flex-1 overflow-x-auto rounded-lg border bg-fd-background p-4 text-[13px] leading-6" tabIndex={0}>
-                <code>{example.code}</code>
-              </pre>
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            <span className="text-sm text-fd-muted-foreground">The components draw the map</span>
-            <CountyMap scale={example.scale} projected={example.projected} />
-          </div>
-        </div>
-      </div>
-
-      <Links labels={["Dataset briefs, prompt text and tools, for the model", "Tiles and rows, for the map"]} />
-
-      <div className="rounded-xl bg-[#001f3f] p-4 text-white @3xl:p-6 dark:bg-[#0a2c50]">
-        <PartHeading title="geo-server" note="One Docker image, one URL" onDark />
-        <ul className="mt-4 grid gap-x-6 gap-y-4 @md:grid-cols-2 @3xl:grid-cols-5">
-          {serverParts.map(([name, text]) => (
-            <li key={name} className="border-t-2 border-[#dbe64c] pt-2">
-              <span className="block text-sm font-medium">{name}</span>
-              <span className="mt-0.5 block text-sm text-[#b9c9da]">{text}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <Links labels={["Files and tables, read in place or uploaded"]} />
-
-      <div className="rounded-xl border bg-fd-card p-4 @3xl:p-6">
-        <PartHeading title="Your data" note="In your own database and bucket" />
-        <ul className="mt-3 flex flex-wrap gap-2 text-sm">
-          {storage.map((s) => (
-            <li key={s} className="rounded-md border bg-fd-background px-3 py-1">
-              {s}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <WideSheet {...props} />
+      <TallSheet {...props} />
       <figcaption className="mt-3 text-sm text-fd-muted-foreground">
-        Density from WorldPop 2020 counts (CC BY 4.0) and geoBoundaries counties. The 2030 growth rates are made up to show how
-        projected values look.
+        Pick a question to see its answer. Counties from geoBoundaries, population from WorldPop 2020 (CC BY 4.0), towns from
+        Natural Earth. The 2030 growth rates are made up to show how projected values look.
       </figcaption>
     </figure>
   );
 }
 
-function PartHeading({ title, note, onDark }: { title: string; note: string; onDark?: boolean }) {
+interface SheetProps {
+  example: Example;
+  picked: number;
+  onPick: (index: number) => void;
+}
+
+function WideSheet({ example, picked, onPick }: SheetProps) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3">
-      <span className="text-lg font-semibold">{title}</span>
-      <span className={onDark ? 'text-sm text-[#b9c9da]' : 'text-sm text-fd-muted-foreground'}>{note}</span>
-    </div>
+    <Sheet width={1200} height={868} className="hidden @3xl:block">
+      <Region x={40} y={40} width={1120} height={486} title="Your app" />
+      <Wire d={picked === 0 ? 'M356 118H396' : 'M356 168H396'} />
+      <Wire d="M620 184V232" />
+      <Wire d="M724 330H768" />
+      <Wire d="M200 588V434" />
+      <Wire d="M344 320H370V208H480V184" />
+      <Wire d="M950 588V462" />
+      <Wire d="M600 760V712" />
+      <Label x={214} y={560}>What data there is</Label>
+      <Label x={964} y={560}>Tiles and rows</Label>
+      <Label x={614} y={741}>Read in place, or uploaded</Label>
+
+      <Questions x={64} y={98} width={292} picked={picked} onPick={onPick} />
+      <Brief x={64} y={278} width={280} example={example} />
+      <Model x={396} y={88} width={328} />
+      <Code x={396} y={232} width={328} lines={example.code} />
+      <Stack x={768} y={66} layers={example.layers} />
+      <Server x={40} y={588} width={1120} height={124} columns={5} />
+      <Storage x={40} y={760} width={1120} height={68} columns={5} />
+    </Sheet>
   );
 }
 
-function Links({ labels }: { labels: string[] }) {
+function TallSheet({ example, picked, onPick }: SheetProps) {
   return (
-    <div className="flex flex-wrap justify-around gap-x-6 px-4">
-      {labels.map((label) => (
-        <VerticalArrow key={label}>{label}</VerticalArrow>
-      ))}
-    </div>
+    <Sheet width={400} height={1810} className="@3xl:hidden">
+      <Region x={20} y={20} width={360} height={1214} title="Your app" />
+      <Wire d="M200 174V214" />
+      <Wire d="M200 370V410" />
+      <Wire d="M200 506V546" />
+      <Wire d="M200 748V788" />
+      <Wire d="M100 1290V1234" />
+      <Wire d="M100 1622V1566" />
+      <Label x={114} y={1267}>Briefs, tiles and rows</Label>
+      <Label x={114} y={1599}>Read in place, or uploaded</Label>
+
+      <Questions x={36} y={74} width={328} picked={picked} onPick={onPick} />
+      <Brief x={36} y={214} width={328} example={example} />
+      <Model x={36} y={410} width={328} />
+      <Code x={36} y={546} width={328} lines={example.code} />
+      <Stack x={16} y={800} scale={0.94} gap={112} layers={example.layers} />
+      <Server x={20} y={1290} width={360} height={276} columns={2} />
+      <Storage x={20} y={1622} width={360} height={164} columns={2} />
+    </Sheet>
   );
 }
 
-/** Everything flows up the page: from storage, through geo-server, to the app. */
-function VerticalArrow({ children }: { children: ReactNode }) {
+/** The sheet: a navy ground, a faint graticule and the ruled border of a printed map. */
+function Sheet({ width, height, className, children }: { width: number; height: number; className: string; children: ReactNode }) {
+  const grid = [];
+  for (let x = 80; x < width; x += 80) grid.push(`M${x} 8V${height - 8}`);
+  for (let y = 80; y < height; y += 80) grid.push(`M8 ${y}H${width - 8}`);
   return (
-    <span className="flex items-center gap-2 text-sm text-fd-muted-foreground">
-      <svg width="12" height="44" viewBox="0 0 12 44" fill="none" stroke="#00804c" strokeWidth="2" aria-hidden="true" className="shrink-0 dark:stroke-[#dbe64c]">
-        <path d="M6 44V2M1.5 7 6 2l4.5 5" />
-      </svg>
+    <svg viewBox={`0 0 ${width} ${height}`} className={`w-full rounded-lg ${className}`} fontFamily="inherit">
+      <rect width={width} height={height} fill={navy} />
+      <path d={grid.join('')} stroke="#0f3358" />
+      <rect x="6" y="6" width={width - 12} height={height - 12} fill="none" stroke={line} strokeWidth="5" />
+      <rect x="6" y="6" width={width - 12} height={height - 12} fill="none" stroke="#e6edf4" strokeWidth="3" strokeDasharray="40 40" />
       {children}
-    </span>
+    </svg>
   );
 }
 
-function CountyMap({ scale, projected }: { scale: Scale; projected: boolean }) {
+function Region({ x, y, width, height, title }: { x: number; y: number; width: number; height: number; title: string }) {
   return (
-    <div className="relative flex-1 overflow-hidden rounded-lg border bg-[#f3f4f0] p-4 text-[#14243a]">
-      <svg
-        viewBox={`-3 -3 ${kenya.width + 6} ${kenya.height + 6}`}
-        role="img"
-        aria-label={`Map of Kenya's 47 counties. ${scale.title}${projected ? ', projected' : ''}.`}
-        className="mx-auto h-80 w-full"
-      >
-        {kenya.counties.map((c) => (
-          <path
-            key={c.name}
-            d={c.d}
-            fill={scale.colors[scale.classOf(c)]}
-            stroke={projected ? '#3b4350' : '#fff'}
-            strokeWidth={projected ? 1 : 0.9}
-            strokeDasharray={projected ? '4 2.5' : undefined}
-            strokeLinejoin="round"
-            className="transition-[fill] duration-500 hover:brightness-90 motion-reduce:transition-none"
+    <g>
+      <rect x={x} y={y} width={width} height={height} rx="10" fill="#062746" stroke={line} />
+      <text x={x + 24} y={y + 34} fill={ink} fontSize="19" fontWeight="600">
+        {title}
+      </text>
+    </g>
+  );
+}
+
+function Wire({ d }: { d: string }) {
+  return (
+    <g fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} stroke="#5d7f3a" strokeWidth="2" />
+      <path d={d} stroke={lime} strokeWidth="5" strokeDasharray="0 28" className="wire-flow" />
+    </g>
+  );
+}
+
+function Label({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+  return (
+    <text x={x} y={y} fill={soft} fontSize="14">
+      {children}
+    </text>
+  );
+}
+
+function Questions({ x, y, width, picked, onPick }: { x: number; y: number; width: number; picked: number; onPick: (i: number) => void }) {
+  return (
+    <foreignObject x={x - 4} y={y - 4} width={width + 8} height={108}>
+      <div role="group" aria-label="Pick a question" className="flex flex-col gap-2.5 p-1">
+        {examples.map((e, i) => (
+          <button
+            key={e.question}
+            type="button"
+            aria-pressed={i === picked}
+            onClick={() => onPick(i)}
+            className="h-10 w-full cursor-pointer rounded-2xl rounded-bl-sm border border-[#5f82a6] bg-[#0b2f57] px-4 text-left text-[15px] font-medium text-white transition-colors hover:border-[#dbe64c] focus-visible:outline-2 focus-visible:outline-[#dbe64c] aria-pressed:border-[#dbe64c] aria-pressed:bg-[#dbe64c] aria-pressed:text-[#001f3f]"
           >
-            <title>{scale.text(c)}</title>
-          </path>
+            {e.question}
+          </button>
         ))}
-      </svg>
-      {projected && (
-        <span className="absolute top-3 right-3 rounded-full border border-dashed border-[#14243a] bg-white px-2.5 py-0.5 text-xs font-semibold">
-          Projected
-        </span>
-      )}
-      <div className="mt-3 w-full max-w-64 rounded-md border border-[#dfe3e8] bg-white p-3 text-xs">
-        <span className="font-semibold">{scale.title}</span>
-        <div className="mt-2 grid" style={{ gridTemplateColumns: `repeat(${scale.colors.length}, 1fr)` }}>
-          {scale.colors.map((color, i) => (
-            <span key={color}>
-              <span className="block h-2.5" style={{ background: color }} />
-              <span className="mt-1 block tabular-nums">{scale.labels[i]}</span>
-            </span>
-          ))}
-        </div>
       </div>
-    </div>
+    </foreignObject>
+  );
+}
+
+function Brief({ x, y, width, example }: { x: number; y: number; width: number; example: Example }) {
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height="156" rx="8" fill={panel} stroke={line} />
+      <path d={`M${x} ${y + 44}H${x + width}`} stroke={line} />
+      <text x={x + 18} y={y + 28} fill={lime} fontSize="15" fontFamily={mono}>
+        {example.dataset}
+      </text>
+      {example.about.map((text, i) => (
+        <g key={text}>
+          <rect x={x + 18} y={y + 62 + i * 29} width="8" height="8" rx="2" fill="#85bbdb" />
+          <text x={x + 38} y={y + 71 + i * 29} fill={ink} fontSize="15">
+            {text}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Model({ x, y, width }: { x: number; y: number; width: number }) {
+  // Nodes and links: the usual sign for a neural network.
+  const left = [22, 48, 74];
+  const right = [35, 61];
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height="96" rx="8" fill={lime} />
+      <g transform={`translate(${x + 26} ${y})`} stroke={navy} strokeWidth="1.5" fill={navy} aria-hidden="true">
+        {left.flatMap((a) => right.map((b) => <path key={`${a}-${b}`} d={`M0 ${a}L30 ${b}`} />))}
+        {right.map((b) => <path key={b} d={`M30 ${b}L56 48`} />)}
+        {left.map((a) => <circle key={a} cx="0" cy={a} r="5" />)}
+        {right.map((b) => <circle key={b} cx="30" cy={b} r="5" />)}
+        <circle cx="56" cy="48" r="6" />
+      </g>
+      <text x={x + 106} y={y + 42} fill={navy} fontSize="19" fontWeight="600">
+        Your model
+      </text>
+      <text x={x + 106} y={y + 65} fill={navy} fontSize="14">
+        Claude, or OpenAI-compatible
+      </text>
+    </g>
+  );
+}
+
+function Code({ x, y, width, lines }: { x: number; y: number; width: number; lines: string[] }) {
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height="202" rx="8" fill="#f7f9fb" />
+      <g fontFamily={mono} fontSize="14" fill="#14243a">
+        {lines.map((text, i) => (
+          <text key={text} x={x + 16} y={y + (202 - (lines.length - 1) * 19) / 2 + 5 + i * 19} xmlSpace="preserve">
+            <CodeLine text={text} />
+          </text>
+        ))}
+      </g>
+    </g>
+  );
+}
+
+/** Component names stand out, because each one is a layer in the stack beside it. */
+function CodeLine({ text }: { text: string }) {
+  const match = text.match(/^(\w+ = )(\w+)(.*)$/);
+  if (!match) return text;
+  return (
+    <>
+      {match[1]}
+      <tspan fill="#00704a" fontWeight="700">
+        {match[2]}
+      </tspan>
+      {match[3]}
+    </>
+  );
+}
+
+// The plates of the stack are lying sheets: this matrix tilts a north-up map.
+const tilt = 'matrix(.53 .12 -.27 .24 0 0)';
+const plate = { x: -20, y: -16, w: 440, h: 540 };
+const corner = (px: number, py: number) => [0.53 * px - 0.27 * py, 0.12 * px + 0.24 * py] as const;
+
+function Stack({ x, y, scale = 1, gap = 112, layers }: { x: number; y: number; scale?: number; gap?: number; layers: Example['layers'] }) {
+  const [leftX, leftY] = corner(plate.x, plate.y + plate.h);
+  const [rightX, rightY] = corner(plate.x + plate.w, plate.y);
+  const [frontX, frontY] = corner(plate.x + plate.w, plate.y + plate.h);
+  const drop = gap * (layers.length - 1);
+  return (
+    <g transform={`translate(${x} ${y}) scale(${scale}) translate(${-leftX} 8)`}>
+      <g stroke={line} aria-hidden="true">
+        <path d={`M${leftX} ${leftY}v${drop}M${rightX} ${rightY}v${drop}`} />
+      </g>
+      {[...layers.keys()].reverse().map((i) => (
+        <g key={`${layers[i]!.name}-${layers[i]!.note}`} transform={`translate(0 ${i * gap})`}>
+          <g transform={tilt}>
+            <rect
+              x={plate.x}
+              y={plate.y}
+              width={plate.w}
+              height={plate.h}
+              rx="14"
+              fill={i === layers.length - 1 ? '#0d3663' : '#1a4a7d'}
+              fillOpacity={i === layers.length - 1 ? 1 : 0.55}
+              stroke="#7fa3c6"
+              strokeWidth="2"
+            />
+            {layers[i]!.plate}
+          </g>
+        </g>
+      ))}
+      <path d={`M${frontX} ${frontY}v${drop}`} stroke={line} aria-hidden="true" />
+      {layers.map((layer, i) => (
+        <g key={layer.name} transform={`translate(${frontX - 6} ${frontY + i * gap - 18})`}>
+          <rect width="136" height="46" rx="6" fill={navy} stroke="#7fa3c6" />
+          <text x="12" y="19" fill={ink} fontSize="15" fontWeight="600">
+            {layer.name}
+          </text>
+          <text x="12" y="37" fill={soft} fontSize="14">
+            {layer.note}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Counties({ projected }: { projected?: boolean }) {
+  const fill = (c: County) =>
+    projected ? oranges[classOf(c.change, [15, 25, 35])] : blues[classOf(c.density, [50, 150, 400, 1000])];
+  return (
+    <g stroke={projected ? '#3b2a1c' : navy} strokeWidth={projected ? 1.8 : 1} strokeDasharray={projected ? '6 4' : undefined} strokeLinejoin="round">
+      {kenya.counties.map((c) => (
+        <path key={c.name} d={c.d} fill={fill(c)}>
+          <title>{projected ? `${c.name}: +${c.change}%, projected` : `${c.name}: ${c.density.toLocaleString('en')} people per km²`}</title>
+        </path>
+      ))}
+    </g>
+  );
+}
+
+function Outline() {
+  return (
+    <g fill="#ffffff14" stroke="#8fb0cf" strokeOpacity=".45">
+      {kenya.counties.map((c) => (
+        <path key={c.name} d={c.d} />
+      ))}
+    </g>
+  );
+}
+
+function Grid() {
+  const [w, h] = kenya.cellSize as [number, number];
+  return (
+    <g>
+      {(kenya.cells as [number, number, number][]).map(([x, y, k]) => (
+        <rect key={`${x},${y}`} x={x} y={y} width={w - 1.5} height={h - 1.5} fill={viridis[k]} />
+      ))}
+    </g>
+  );
+}
+
+function Towns() {
+  return (
+    <>
+      <Outline />
+      <g fill={lime} fillOpacity=".85" stroke={navy} strokeWidth="1.5">
+        {kenya.towns.map((t) => (
+          <circle key={t.name} cx={t.at[0]} cy={t.at[1]} r={6 + Math.sqrt(t.population) / 62}>
+            <title>{`${t.name}: ${t.population.toLocaleString('en')} people`}</title>
+          </circle>
+        ))}
+      </g>
+    </>
+  );
+}
+
+function Years() {
+  const years = [2020, 2022, 2024, 2026, 2028, 2030];
+  return (
+    <>
+      <Outline />
+      <g transform="translate(10 250)">
+        <path d="M0 0H380" stroke={lime} strokeWidth="10" strokeLinecap="round" />
+        {years.map((year, i) => (
+          <g key={year} transform={`translate(${i * 76} 0)`}>
+            <circle r="9" fill={i === 0 ? ink : navy} stroke={ink} strokeWidth="3" strokeDasharray={i === 0 ? undefined : '5 4'} />
+            <text y="48" textAnchor="middle" fill={ink} fontSize="27" fontWeight="600">
+              {i % 5 === 0 ? year : ''}
+            </text>
+          </g>
+        ))}
+        <circle cx="380" r="20" fill={lime} stroke={navy} strokeWidth="4" />
+      </g>
+    </>
+  );
+}
+
+interface BoxProps {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  columns: number;
+}
+
+const serverParts: { name: string; text: string; icon: ReactNode }[] = [
+  { name: 'Dataset registry', text: 'An ID for each file', icon: <path d="M2 4h24v6H2zM2 13h24v6H2zM2 22h24v5H2zM6 7h1M6 16h1M6 24.500h1" /> },
+  { name: 'Read-only SQL', text: 'Row limit, timeout', icon: <path d="M2 4h26v23H2zM2 10h26M7 15l4 3.500-4 3.500M14 22h8" /> },
+  { name: 'Tiles', text: 'Vector and raster', icon: <path d="M2 3h11v11H2zM17 3h11v11H17zM2 18h11v11H2zM17 18h11v11H17z" /> },
+  { name: 'Boundaries', text: 'Names to codes', icon: <path d="M3 9l9-6 15 5-2 12-11 8L4 22zM12 3l3 12 10 5M15 15L4 22" /> },
+  { name: 'Projection checks', text: 'For your forecasts', icon: <><path d="M2 3v25h27M6 22l7-6" /><path d="M13 16l6-3 8-9" strokeDasharray="3 3" /></> },
+];
+
+function Server({ x, y, width, height, columns }: BoxProps) {
+  const inner = (width - 48) / columns;
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height={height} rx="10" fill={panel} stroke={lime} strokeWidth="2" />
+      <text x={x + 24} y={y + 34} fill={ink} fontSize="19" fontWeight="600">
+        geo-server
+        <tspan dx="14" fill={soft} fontSize="14" fontWeight="400">
+          One Docker image, one URL
+        </tspan>
+      </text>
+      {serverParts.map((part, i) => {
+        const px = x + 24 + (i % columns) * inner;
+        const py = y + 60 + Math.floor(i / columns) * 72;
+        return (
+          <g key={part.name} transform={`translate(${px} ${py})`}>
+            <g fill="none" stroke={lime} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+              {part.icon}
+            </g>
+            <text x="40" y="13" fill={ink} fontSize={columns === 2 ? 13 : 15} fontWeight="600">
+              {part.name}
+            </text>
+            <text x="40" y="32" fill={soft} fontSize={columns === 2 ? 12 : 14}>
+              {part.text}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+const stores: { name: string; icon: ReactNode }[] = [
+  { name: 'PostGIS', icon: <path d="M2 6c0-5 24-5 24 0v16c0 5-24 5-24 0zM2 6c0 5 24 5 24 0M2 14c0 5 24 5 24 0" /> },
+  { name: 'GeoParquet', icon: <path d="M4 2h14l6 6v20H4zM18 2v6h6M8 14h12M8 19h12M8 24h12" /> },
+  { name: 'PMTiles', icon: <path d="M10 2h8v7h-8zM5 11h9v7H5zM14 11h9v7h-9zM1 20h9v7H1zM10 20h9v7h-9zM19 20h9v7h-9z" /> },
+  { name: 'GeoTIFF', icon: <path d="M2 3h25v25H2zM2 11.300h25M2 19.600h25M10.300 3v25M18.600 3v25" /> },
+  { name: 'S3 bucket', icon: <path d="M2 6c0-5 24-5 24 0l-4 20c-1 3-15 3-16 0zM2 6c0 5 24 5 24 0" /> },
+];
+
+function Storage({ x, y, width, height, columns }: BoxProps) {
+  // On the wide sheet the title takes the first column's width, so the icons share what is left.
+  const wide = columns > 2;
+  const start = wide ? 170 : 24;
+  const inner = (width - start - 24) / columns;
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height={height} rx="10" fill="#062746" stroke={line} />
+      <text x={x + 24} y={y + (wide ? height / 2 + 7 : 34)} fill={ink} fontSize="19" fontWeight="600">
+        Your data
+      </text>
+      {stores.map((store, i) => (
+        <g key={store.name} transform={`translate(${x + start + (i % columns) * inner} ${y + (wide ? height / 2 - 15 : 52 + Math.floor(i / columns) * 37)})`}>
+          <g transform={wide ? undefined : 'scale(.8)'} fill="none" stroke="#85bbdb" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+            {store.icon}
+          </g>
+          <text x="40" y={wide ? 20 : 17} fill={ink} fontSize="15">
+            {store.name}
+          </text>
+        </g>
+      ))}
+    </g>
   );
 }
