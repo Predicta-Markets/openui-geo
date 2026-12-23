@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { Logo } from '@/components/logo';
-import { SampleMap } from '@/components/sample-map';
 import { appDescription, appName } from '@/lib/shared';
 
 export default function Home() {
@@ -37,15 +36,36 @@ export default function Home() {
         <div className="max-w-2xl">
           <h2 className="text-2xl font-semibold">What a host's model composes</h2>
           <p className="mt-1 text-fd-muted-foreground">
-            The model names a dataset and a measure. It never writes coordinates. These two maps show the kind of
-            answer the components draw. The boundaries are real, the values are samples, and projected values
-            look different from observed ones.
+            The model names a dataset and a measure. It never writes coordinates. These maps are drawn from real
+            data by the same components your app gets.
           </p>
         </div>
+        <figure className="overflow-hidden rounded-lg border bg-fd-card">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/design/examples/levdex-kenya-provinces-dashboard.png" alt="A LevDex dashboard with a Kenya county choropleth, legend and chart" className="w-full" />
+          <figcaption className="p-3 text-sm text-fd-muted-foreground">Kenya counties in LevDex, the first host app.</figcaption>
+        </figure>
         <div className="grid gap-6 md:grid-cols-2">
-          <SampleMap mode="observed" title="Registrations by province, 2024" caption="Observed, in thousands" />
-          <SampleMap mode="projected" title="Change in registrations, 2024 to 2030" caption="Baseline scenario" />
+          {[
+            ['population-density-kenya-counties.png', 'Population density, Kenya counties', 'A vector layer in five classes. WorldPop 2020 and geoBoundaries.'],
+            ['population-grid-kenya.png', 'Population grid, Kenya', 'A raster layer at one square kilometre. WorldPop 2020.'],
+            ['component-ChangeLayer.png', 'Projected change, 2026 against 2020', 'Dashed outlines and a Projected tag. The growth rates are illustrative.'],
+            ['component-HexLayer.png', 'Places summed per hexagon', 'Natural Earth populated places over county density.'],
+          ].map(([file, title, text]) => (
+            <figure key={file} className="overflow-hidden rounded-lg border bg-fd-card">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/design/examples/${file}`} alt={title} className="w-full" />
+              <figcaption className="p-3 text-sm">
+                <span className="block font-medium">{title}</span>
+                <span className="text-fd-muted-foreground">{text}</span>
+              </figcaption>
+            </figure>
+          ))}
         </div>
+        <p className="text-sm text-fd-muted-foreground">
+          See every component on the <Link className="underline" href="/docs/components/">components page</Link>, and how a
+          projection file becomes a map in the <Link className="underline" href="/docs/projection-contract/">projection contract</Link>.
+        </p>
       </section>
     </main>
   );
