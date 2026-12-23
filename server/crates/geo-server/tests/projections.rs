@@ -662,9 +662,10 @@ async fn expired_projections_go_unless_pinned() {
     assert!(geo_registry::get(&env.db.pool, &a).await.unwrap().is_none());
     let kept = geo_registry::get(&env.db.pool, &b).await.unwrap().unwrap();
     assert!(kept.pinned);
-    assert!(
-        env.store.0.lock().unwrap().is_empty(),
-        "a projection is not managed, so no file is removed"
+    assert_eq!(
+        *env.store.0.lock().unwrap(),
+        std::slice::from_ref(&a),
+        "the expired projection's stored copy is removed, and the pinned one's is kept"
     );
     env.db.drop_db().await;
 }
