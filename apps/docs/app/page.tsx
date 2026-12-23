@@ -5,7 +5,7 @@ import { Goals } from '@/components/goals';
 import { SystemDiagram } from '@/components/system-diagram';
 import release from '@/content/release.json';
 import { baseOptions } from '@/lib/layout.shared';
-import { basePath } from '@/lib/shared';
+import { appName, basePath } from '@/lib/shared';
 
 const renders = [
   ['RasterLayer', 'Raster grid', 'Population per square kilometre'],
@@ -30,10 +30,11 @@ export default function Home() {
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-20 px-4 py-14 sm:px-6 md:py-20">
         <section>
           <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-balance md:text-5xl">
-            Let your model answer with a map
+            {appName}
           </h1>
-          <p className="mt-5 max-w-2xl text-lg text-fd-muted-foreground">
-            openui-geo adds map components to OpenUI and one server behind them. Your model picks a dataset and writes a
+          <p className="mt-4 text-xl font-medium md:text-2xl">Let your model answer with a map</p>
+          <p className="mt-3 max-w-2xl text-lg text-fd-muted-foreground">
+            It adds map components to OpenUI and one server behind them. Your model picks a dataset and writes a
             few lines. The components fetch the tiles and draw the map.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
@@ -88,7 +89,7 @@ export default function Home() {
 
         <Section
           title="In use at LevDex"
-          intro="LevDex is the first app built on openui-geo. Asked for the area of each Kenyan province, its model composed the map, and the app added the totals and the bar chart."
+          intro="LevDex is the first app built on Open UI Geo. Asked for the area of each Kenyan province, its model composed the map, and the app added the totals and the bar chart."
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img

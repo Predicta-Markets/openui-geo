@@ -142,5 +142,5 @@ for (const file of readdirSync(docsDir).filter((f) => f.endsWith('.md')).sort())
   write(slug, join(docsDir, file), 'docs', titles[slug]);
 }
 
-writeFileSync(join(outDir, 'meta.json'), `${JSON.stringify({ title: 'openui-geo', pages: nav }, null, 2)}\n`);
+writeFileSync(join(outDir, 'meta.json'), `${JSON.stringify({ title: 'Open UI Geo', pages: nav }, null, 2)}\n`);
 console.log(`sync-content: wrote ${nav.filter((n) => !n.startsWith('---')).length} pages to content/docs`);
