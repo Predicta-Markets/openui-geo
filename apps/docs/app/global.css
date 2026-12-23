@@ -20,3 +20,35 @@ html {
     animation: none;
   }
 }
+
+/* The home page schematic. Its grounds are neutral, so the only strong colours are the map data and the accent. */
+.schematic {
+  --sch-ground: #fbfbfb;
+  --sch-grid: #f0f1f2;
+  --sch-region: #f6f7f7;
+  --sch-panel: #ffffff;
+  --sch-line: #d3d8dd;
+  --sch-frame: #8a939c;
+  --sch-ink: #14243a;
+  --sch-soft: #5a6672;
+  --sch-accent: #00804c;
+  --sch-wire: #b9d3c6;
+  --sch-plate: #e9edf0;
+  --sch-plate-line: #aab4be;
+  --sch-border: #6f8296;
+}
+.dark .schematic {
+  --sch-ground: #151515;
+  --sch-grid: #1c1c1c;
+  --sch-region: #1a1a1a;
+  --sch-panel: #212121;
+  --sch-line: #383838;
+  --sch-frame: #6b6b6b;
+  --sch-ink: #f1f1f1;
+  --sch-soft: #a6a6a6;
+  --sch-accent: #dbe64c;
+  --sch-wire: #54582c;
+  --sch-plate: #2b2d2f;
+  --sch-plate-line: #5d6266;
+  --sch-border: #20262c;
+}

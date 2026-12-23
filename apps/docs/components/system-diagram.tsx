@@ -9,12 +9,15 @@ import kenya from '@/data/kenya-counties.json';
 // There are two sheets, wide and tall, built from the same parts. A container query picks one, so
 // the text stays readable on a phone and in the narrower docs column.
 
-const navy = '#001f3f';
-const panel = '#0b2f57';
-const line = '#3d6289';
-const ink = '#ffffff';
-const soft = '#b9cbdd';
-const lime = '#dbe64c';
+// Set per theme in app/global.css.
+const ground = 'var(--sch-ground)';
+const region = 'var(--sch-region)';
+const panel = 'var(--sch-panel)';
+const line = 'var(--sch-line)';
+const ink = 'var(--sch-ink)';
+const soft = 'var(--sch-soft)';
+const accent = 'var(--sch-accent)';
+const plateLine = 'var(--sch-plate-line)';
 const mono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 type County = (typeof kenya.counties)[number];
@@ -149,17 +152,17 @@ function TallSheet({ example, picked, onPick }: SheetProps) {
   );
 }
 
-/** The sheet: a navy ground, a faint graticule and the ruled border of a printed map. */
+/** The sheet: a quiet ground, a faint graticule and the ruled border of a printed map. */
 function Sheet({ width, height, className, children }: { width: number; height: number; className: string; children: ReactNode }) {
   const grid = [];
   for (let x = 80; x < width; x += 80) grid.push(`M${x} 8V${height - 8}`);
   for (let y = 80; y < height; y += 80) grid.push(`M8 ${y}H${width - 8}`);
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className={`w-full rounded-lg ${className}`} fontFamily="inherit">
-      <rect width={width} height={height} fill={navy} />
-      <path d={grid.join('')} stroke="#0f3358" />
+    <svg viewBox={`0 0 ${width} ${height}`} className={`schematic w-full rounded-lg ${className}`} fontFamily="inherit">
+      <rect width={width} height={height} fill={ground} />
+      <path d={grid.join('')} stroke="var(--sch-grid)" />
       <rect x="6" y="6" width={width - 12} height={height - 12} fill="none" stroke={line} strokeWidth="5" />
-      <rect x="6" y="6" width={width - 12} height={height - 12} fill="none" stroke="#e6edf4" strokeWidth="3" strokeDasharray="40 40" />
+      <rect x="6" y="6" width={width - 12} height={height - 12} fill="none" stroke="var(--sch-frame)" strokeWidth="3" strokeDasharray="40 40" />
       {children}
     </svg>
   );
@@ -168,7 +171,7 @@ function Sheet({ width, height, className, children }: { width: number; height: 
 function Region({ x, y, width, height, title }: { x: number; y: number; width: number; height: number; title: string }) {
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} rx="10" fill="#062746" stroke={line} />
+      <rect x={x} y={y} width={width} height={height} rx="10" fill={region} stroke={line} />
       <text x={x + 24} y={y + 34} fill={ink} fontSize="19" fontWeight="600">
         {title}
       </text>
@@ -179,8 +182,8 @@ function Region({ x, y, width, height, title }: { x: number; y: number; width: n
 function Wire({ d }: { d: string }) {
   return (
     <g fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={d} stroke="#5d7f3a" strokeWidth="2" />
-      <path d={d} stroke={lime} strokeWidth="5" strokeDasharray="0 28" className="wire-flow" />
+      <path d={d} stroke="var(--sch-wire)" strokeWidth="2" />
+      <path d={d} stroke={accent} strokeWidth="5" strokeDasharray="0 28" className="wire-flow" />
     </g>
   );
 }
@@ -203,7 +206,7 @@ function Questions({ x, y, width, picked, onPick }: { x: number; y: number; widt
             type="button"
             aria-pressed={i === picked}
             onClick={() => onPick(i)}
-            className="h-10 w-full cursor-pointer rounded-2xl rounded-bl-sm border border-[#5f82a6] bg-[#0b2f57] px-4 text-left text-[15px] font-medium text-white transition-colors hover:border-[#dbe64c] focus-visible:outline-2 focus-visible:outline-[#dbe64c] aria-pressed:border-[#dbe64c] aria-pressed:bg-[#dbe64c] aria-pressed:text-[#001f3f]"
+            className="h-10 w-full cursor-pointer rounded-2xl rounded-bl-sm border border-[var(--sch-line)] bg-[var(--sch-panel)] px-4 text-left text-[15px] font-medium text-[var(--sch-ink)] transition-colors hover:border-[var(--sch-accent)] focus-visible:outline-2 focus-visible:outline-[var(--sch-accent)] aria-pressed:border-[#dbe64c] aria-pressed:bg-[#dbe64c] aria-pressed:text-[#001f3f]"
           >
             {e.question}
           </button>
@@ -218,12 +221,12 @@ function Brief({ x, y, width, example }: { x: number; y: number; width: number; 
     <g>
       <rect x={x} y={y} width={width} height="156" rx="8" fill={panel} stroke={line} />
       <path d={`M${x} ${y + 44}H${x + width}`} stroke={line} />
-      <text x={x + 18} y={y + 28} fill={lime} fontSize="15" fontFamily={mono}>
+      <text x={x + 18} y={y + 28} fill={accent} fontSize="15" fontFamily={mono}>
         {example.dataset}
       </text>
       {example.about.map((text, i) => (
         <g key={text}>
-          <rect x={x + 18} y={y + 62 + i * 29} width="8" height="8" rx="2" fill="#85bbdb" />
+          <rect x={x + 18} y={y + 62 + i * 29} width="8" height="8" rx="2" fill={plateLine} />
           <text x={x + 38} y={y + 71 + i * 29} fill={ink} fontSize="15">
             {text}
           </text>
@@ -239,18 +242,18 @@ function Model({ x, y, width }: { x: number; y: number; width: number }) {
   const right = [35, 61];
   return (
     <g>
-      <rect x={x} y={y} width={width} height="96" rx="8" fill={lime} />
-      <g transform={`translate(${x + 26} ${y})`} stroke={navy} strokeWidth="1.5" fill={navy} aria-hidden="true">
+      <rect x={x} y={y} width={width} height="96" rx="8" fill={panel} stroke={line} />
+      <g transform={`translate(${x + 26} ${y})`} stroke={accent} strokeWidth="1.5" fill={accent} aria-hidden="true">
         {left.flatMap((a) => right.map((b) => <path key={`${a}-${b}`} d={`M0 ${a}L30 ${b}`} />))}
         {right.map((b) => <path key={b} d={`M30 ${b}L56 48`} />)}
         {left.map((a) => <circle key={a} cx="0" cy={a} r="5" />)}
         {right.map((b) => <circle key={b} cx="30" cy={b} r="5" />)}
         <circle cx="56" cy="48" r="6" />
       </g>
-      <text x={x + 106} y={y + 42} fill={navy} fontSize="19" fontWeight="600">
+      <text x={x + 106} y={y + 42} fill={ink} fontSize="19" fontWeight="600">
         Your model
       </text>
-      <text x={x + 106} y={y + 65} fill={navy} fontSize="14">
+      <text x={x + 106} y={y + 65} fill={soft} fontSize="14">
         Claude, or OpenAI-compatible
       </text>
     </g>
@@ -260,8 +263,8 @@ function Model({ x, y, width }: { x: number; y: number; width: number }) {
 function Code({ x, y, width, lines }: { x: number; y: number; width: number; lines: string[] }) {
   return (
     <g>
-      <rect x={x} y={y} width={width} height="202" rx="8" fill="#f7f9fb" />
-      <g fontFamily={mono} fontSize="14" fill="#14243a">
+      <rect x={x} y={y} width={width} height="202" rx="8" fill={panel} stroke={line} />
+      <g fontFamily={mono} fontSize="14" fill={ink}>
         {lines.map((text, i) => (
           <text key={text} x={x + 16} y={y + (202 - (lines.length - 1) * 19) / 2 + 5 + i * 19} xmlSpace="preserve">
             <CodeLine text={text} />
@@ -279,7 +282,7 @@ function CodeLine({ text }: { text: string }) {
   return (
     <>
       {match[1]}
-      <tspan fill="#00704a" fontWeight="700">
+      <tspan fill={accent} fontWeight="700">
         {match[2]}
       </tspan>
       {match[3]}
@@ -311,9 +314,9 @@ function Stack({ x, y, scale = 1, gap = 112, layers }: { x: number; y: number; s
               width={plate.w}
               height={plate.h}
               rx="14"
-              fill={i === layers.length - 1 ? '#0d3663' : '#1a4a7d'}
-              fillOpacity={i === layers.length - 1 ? 1 : 0.55}
-              stroke="#7fa3c6"
+              fill="var(--sch-plate)"
+              fillOpacity={i === layers.length - 1 ? 1 : 0.7}
+              stroke={plateLine}
               strokeWidth="2"
             />
             {layers[i]!.plate}
@@ -323,7 +326,7 @@ function Stack({ x, y, scale = 1, gap = 112, layers }: { x: number; y: number; s
       <path d={`M${frontX} ${frontY}v${drop}`} stroke={line} aria-hidden="true" />
       {layers.map((layer, i) => (
         <g key={layer.name} transform={`translate(${frontX - 6} ${frontY + i * gap - 18})`}>
-          <rect width="136" height="46" rx="6" fill={navy} stroke="#7fa3c6" />
+          <rect width="136" height="46" rx="6" fill={panel} stroke={plateLine} />
           <text x="12" y="19" fill={ink} fontSize="15" fontWeight="600">
             {layer.name}
           </text>
@@ -340,7 +343,7 @@ function Counties({ projected }: { projected?: boolean }) {
   const fill = (c: County) =>
     projected ? oranges[classOf(c.change, [15, 25, 35])] : blues[classOf(c.density, [50, 150, 400, 1000])];
   return (
-    <g stroke={projected ? '#3b2a1c' : navy} strokeWidth={projected ? 1.8 : 1} strokeDasharray={projected ? '6 4' : undefined} strokeLinejoin="round">
+    <g stroke={projected ? '#3b2a1c' : 'var(--sch-border)'} strokeWidth={projected ? 1.8 : 1} strokeDasharray={projected ? '6 4' : undefined} strokeLinejoin="round">
       {kenya.counties.map((c) => (
         <path key={c.name} d={c.d} fill={fill(c)}>
           <title>{projected ? `${c.name}: +${c.change}%, projected` : `${c.name}: ${c.density.toLocaleString('en')} people per km²`}</title>
@@ -352,7 +355,7 @@ function Counties({ projected }: { projected?: boolean }) {
 
 function Outline() {
   return (
-    <g fill="#ffffff14" stroke="#8fb0cf" strokeOpacity=".45">
+    <g fill={plateLine} fillOpacity=".18" stroke={plateLine}>
       {kenya.counties.map((c) => (
         <path key={c.name} d={c.d} />
       ))}
@@ -375,7 +378,7 @@ function Towns() {
   return (
     <>
       <Outline />
-      <g fill={lime} fillOpacity=".85" stroke={navy} strokeWidth="1.5">
+      <g fill={accent} fillOpacity=".85" stroke={ground} strokeWidth="1.5">
         {kenya.towns.map((t) => (
           <circle key={t.name} cx={t.at[0]} cy={t.at[1]} r={6 + Math.sqrt(t.population) / 62}>
             <title>{`${t.name}: ${t.population.toLocaleString('en')} people`}</title>
@@ -392,16 +395,16 @@ function Years() {
     <>
       <Outline />
       <g transform="translate(10 250)">
-        <path d="M0 0H380" stroke={lime} strokeWidth="10" strokeLinecap="round" />
+        <path d="M0 0H380" stroke={accent} strokeWidth="10" strokeLinecap="round" />
         {years.map((year, i) => (
           <g key={year} transform={`translate(${i * 76} 0)`}>
-            <circle r="9" fill={i === 0 ? ink : navy} stroke={ink} strokeWidth="3" strokeDasharray={i === 0 ? undefined : '5 4'} />
+            <circle r="9" fill={i === 0 ? ink : ground} stroke={ink} strokeWidth="3" strokeDasharray={i === 0 ? undefined : '5 4'} />
             <text y="48" textAnchor="middle" fill={ink} fontSize="27" fontWeight="600">
               {i % 5 === 0 ? year : ''}
             </text>
           </g>
         ))}
-        <circle cx="380" r="20" fill={lime} stroke={navy} strokeWidth="4" />
+        <circle cx="380" r="20" fill={accent} stroke={ground} strokeWidth="4" />
       </g>
     </>
   );
@@ -416,8 +419,8 @@ interface BoxProps {
 }
 
 const serverParts: { name: string; text: string; icon: ReactNode }[] = [
-  { name: 'Dataset registry', text: 'An ID for each file', icon: <path d="M2 4h24v6H2zM2 13h24v6H2zM2 22h24v5H2zM6 7h1M6 16h1M6 24.500h1" /> },
-  { name: 'Read-only SQL', text: 'Row limit, timeout', icon: <path d="M2 4h26v23H2zM2 10h26M7 15l4 3.500-4 3.500M14 22h8" /> },
+  { name: 'Dataset registry', text: 'An ID for each file', icon: <path d="M2 4h24v6H2zM2 13h24v6H2zM2 22h24v5H2zM6 7h1M6 16h1M6 24.5h1" /> },
+  { name: 'Read-only SQL', text: 'Row limit, timeout', icon: <path d="M2 4h26v23H2zM2 10h26M7 15l4 3.5-4 3.5M14 22h8" /> },
   { name: 'Tiles', text: 'Vector and raster', icon: <path d="M2 3h11v11H2zM17 3h11v11H17zM2 18h11v11H2zM17 18h11v11H17z" /> },
   { name: 'Boundaries', text: 'Names to codes', icon: <path d="M3 9l9-6 15 5-2 12-11 8L4 22zM12 3l3 12 10 5M15 15L4 22" /> },
   { name: 'Projection checks', text: 'For your forecasts', icon: <><path d="M2 3v25h27M6 22l7-6" /><path d="M13 16l6-3 8-9" strokeDasharray="3 3" /></> },
@@ -427,7 +430,7 @@ function Server({ x, y, width, height, columns }: BoxProps) {
   const inner = (width - 48) / columns;
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} rx="10" fill={panel} stroke={lime} strokeWidth="2" />
+      <rect x={x} y={y} width={width} height={height} rx="10" fill={panel} stroke={accent} strokeWidth="2" />
       <text x={x + 24} y={y + 34} fill={ink} fontSize="19" fontWeight="600">
         geo-server
         <tspan dx="14" fill={soft} fontSize="14" fontWeight="400">
@@ -439,7 +442,7 @@ function Server({ x, y, width, height, columns }: BoxProps) {
         const py = y + 60 + Math.floor(i / columns) * 72;
         return (
           <g key={part.name} transform={`translate(${px} ${py})`}>
-            <g fill="none" stroke={lime} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+            <g fill="none" stroke={accent} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
               {part.icon}
             </g>
             <text x="40" y="13" fill={ink} fontSize={columns === 2 ? 13 : 15} fontWeight="600">
@@ -470,13 +473,13 @@ function Storage({ x, y, width, height, columns }: BoxProps) {
   const inner = (width - start - 24) / columns;
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} rx="10" fill="#062746" stroke={line} />
+      <rect x={x} y={y} width={width} height={height} rx="10" fill={region} stroke={line} />
       <text x={x + 24} y={y + (wide ? height / 2 + 7 : 34)} fill={ink} fontSize="19" fontWeight="600">
         Your data
       </text>
       {stores.map((store, i) => (
         <g key={store.name} transform={`translate(${x + start + (i % columns) * inner} ${y + (wide ? height / 2 - 15 : 52 + Math.floor(i / columns) * 37)})`}>
-          <g transform={wide ? undefined : 'scale(.8)'} fill="none" stroke="#85bbdb" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+          <g transform={wide ? undefined : 'scale(.8)'} fill="none" stroke={soft} strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
             {store.icon}
           </g>
           <text x="40" y={wide ? 20 : 17} fill={ink} fontSize="15">
