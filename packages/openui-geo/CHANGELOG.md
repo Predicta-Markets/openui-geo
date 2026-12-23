@@ -1,5 +1,11 @@
 # @levdex/openui-geo
 
+## 0.6.5
+
+### Patch Changes
+
+- 5524fa4: `POST /v1/projections` now needs managed storage. A geo-server without the `GEO_S3_*` settings answers 503 "managed storage is not configured" instead of registering a projection that cannot be queried.
+
 ## 0.6.4
 
 ### Patch Changes
