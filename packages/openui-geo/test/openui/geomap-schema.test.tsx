@@ -86,6 +86,14 @@ describe("GeoMap schema", () => {
     expect(errs).toEqual([]);
   });
 
+  it("takes centre, zoom, basemap, children in that order", () => {
+    // The order the prompt signature lists. A model that lists them alphabetically (basemap
+    // first) puts the centre into basemap and gets "basemap: Invalid option".
+    expect(errorsFor(`root = GeoMap([10, 50], 4, "dark", [])`)).toEqual([]);
+    const swapped = errorsFor(`root = GeoMap("dark", [10, 50], [], 4)`);
+    expect(swapped.join(" ")).toContain("basemap");
+  });
+
   it("accepts exactly 8 layers and rejects a ninth with a readable message", () => {
     expect(errorsFor(`${layers(8)}\nroot = GeoMap([0, 0], 2, "light", [${names(8)}])`)).toEqual([]);
     const errs = errorsFor(`${layers(9)}\nroot = GeoMap([0, 0], 2, "light", [${names(9)}])`);

@@ -28,11 +28,20 @@ function sortKeys(value: unknown): unknown {
 export function buildContract(): string {
   const components = [...geoComponents]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map((c) => ({
-      name: c.name,
-      description: c.description,
-      props: z.toJSONSchema(c.props as unknown as z.ZodType, { unrepresentable: "any", io: "input" }),
-    }));
+    .map((c) => {
+      const props = z.toJSONSchema(c.props as unknown as z.ZodType, {
+        unrepresentable: "any",
+        io: "input",
+      }) as { properties?: Record<string, unknown> };
+      return {
+        name: c.name,
+        description: c.description,
+        // OpenUI Lang arguments are positional, in declaration order. sortKeys below puts the
+        // properties in alphabetical order, so the order is kept here.
+        args: Object.keys(props.properties ?? {}),
+        props,
+      };
+    });
   return JSON.stringify(sortKeys({ components }), null, 2) + "\n";
 }
 

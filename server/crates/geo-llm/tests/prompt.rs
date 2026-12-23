@@ -42,13 +42,14 @@ fn every_requested_component_gets_one_line_and_the_rules_are_present() {
 }
 
 #[test]
-fn optional_props_are_marked_and_come_after_the_required_ones() {
+fn props_are_listed_in_positional_order() {
     let text = fragment(&["GeoMap", "VectorLayer"]).unwrap();
     let geomap = text.lines().find(|l| l.starts_with("- GeoMap(")).unwrap();
-    let basemap = geomap.find("basemap?:").expect("basemap is optional");
-    let center = geomap.find("center?:").expect("center is optional");
-    let children = geomap.find("children?:").expect("children is optional");
-    assert!(basemap < center && center < children, "{geomap}");
+    // The syntax line's example is GeoMap([0, 20], 3, "light", []): centre, zoom, basemap,
+    // children. The signature must list them the same way, or a model puts the centre in basemap.
+    let at = ["center?:", "zoom?:", "basemap?:", "children?:"]
+        .map(|p| geomap.find(p).unwrap_or_else(|| panic!("{p} in {geomap}")));
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{geomap}");
 
     // The four required props lead, in declaration order, so a positional call starts right.
     let vector = text

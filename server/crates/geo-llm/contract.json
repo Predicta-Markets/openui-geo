@@ -1,6 +1,20 @@
 {
   "components": [
     {
+      "args": [
+        "id",
+        "dataset",
+        "baselinePeriod",
+        "period",
+        "scenario",
+        "measure",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Colours each area of a projection by its change between baselinePeriod and period (or the map's period), on a blue-orange ramp centred on 0, with signed labels. measure is absolute or percent. Dataset is a projection ID (proj_), never coordinates. Projected values are dashed and marked Projected.",
       "name": "ChangeLayer",
       "props": {
@@ -127,6 +141,14 @@
       }
     },
     {
+      "args": [
+        "dataset",
+        "query",
+        "columns",
+        "sortBy",
+        "idField",
+        "limit"
+      ],
       "description": "A table of numbers behind a map: a dataset or a SQL query, with formatted columns, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer: hovering one highlights the other. A click on a map feature sends the action geo.select: event.type is \"geo.select\" and event.params is {dataset, feature_id, period?, scenario?}, with period and scenario absent until those controls exist.",
       "name": "FeatureTable",
       "props": {
@@ -207,6 +229,12 @@
       }
     },
     {
+      "args": [
+        "center",
+        "zoom",
+        "basemap",
+        "children"
+      ],
       "description": "A map card that holds layers and controls (never tables or charts). Takes at most 8 layers; controls are not counted.",
       "name": "GeoMap",
       "props": {
@@ -1351,6 +1379,9 @@
       }
     },
     {
+      "args": [
+        "join"
+      ],
       "description": "Rows of a column that did not match a code of the geography (for example ward names), with a suggestion and a confidence. The user accepts, picks a code, or leaves a row out; the source data is not changed. Takes a join ID from match_geography only.",
       "name": "GeographyMatchReview",
       "props": {
@@ -1370,6 +1401,20 @@
       }
     },
     {
+      "args": [
+        "id",
+        "dataset",
+        "query",
+        "resolution",
+        "metric",
+        "aggregation",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Points aggregated into H3 hexagon cells, from a dataset (dataset ID) or a SQL query (query). Set resolution (4 to 10, default 8), metric and aggregation (count, sum, mean or max). Give exactly one of dataset or query. Never pass coordinates.",
       "name": "HexLayer",
       "props": {
@@ -1515,6 +1560,11 @@
       }
     },
     {
+      "args": [
+        "layers",
+        "allowReorder",
+        "showOpacity"
+      ],
       "description": "A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
       "name": "LayerControl",
       "props": {
@@ -1557,6 +1607,11 @@
       }
     },
     {
+      "args": [
+        "title",
+        "layer",
+        "units"
+      ],
       "description": "A key for one VectorLayer's colours or one RasterLayer's gradient, placed bottom-right on the map. Names the layer by its id.",
       "name": "MapLegend",
       "props": {
@@ -1588,6 +1643,21 @@
       }
     },
     {
+      "args": [
+        "id",
+        "dataset",
+        "query",
+        "radiusBy",
+        "radiusRange",
+        "colorBy",
+        "tooltip",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Points from a dataset (dataset ID) or a SQL query (query), sized by radiusBy and coloured by colorBy. Give exactly one of dataset or query. Never pass coordinates.",
       "name": "PointLayer",
       "props": {
@@ -1754,6 +1824,20 @@
       }
     },
     {
+      "args": [
+        "id",
+        "dataset",
+        "colormap",
+        "range",
+        "bandExpression",
+        "units",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Draws a raster dataset (imagery, rainfall, elevation) with a named colormap and a fixed range, with a continuous legend via MapLegend. The dataset is a dataset ID, never coordinates or a URL.",
       "name": "RasterLayer",
       "props": {
@@ -1889,6 +1973,21 @@
       }
     },
     {
+      "args": [
+        "left",
+        "right",
+        "colorBy",
+        "scale",
+        "breaks",
+        "classes",
+        "categories",
+        "label",
+        "labels",
+        "mode",
+        "center",
+        "zoom",
+        "basemap"
+      ],
       "description": "Compares two views of the same or different datasets on one map: swipe with a draggable divider, or two maps side by side with a shared view. Each side is a dataset ID with a scenario (low, baseline, high or a named one) or a period (a year or date). Switching is local: it never calls the model and never registers a dataset. Top level: not inside a GeoMap.",
       "name": "ScenarioCompare",
       "props": {
@@ -2192,6 +2291,9 @@
       }
     },
     {
+      "args": [
+        "defaultValue"
+      ],
       "description": "A Low / Baseline / High switch placed inside a GeoMap. Projection layers on the map redraw for the scenario the user picks. Works locally in the browser and never calls the model. Place it inside a GeoMap, not on its own.",
       "name": "ScenarioControl",
       "props": {
@@ -2215,6 +2317,13 @@
       }
     },
     {
+      "args": [
+        "dataset",
+        "periodField",
+        "autoplay",
+        "step",
+        "initial"
+      ],
       "description": "A slider on the map that steps through a dataset's periods (years, or ISO dates) and sets the period on every layer bound to that dataset. Observed periods are solid and projected ones dashed. Works locally in the browser and never calls the model. Place it inside a GeoMap.",
       "name": "TimeSlider",
       "props": {
@@ -2289,6 +2398,22 @@
       }
     },
     {
+      "args": [
+        "id",
+        "dataset",
+        "lowField",
+        "highField",
+        "style",
+        "threshold",
+        "period",
+        "scenario",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Shows where a projection is uncertain: areas whose low-to-high range is wide relative to their value are hatched (style hatch) or faded (style fade). threshold sets what counts as wide; the default is the 75th percentile of the areas' widths. Follows the period and scenario. Draws nothing for an observed period with no range. Dataset is a projection ID (proj_), never coordinates. Its key, Wide scenario range, appears in MapLegend.",
       "name": "UncertaintyLayer",
       "props": {
@@ -2450,6 +2575,24 @@
       }
     },
     {
+      "args": [
+        "id",
+        "dataset",
+        "colorBy",
+        "scale",
+        "breaks",
+        "classes",
+        "categories",
+        "filter",
+        "label",
+        "levels",
+        "opacity",
+        "visible",
+        "order",
+        "beforeLabels",
+        "minZoom",
+        "maxZoom"
+      ],
       "description": "Colours an area dataset by a column (numeric: sequential or diverging, centred on 0; or categorical) on a map. The dataset is a dataset ID, never coordinates. Projection datasets draw with dashed outlines.",
       "name": "VectorLayer",
       "props": {
