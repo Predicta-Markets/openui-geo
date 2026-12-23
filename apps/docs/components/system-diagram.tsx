@@ -61,7 +61,7 @@ root = GeoMap([37.9, 0.3], 5, "light", [change, years])`,
 const serverParts = [
   ['Dataset registry', 'Uploads and links, each with an ID'],
   ['Read-only SQL', 'SELECT only, row limit, timeout'],
-  ['Tiles', 'Vector and raster, signed'],
+  ['Tiles', 'Vector and raster, for the map'],
   ['Boundaries', 'Matches place names to codes'],
   ['Projection checks', 'Validates forecasts you computed'],
 ];
