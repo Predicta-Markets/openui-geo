@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use geo_llm::CONTRACT_VERSION;
 use geo_llm::prompt::fragment;
 use geo_llm::tools::{Format, render};
 
@@ -28,14 +29,29 @@ fn eval_components() -> Vec<String> {
         .collect()
 }
 
+/// The snapshots keep the contract version as `{contract_version}`, so a release that only bumps the
+/// version does not turn the check red. `the_fragment_states_the_contract_version` checks the real one.
+const VERSION_PLACEHOLDER: &str = "{contract_version}";
+
+fn without_version(fragment: String) -> String {
+    let stated = format!("contract {CONTRACT_VERSION}.");
+    assert!(
+        fragment.contains(&stated),
+        "the fragment must state `{stated}`"
+    );
+    fragment.replacen(&stated, &format!("contract {VERSION_PLACEHOLDER}."), 1)
+}
+
 fn eval_fragment() -> String {
-    fragment(&eval_components()).expect("every eval component is in the contract")
+    without_version(fragment(&eval_components()).expect("every eval component is in the contract"))
 }
 
 /// The reference fragment the 2000-character budget is set on (`budget.rs`). The eval reports its size.
 fn reference_fragment() -> String {
-    fragment(&["GeoMap", "VectorLayer", "MapLegend"])
-        .expect("the reference components are in the contract")
+    without_version(
+        fragment(&["GeoMap", "VectorLayer", "MapLegend"])
+            .expect("the reference components are in the contract"),
+    )
 }
 
 fn eval_tools_json() -> String {
@@ -73,4 +89,13 @@ fn the_reference_fragment_matches_its_snapshot() {
 #[test]
 fn the_eval_tool_definitions_match_their_snapshot() {
     check_snapshot("testdata/llm/eval-tools-openai.json", &eval_tools_json());
+}
+
+#[test]
+fn the_fragment_states_the_contract_version() {
+    let text = fragment(&["GeoMap"]).expect("GeoMap is in the contract");
+    assert!(
+        text.starts_with(&format!("Map components, contract {CONTRACT_VERSION}. ")),
+        "the fragment's first line must state the contract version"
+    );
 }

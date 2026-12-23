@@ -25,7 +25,7 @@ run against the real geo-server. They do not measure any model. The first live r
 
 Snapshots the replay counts from are in `testdata/llm/`: `eval-fragment.txt`,
 `eval-tools-openai.json` and `reference-fragment.txt`. A Rust test (`server/crates/geo-llm/tests/eval_snapshot.rs`)
-keeps them equal to what geo-server builds.
+keeps them equal to what geo-server builds. The fragments keep the contract version as `{contract_version}`, so a release that only bumps the version needs no refresh; another test checks that the real fragment states the right one.
 
 ## Replay (CI, no model, no network)
 
