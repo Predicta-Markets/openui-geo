@@ -16,6 +16,9 @@ use crate::{CONTRACT_JSON, CONTRACT_VERSION};
 pub struct Component {
     pub name: String,
     pub description: String,
+    /// The props in positional order, as OpenUI Lang passes them. Empty in an older contract.
+    #[serde(default)]
+    pub args: Vec<String>,
     /// JSON Schema of the props object.
     pub props: Value,
 }
@@ -107,9 +110,8 @@ fn component_line(c: &Component) -> String {
         .and_then(Value::as_object)
         .map(|m| m.iter().map(|(k, v)| (k.as_str(), v)).collect())
         .unwrap_or_default();
-    // Required props first, in the order the contract lists them (their declaration order, which
-    // positional arguments follow). The contract sorts object keys, so the optional props after
-    // them are alphabetical.
+    // Positional order: the contract's `args`. Without it (an older contract), required props
+    // come first in declaration order and the optional ones follow alphabetically.
     let mut props: Vec<(&str, &Value)> = required
         .iter()
         .filter_map(|r| all.iter().find(|(k, _)| k == r).copied())
@@ -120,6 +122,16 @@ fn component_line(c: &Component) -> String {
         .collect();
     optional.sort_by(|a, b| a.0.cmp(b.0));
     props.extend(optional);
+    if !c.args.is_empty() {
+        let by_args: Vec<(&str, &Value)> = c
+            .args
+            .iter()
+            .filter_map(|a| props.iter().find(|(k, _)| k == a).copied())
+            .collect();
+        if by_args.len() == props.len() {
+            props = by_args;
+        }
+    }
     let args: Vec<String> = props
         .iter()
         .map(|(name, schema)| {
