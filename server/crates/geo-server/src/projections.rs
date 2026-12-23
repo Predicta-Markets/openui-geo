@@ -147,6 +147,21 @@ async fn local_join_keys(
 }
 
 /// Register a projection file a host published at `url`, joined to a geometry_ref dataset.
+/// Writes the Parquet copy under the managed prefix. `None` when no file store is available.
+async fn store_copy(state: &AppState, id: &str, parquet: &[u8]) -> Option<String> {
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join("data.parquet");
+    std::fs::write(&path, parquet).ok()?;
+    let key = format!("{}{id}/data.parquet", geo_registry::MANAGED_PREFIX);
+    match state.store.put_file(&key, &path).await {
+        Ok(location) => Some(location),
+        Err(e) => {
+            tracing::warn!(error = %e, "projection copy not stored; it will not be queryable");
+            None
+        }
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/v1/projections",
@@ -200,15 +215,22 @@ pub async fn register(
         .fetch(&url, limits.max_bytes)
         .await
         .map_err(|e| ApiError::bad_request(format!("url could not be fetched: {e}")))?;
-    let (mut summary, table_samples, numeric_stats) = tokio::task::spawn_blocking(move || {
-        let format = detect_format(&bytes);
-        let table = read_table(Cursor::new(bytes), format, limits)?;
-        let summary = validate(&table, &ids)?;
-        Ok::<_, Vec<Violation>>((summary, table.samples(5), table.numeric_stats()))
-    })
-    .await
-    .map_err(internal)?
-    .map_err(|v| violations_error("The file does not match the projection contract.", v))?;
+    let (mut summary, table_samples, numeric_stats, parquet) =
+        tokio::task::spawn_blocking(move || {
+            let format = detect_format(&bytes);
+            let table = read_table(Cursor::new(bytes), format, limits)?;
+            let summary = validate(&table, &ids)?;
+            // A copy the query engine can read; a failure here is the server's, not the file's.
+            let parquet = table.to_parquet();
+            Ok::<_, Vec<Violation>>((summary, table.samples(5), table.numeric_stats(), parquet))
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|v| violations_error("The file does not match the projection contract.", v))?;
+    let parquet = parquet.map_err(|e| {
+        tracing::error!(error = %e, "could not write the projection as Parquet");
+        ApiError::internal()
+    })?;
 
     let units = input.units.trim().to_string();
     summary.set_units(&units);
@@ -217,12 +239,18 @@ pub async fn register(
     let expires_at = (Utc::now() + delta).to_rfc3339_opts(SecondsFormat::Secs, true);
 
     let id = format!("proj_{}", uuid::Uuid::new_v4().simple());
+    // Keep a Parquet copy in managed storage so /v1/query can read the projection. Without
+    // managed storage the projection is still registered, but it cannot be queried.
+    let (location, managed) = match store_copy(&state, &id, &parquet).await {
+        Some(stored) => (stored, true),
+        None => (url, false),
+    };
     let record = NewDataset {
         id: id.clone(),
         kind: Kind::Projection,
         source: Source::Duckdb,
         name: format!("Projection: {}", input.provenance.method.trim()),
-        location: url,
+        location,
         geometry_ref: Some(geometry_ref),
         tiles_path: None,
         crs_source: geometry.crs_source.clone(),
@@ -231,7 +259,7 @@ pub async fn register(
         owner_host: host,
         expires_at: Some(expires_at),
         pinned: input.pinned.unwrap_or(false),
-        managed: false,
+        managed,
         row_count: Some(summary.row_count as i64),
         extent: None,
         stats: Some(json!({ "samples": table_samples, "columns": numeric_stats })),

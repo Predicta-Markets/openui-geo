@@ -393,3 +393,23 @@ fn detect_format_uses_the_parquet_magic() {
     assert_eq!(detect_format(b"PAR1...."), Format::Parquet);
     assert_eq!(detect_format(b"feature_id,period\n"), Format::Csv);
 }
+
+#[test]
+fn a_validated_table_round_trips_through_its_parquet_copy() {
+    use geo_projection::{Format, detect_format, read_table};
+    let csv = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/projection-contract.example.csv"),
+    )
+    .unwrap();
+    let table = read_table(std::io::Cursor::new(csv), Format::Csv, common::limits()).unwrap();
+    let parquet = table.to_parquet().unwrap();
+    assert_eq!(detect_format(&parquet), Format::Parquet);
+    let again = read_table(
+        std::io::Cursor::new(parquet),
+        Format::Parquet,
+        common::limits(),
+    )
+    .unwrap();
+    assert_eq!(again.rows, table.rows);
+}

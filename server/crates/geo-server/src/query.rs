@@ -278,8 +278,10 @@ async fn run_guarded_inner(
     let mut records = Vec::new();
     for id in &ids {
         let d = readable(state, id, host).await?;
-        if !matches!(d.kind, Kind::Vector | Kind::Points | Kind::Table)
-            || !matches!(d.source, Source::Duckdb | Source::Postgis)
+        if !matches!(
+            d.kind,
+            Kind::Vector | Kind::Points | Kind::Table | Kind::Projection
+        ) || !matches!(d.source, Source::Duckdb | Source::Postgis)
         {
             return Err(api(QueryError::rejected(format!(
                 "Dataset {id} cannot be queried with SQL."

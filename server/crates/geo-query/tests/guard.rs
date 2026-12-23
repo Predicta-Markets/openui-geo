@@ -308,3 +308,11 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn projection_datasets_are_read_like_any_other_dataset() {
+    let v = validate("SELECT feature_id, value FROM proj_0123abcd WHERE period = 2030").unwrap();
+    assert!(v.datasets.contains("proj_0123abcd"));
+    assert!(validate("SELECT * FROM proj_ABC").is_err());
+    assert!(validate("SELECT * FROM project_x").is_err());
+}
