@@ -1,4 +1,4 @@
-export const appName = 'openui-geo';
+export const appName = 'Open UI Geo';
 export const appDescription =
   'Map components for OpenUI and geo-server, the one server behind them. Documentation for hosts that let their model compose maps.';
 export const docsRoute = '/docs';

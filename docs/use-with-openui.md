@@ -4,7 +4,7 @@ Add the geo components to an OpenUI app you already have. Your model keeps writi
 `GeoMap`, the layers and the controls, and it names datasets by ID instead of writing coordinates.
 
 This guide assumes geo-server is running and your files are registered
-([steps 1 and 3 of the integration guide](integration.md)).
+([steps 1 and 2 of Getting started](integration.md)).
 
 ## How the pieces fit
 
@@ -99,7 +99,23 @@ version than your package, for example after upgrading only one of them. See [Ve
 
 The components call geo-server from the browser, so the browser needs a way to authenticate. Pass `token`
 for a short-lived token, or `getToken` for a function that fetches one when a request is made. If the long-lived token
-must stay on your server, put your own backend in front of geo-server and point `endpoint` at it.
+must stay on your server, put your own backend in front of geo-server and point `endpoint` at it
+([how Levdex does it](#keep-the-token-on-your-server)).
+
+## Keep the token on your server
+
+Levdex, the first host, keeps the geo-server token on its API and never in the browser. Its API serves
+geo-server at `/geo/{path}` and checks each request against the signed-in user's study before it forwards
+it. The browser's `GeoProvider` calls that proxy with the session cookie and a study header, and no
+`Authorization` header.
+
+- **Token.** The host's token lives in the API's environment (`LEVDEX_GEO_TOKEN`, matching the `host=token`
+  entry in `GEO_SERVER_TOKEN`). The browser never sees it.
+- **Tile URLs.** Set `GEO_PUBLIC_URL` to the proxy's public address (in Levdex's compose file,
+  `http://localhost:8000/geo`), so TileJSON points tile requests back through the proxy. Signed tile URLs
+  (`exp`, `host`, `sig`) are passed through without a token, as the signature checks them.
+- **Prompt and tools.** The API fetches `/v1/llm/prompt` and `/v1/llm/tools` from geo-server and wraps each
+  tool with a `geo_` prefix, so a geo tool can't clash with a host tool of the same name.
 
 ## What the model writes
 

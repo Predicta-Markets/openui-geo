@@ -65,7 +65,7 @@ with a row limit and a timeout.
 ## Keep the model out of coordinates
 
 A map you build by hand still gets its data from registered datasets. Register a file once
-([step 3 of the integration guide](integration.md)), keep the dataset ID, and pass the ID to the layer. If you
+([step 2 of Getting started](integration.md#2-give-it-a-file)), keep the dataset ID, and pass the ID to the layer. If you
 later let a model write maps, it uses the same IDs, so nothing changes in your data.
 
 ## Next
