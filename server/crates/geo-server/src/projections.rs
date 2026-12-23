@@ -147,20 +147,22 @@ async fn local_join_keys(
 }
 
 /// Register a projection file a host published at `url`, joined to a geometry_ref dataset.
-/// Writes the Parquet copy under the managed prefix. `None` when no file store is available.
-async fn store_copy(state: &AppState, id: &str, parquet: &[u8]) -> Option<String> {
+/// Writes the Parquet copy under the managed prefix. Managed storage is required: `/v1/query`
+/// reads the projection from this copy.
+async fn store_copy(state: &AppState, id: &str, parquet: &[u8]) -> Result<String, ApiError> {
     let path = std::env::temp_dir().join(format!("{id}.parquet"));
-    std::fs::write(&path, parquet).ok()?;
+    std::fs::write(&path, parquet).map_err(internal)?;
     let key = format!("{}{id}/data.parquet", geo_registry::MANAGED_PREFIX);
     let stored = state.store.put_file(&key, &path).await;
     let _ = std::fs::remove_file(&path);
-    match stored {
-        Ok(location) => Some(location),
-        Err(e) => {
-            tracing::warn!(error = %e, "projection copy not stored; it will not be queryable");
-            None
+    stored.map_err(|e| {
+        if e == geo_registry::NO_FILE_STORE {
+            ApiError::unavailable_with(geo_registry::NOT_CONFIGURED)
+        } else {
+            tracing::error!(error = %e, "could not store the projection copy");
+            ApiError::internal()
         }
-    }
+    })
 }
 
 #[utoipa::path(
@@ -240,12 +242,8 @@ pub async fn register(
     let expires_at = (Utc::now() + delta).to_rfc3339_opts(SecondsFormat::Secs, true);
 
     let id = format!("proj_{}", uuid::Uuid::new_v4().simple());
-    // Keep a Parquet copy in managed storage so /v1/query can read the projection. Without
-    // managed storage the projection is still registered, but it cannot be queried.
-    let (location, managed) = match store_copy(&state, &id, &parquet).await {
-        Some(stored) => (stored, true),
-        None => (url, false),
-    };
+    // Keep a Parquet copy in managed storage so /v1/query can read the projection.
+    let location = store_copy(&state, &id, &parquet).await?;
     let record = NewDataset {
         id: id.clone(),
         kind: Kind::Projection,
@@ -256,11 +254,18 @@ pub async fn register(
         tiles_path: None,
         crs_source: geometry.crs_source.clone(),
         schema: json!({ "columns": summary.columns }),
-        provenance: serde_json::to_value(&input.provenance).map_err(internal)?,
+        provenance: {
+            // The file is read from the stored copy; the URL it came from is kept as provenance.
+            let mut p = serde_json::to_value(&input.provenance).map_err(internal)?;
+            if let Some(o) = p.as_object_mut() {
+                o.insert("source_url".into(), json!(url));
+            }
+            p
+        },
         owner_host: host,
         expires_at: Some(expires_at),
         pinned: input.pinned.unwrap_or(false),
-        managed,
+        managed: true,
         row_count: Some(summary.row_count as i64),
         extent: None,
         stats: Some(json!({ "samples": table_samples, "columns": numeric_stats })),
