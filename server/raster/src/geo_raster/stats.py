@@ -184,16 +184,15 @@ def _text(body: Mapping[str, Any], key: str) -> str:
     return value
 
 
-def gdal_options(source: str, s3: S3Access) -> dict[str, str]:
-    """GDAL settings for reading `source` from the configured S3 store, or none for a local file.
+def gdal_s3_settings(s3: S3Access) -> dict[str, str]:
+    """GDAL settings that make `/vsis3` read from the configured S3 store, or none when unset.
 
-    GDAL reads `s3://` through AWS defaults (the amazonaws.com endpoint, over https) unless it is told
-    otherwise, so a raster in RustFS, MinIO or another S3-compatible store needs the endpoint, the
-    scheme and path-style addressing. They are passed for this read only. The keys are not: rasterio
-    refuses them as options, and GDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
-    process environment, where the sidecar already gets them.
+    GDAL reads `s3://` through AWS defaults (the amazonaws.com endpoint, over https) unless it is
+    told otherwise, so a raster in RustFS, MinIO or another S3-compatible store needs the endpoint,
+    the scheme and path-style addressing. The keys are not here: GDAL reads `AWS_ACCESS_KEY_ID` and
+    `AWS_SECRET_ACCESS_KEY` from the process environment, where the sidecar already gets them.
     """
-    if not source.startswith(S3_PREFIX) or not s3.configured() or s3.endpoint is None:
+    if not s3.configured() or s3.endpoint is None:
         return {}
     endpoint = urlsplit(s3.endpoint)
     return {
@@ -355,7 +354,7 @@ def run_stats(
     zones = read_zones(zones_source, req.zone_field, limits, s3)
 
     values: dict[str, list[float | int | None]] = {stat: [] for stat in req.stats}
-    with rasterio.Env(**gdal_options(raster, s3)), rasterio.open(raster) as src:
+    with rasterio.open(raster) as src:
         _check_raster(src, req.band, limits)
         for geom in zones.geometries:
             if time.monotonic() - started >= limits.timeout_seconds:

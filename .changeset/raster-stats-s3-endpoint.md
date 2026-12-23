@@ -2,4 +2,4 @@
 "@levdex/openui-geo": patch
 ---
 
-Fix zonal statistics (`POST /v1/raster/{id}/stats`) on a raster stored in S3-compatible storage. The sidecar read the raster through GDAL's default AWS endpoint, so a managed upload in RustFS, MinIO or similar failed with 502 "The tile service returned an error". It now reads from the configured `GEO_S3_ENDPOINT_URL`.
+Fix rasters stored in S3-compatible storage on a store that is not AWS. The raster sidecar read `s3://` files through GDAL's default AWS endpoint, so zonal statistics and raster tiles for a managed upload in RustFS, MinIO or similar failed with 502 "The tile service returned an error". The sidecar now points GDAL at `GEO_S3_ENDPOINT_URL` when it starts; a `AWS_S3_ENDPOINT`, `AWS_HTTPS` or `AWS_VIRTUAL_HOSTING` you set yourself is kept.
