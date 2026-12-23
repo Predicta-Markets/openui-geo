@@ -71,7 +71,8 @@ class StatsLimits:
 
 @dataclass(frozen=True)
 class S3Access:
-    """Credentials for reading zones from `s3://` (pyarrow, not rasterio). Unset means refused."""
+    """Credentials for reading `s3://` sources: zones through pyarrow, a raster through GDAL's `/vsis3`.
+    Unset means refused."""
 
     endpoint: str | None = None
     region: str = "us-east-1"
@@ -181,6 +182,25 @@ def _text(body: Mapping[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise bad_request(f"{key} is required.")
     return value
+
+
+def gdal_s3_settings(s3: S3Access) -> dict[str, str]:
+    """GDAL settings that make `/vsis3` read from the configured S3 store, or none when unset.
+
+    GDAL reads `s3://` through AWS defaults (the amazonaws.com endpoint, over https) unless it is
+    told otherwise, so a raster in RustFS, MinIO or another S3-compatible store needs the endpoint,
+    the scheme and path-style addressing. The keys are not here: GDAL reads `AWS_ACCESS_KEY_ID` and
+    `AWS_SECRET_ACCESS_KEY` from the process environment, where the sidecar already gets them.
+    """
+    if not s3.configured() or s3.endpoint is None:
+        return {}
+    endpoint = urlsplit(s3.endpoint)
+    return {
+        "AWS_S3_ENDPOINT": endpoint.netloc,
+        "AWS_HTTPS": "NO" if endpoint.scheme == "http" else "YES",
+        "AWS_VIRTUAL_HOSTING": "FALSE",
+        "AWS_REGION": s3.region,
+    }
 
 
 def _filesystem(source: str, s3: S3Access) -> tuple[pafs.FileSystem, str]:

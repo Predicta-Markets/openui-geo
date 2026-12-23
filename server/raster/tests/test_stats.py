@@ -16,10 +16,12 @@ from rasterio.crs import CRS
 from rasterio.transform import from_origin
 from shapely.geometry.base import BaseGeometry
 
+from geo_raster.__main__ import configure_gdal
 from geo_raster.app import create_app
 from geo_raster.stats import (
     S3Access,
     StatsLimits,
+    gdal_s3_settings,
     limits_from_env,
     s3_access_from_env,
 )
@@ -329,3 +331,39 @@ def test_the_sidecar_s3_endpoint_wins_over_the_shared_one() -> None:
     }
     assert s3_access_from_env(env).endpoint == "http://sidecar-s3:9000"
     assert s3_access_from_env({"GEO_S3_ENDPOINT_URL": "http://rustfs:9000"}).region == "us-east-1"
+
+
+def test_gdal_reads_s3_from_the_configured_endpoint() -> None:
+    s3 = S3Access(endpoint="http://rustfs:9000", region="eu-west-1", access_key="k", secret_key="s")
+    settings = gdal_s3_settings(s3)
+    assert settings["AWS_S3_ENDPOINT"] == "rustfs:9000"
+    assert settings["AWS_HTTPS"] == "NO"
+    assert settings["AWS_VIRTUAL_HOSTING"] == "FALSE"
+    assert settings["AWS_REGION"] == "eu-west-1"
+    # The keys come from the environment, so they are not settings here.
+    assert "AWS_ACCESS_KEY_ID" not in settings and "AWS_SECRET_ACCESS_KEY" not in settings
+
+
+def test_gdal_uses_https_for_an_https_endpoint() -> None:
+    s3 = S3Access(endpoint="https://bucket.example.com", access_key="k", secret_key="s")
+    assert gdal_s3_settings(s3)["AWS_HTTPS"] == "YES"
+
+
+def test_gdal_settings_are_empty_for_an_unconfigured_store() -> None:
+    assert gdal_s3_settings(S3Access()) == {}
+    assert gdal_s3_settings(S3Access(endpoint="http://rustfs:9000")) == {}
+
+
+def test_main_configures_gdal_without_overriding_the_operator() -> None:
+    env = {
+        "GEO_S3_ENDPOINT_URL": "http://rustfs:9000",
+        "AWS_ACCESS_KEY_ID": "k",
+        "AWS_SECRET_ACCESS_KEY": "s",
+        "AWS_HTTPS": "YES",
+    }
+    configure_gdal(env)
+    assert env["AWS_S3_ENDPOINT"] == "rustfs:9000"
+    assert env["AWS_HTTPS"] == "YES"  # kept: the operator set it
+    empty: dict[str, str] = {}
+    configure_gdal(empty)
+    assert empty == {}
