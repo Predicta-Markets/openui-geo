@@ -1,6 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import kenya from '@/data/kenya-counties.json';
+import { basePath } from '@/lib/shared';
 
 // How an answer becomes a map, from the question down to the host's storage, drawn as a map sheet.
 // The site has no geo-server behind it, so the layers are SVG, drawn from the same data as the
@@ -498,12 +499,14 @@ function Server({ x, y, width, height, columns }: BoxProps) {
   );
 }
 
-const stores: { name: string; icon: ReactNode }[] = [
-  { name: 'PostGIS', icon: <path d="M2 6c0-5 24-5 24 0v16c0 5-24 5-24 0zM2 6c0 5 24 5 24 0M2 14c0 5 24 5 24 0" /> },
-  { name: 'GeoParquet', icon: <path d="M4 2h14l6 6v20H4zM18 2v6h6M8 14h12M8 19h12M8 24h12" /> },
-  { name: 'PMTiles', icon: <path d="M10 2h8v7h-8zM5 11h9v7H5zM14 11h9v7h-9zM1 20h9v7H1zM10 20h9v7h-9zM19 20h9v7h-9z" /> },
-  { name: 'GeoTIFF', icon: <path d="M2 3h25v25H2zM2 11.300h25M2 19.600h25M10.300 3v25M18.600 3v25" /> },
-  { name: 'S3 bucket', icon: <path d="M2 6c0-5 24-5 24 0l-4 20c-1 3-15 3-16 0zM2 6c0 5 24 5 24 0" /> },
+// Each project's own logo: PostGIS from devicon (MIT), Parquet from simple-icons (CC0), PMTiles from
+// protomaps/docs, Cloud Optimized GeoTIFF from cogeotiff/www.cogeo.org (Apache-2.0), S3 from gilbarbara/logos (CC0).
+const stores = [
+  { name: 'PostGIS', logo: 'postgis.svg' },
+  { name: 'GeoParquet', logo: 'parquet.svg' },
+  { name: 'PMTiles', logo: 'pmtiles.svg' },
+  { name: 'GeoTIFF', logo: 'geotiff.png' },
+  { name: 'S3 bucket', logo: 's3.svg' },
 ];
 
 function Storage({ x, y, width, height, columns }: BoxProps) {
@@ -519,9 +522,7 @@ function Storage({ x, y, width, height, columns }: BoxProps) {
       </text>
       {stores.map((store, i) => (
         <g key={store.name} transform={`translate(${x + start + (i % columns) * inner} ${y + (wide ? height / 2 - 15 : 52 + Math.floor(i / columns) * 37)})`}>
-          <g transform={wide ? undefined : 'scale(.8)'} fill="none" stroke={soft} strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-            {store.icon}
-          </g>
+          <image href={`${basePath}/logos/${store.logo}`} width={wide ? 30 : 24} height={wide ? 30 : 24} aria-hidden="true" />
           <text x="40" y={wide ? 20 : 17} fill={ink} fontSize="15">
             {store.name}
           </text>
