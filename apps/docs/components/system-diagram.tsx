@@ -104,50 +104,54 @@ interface SheetProps {
 
 function WideSheet({ example, picked, onPick }: SheetProps) {
   return (
-    <Sheet width={1200} height={868} className="hidden @3xl:block">
-      <Region x={40} y={40} width={1120} height={486} title="Your app" />
+    <Sheet width={1200} height={908} className="hidden @3xl:block">
+      <Region x={40} y={40} width={1120} height={526} title="Your app" />
       <Wire d={picked === 0 ? 'M356 118H396' : 'M356 168H396'} />
-      <Wire d="M620 184V232" />
-      <Wire d="M724 330H768" />
-      <Wire d="M200 588V434" />
-      <Wire d="M344 320H370V208H480V184" />
-      <Wire d="M950 588V462" />
-      <Wire d="M600 760V712" />
-      <Label x={214} y={560}>What data there is</Label>
-      <Label x={964} y={560}>Tiles and rows</Label>
-      <Label x={614} y={741}>Read in place, or uploaded</Label>
+      <Wire d="M620 184V222" />
+      <Wire d="M724 506H754V330H768" />
+      <Wire d="M200 628V434" />
+      <Wire d="M396 506H362V208H480V184" />
+      <Wire d="M344 320H362" />
+      <Wire d="M950 628V482" />
+      <Wire d="M600 800V752" />
+      <Label x={352} y={490} end>What it can draw</Label>
+      <Label x={214} y={600}>What data there is</Label>
+      <Label x={964} y={600}>Tiles and rows</Label>
+      <Label x={614} y={781}>Read in place, or uploaded</Label>
 
       <Questions x={64} y={98} width={292} picked={picked} onPick={onPick} />
       <Brief x={64} y={278} width={280} example={example} />
       <Model x={396} y={88} width={328} />
-      <Code x={396} y={232} width={328} lines={example.code} />
-      <Stack x={768} y={66} layers={example.layers} />
-      <Server x={40} y={588} width={1120} height={124} columns={5} />
-      <Storage x={40} y={760} width={1120} height={68} columns={5} />
+      <OpenUI x={380} y={222} width={360} lines={example.code} />
+      <Stack x={768} y={86} layers={example.layers} />
+      <Server x={40} y={628} width={1120} height={124} columns={5} />
+      <Storage x={40} y={800} width={1120} height={68} columns={5} />
     </Sheet>
   );
 }
 
 function TallSheet({ example, picked, onPick }: SheetProps) {
   return (
-    <Sheet width={400} height={1810} className="@3xl:hidden">
-      <Region x={20} y={20} width={360} height={1214} title="Your app" />
+    <Sheet width={400} height={1948} className="@3xl:hidden">
+      <Region x={20} y={20} width={360} height={1352} title="Your app" />
       <Wire d="M200 174V214" />
       <Wire d="M200 370V410" />
-      <Wire d="M200 506V546" />
-      <Wire d="M200 748V788" />
-      <Wire d="M100 1290V1234" />
-      <Wire d="M100 1622V1566" />
-      <Label x={114} y={1267}>Briefs, tiles and rows</Label>
-      <Label x={114} y={1599}>Read in place, or uploaded</Label>
+      <Wire d="M60 556V506" />
+      <Wire d="M300 506V556" />
+      <Wire d="M282 868V920" />
+      <Wire d="M100 1428V1372" />
+      <Wire d="M100 1760V1704" />
+      <Label x={74} y={536}>What it can draw</Label>
+      <Label x={114} y={1405}>Briefs, tiles and rows</Label>
+      <Label x={114} y={1737}>Read in place, or uploaded</Label>
 
       <Questions x={36} y={74} width={328} picked={picked} onPick={onPick} />
       <Brief x={36} y={214} width={328} example={example} />
       <Model x={36} y={410} width={328} />
-      <Code x={36} y={546} width={328} lines={example.code} />
-      <Stack x={16} y={800} scale={0.94} gap={112} layers={example.layers} />
-      <Server x={20} y={1290} width={360} height={276} columns={2} />
-      <Storage x={20} y={1622} width={360} height={164} columns={2} />
+      <OpenUI x={28} y={556} width={344} lines={example.code} />
+      <Stack x={16} y={938} scale={0.94} gap={112} layers={example.layers} />
+      <Server x={20} y={1428} width={360} height={276} columns={2} />
+      <Storage x={20} y={1760} width={360} height={164} columns={2} />
     </Sheet>
   );
 }
@@ -188,9 +192,9 @@ function Wire({ d }: { d: string }) {
   );
 }
 
-function Label({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+function Label({ x, y, end, children }: { x: number; y: number; end?: boolean; children: ReactNode }) {
   return (
-    <text x={x} y={y} fill={soft} fontSize="14">
+    <text x={x} y={y} fill={soft} fontSize="14" textAnchor={end ? 'end' : undefined}>
       {children}
     </text>
   );
@@ -256,6 +260,42 @@ function Model({ x, y, width }: { x: number; y: number; width: number }) {
       <text x={x + 106} y={y + 65} fill={soft} fontSize="14">
         Claude, or OpenAI-compatible
       </text>
+    </g>
+  );
+}
+
+/**
+ * What OpenUI does: its library sets what the model can draw, the model answers in OpenUI Lang, and its
+ * renderer turns that answer into React. This package adds the geo components to the library.
+ */
+function OpenUI({ x, y, width, lines }: { x: number; y: number; width: number; lines: string[] }) {
+  const inset = (width - 328) / 2;
+  const parts = [
+    { name: 'Library', text: 'With geoComponents' },
+    { name: 'Renderer', text: 'Draws the answer' },
+  ];
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height="326" rx="10" fill={ground} stroke={accent} strokeWidth="2" />
+      <text x={x + inset + 4} y={y + 27} fill={ink} fontSize="19" fontWeight="600">
+        OpenUI
+        <tspan dx="12" fill={soft} fontSize="14" fontWeight="400">
+          The answer is OpenUI Lang
+        </tspan>
+      </text>
+      <Code x={x + inset} y={y + 40} width={328} lines={lines} />
+      <Wire d={`M${x + inset + 246} ${y + 242}V${y + 256}`} />
+      {parts.map((part, i) => (
+        <g key={part.name} transform={`translate(${x + inset + i * 168} ${y + 256})`}>
+          <rect width="160" height="56" rx="8" fill={panel} stroke={line} />
+          <text x="14" y="24" fill={ink} fontSize="15" fontWeight="600">
+            {part.name}
+          </text>
+          <text x="14" y="43" fill={soft} fontSize="13">
+            {part.text}
+          </text>
+        </g>
+      ))}
     </g>
   );
 }
