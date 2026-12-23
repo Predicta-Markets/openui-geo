@@ -134,6 +134,20 @@ function firstSymbolLayer(map: maplibregl.Map): string | undefined {
   return layers.find((l) => l.type === "symbol")?.id;
 }
 
+/**
+ * Whether the map's first style has loaded. MapLibre refuses addSource before that, and a layer's
+ * data can arrive first. `getStyle` is undefined until then; a map without `getStyle` is treated
+ * as ready.
+ */
+function styleIsIn(map: maplibregl.Map): boolean {
+  if (typeof map.getStyle !== "function") return true;
+  try {
+    return map.getStyle() !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 function childName(child: ReactNode): string {
   if (isValidElement(child) && typeof child.type !== "string") {
     const t = child.type as { displayName?: string; name?: string };
@@ -245,6 +259,8 @@ export function GeoMap({
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
+  // False until the first style has loaded: MapLibre refuses addSource before that.
+  const styleReady = useRef(false);
   const registry = useMemo(() => new LayerRegistry(), []);
   const owned = useRef(new Map<string, Owned>());
   const statuses = useSyncExternalStore(registry.subscribe, registry.statuses);
@@ -270,12 +286,20 @@ export function GeoMap({
       m.touchZoomRotate.disableRotation();
       m.keyboard.disableRotation();
     }
+    styleReady.current = false;
     const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;
     m.once("idle", () => setIdle(true));
     // Where `beforeLabels` layers go. Looked up on every style load, before the layers are redrawn.
-    m.on("style.load", () => registry.setLabelsId(firstSymbolLayer(m)));
+    m.on("style.load", () => {
+      registry.setLabelsId(firstSymbolLayer(m));
+      if (!styleReady.current) {
+        styleReady.current = true;
+        // A layer whose data arrived before the style did is drawn now.
+        registry.refresh();
+      }
+    });
     setMap(m);
     return () => {
       overlayRef.current = null;
@@ -348,7 +372,7 @@ export function GeoMap({
     if (!map) return;
     const records = owned.current;
     const apply = () => {
-      if (styleLoading.current) return;
+      if (styleLoading.current || !styleIsIn(map)) return;
       const stack = registry.stack();
       const statuses = registry.statuses();
       const labelsId = registry.labelsId();
