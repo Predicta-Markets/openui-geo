@@ -1,5 +1,11 @@
 # @levdex/openui-geo
 
+## 0.6.4
+
+### Patch Changes
+
+- a108696: geo-server keeps a Parquet copy of each registered projection, so `POST /v1/query` can read `proj_` datasets and the change, time slider, scenario and uncertainty components work against a stock server. Projections registered before this release have no copy and must be registered again.
+
 ## 0.6.3
 
 ### Patch Changes
