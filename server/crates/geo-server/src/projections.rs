@@ -149,11 +149,12 @@ async fn local_join_keys(
 /// Register a projection file a host published at `url`, joined to a geometry_ref dataset.
 /// Writes the Parquet copy under the managed prefix. `None` when no file store is available.
 async fn store_copy(state: &AppState, id: &str, parquet: &[u8]) -> Option<String> {
-    let dir = tempfile::tempdir().ok()?;
-    let path = dir.path().join("data.parquet");
+    let path = std::env::temp_dir().join(format!("{id}.parquet"));
     std::fs::write(&path, parquet).ok()?;
     let key = format!("{}{id}/data.parquet", geo_registry::MANAGED_PREFIX);
-    match state.store.put_file(&key, &path).await {
+    let stored = state.store.put_file(&key, &path).await;
+    let _ = std::fs::remove_file(&path);
+    match stored {
         Ok(location) => Some(location),
         Err(e) => {
             tracing::warn!(error = %e, "projection copy not stored; it will not be queryable");
