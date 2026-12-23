@@ -1,5 +1,12 @@
 # @levdex/openui-geo
 
+## 0.6.3
+
+### Patch Changes
+
+- 3c5c58a: Fix `PointLayer` and `HexLayer` throwing "Cannot read properties of undefined (reading 'height')" on every frame with maplibre-gl 6. deck.gl 9 reads `map.transform`, which maplibre-gl 6 removed; `GeoMap` now supplies the fields deck reads when the map has no `transform`.
+- c78d8cb: Read the `geometry_ref` that geo-server stores for a projection joined to a catalogue boundary (`{ boundary, join_key }`). Before, `ChangeLayer` and the other projection components failed with "This projection names no boundary set" on a projection registered with `POST /v1/projections` against a boundary.
+
 ## 0.6.2
 
 ### Patch Changes
