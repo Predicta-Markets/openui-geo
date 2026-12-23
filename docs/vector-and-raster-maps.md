@@ -72,6 +72,10 @@ The source file has one row per province: `pcode`, `province` and `area_km2`. Th
 Every area needs a `pcode` column holding its code. Layers use it to pick out the area under the pointer, so a file
 without one is refused with "The tiles have no column pcode", naming the columns it did find.
 
+The same layer inside a real app. This is LevDex answering "map the area of each Kenyan province" with `@levdex/openui-geo` 0.6.2 against a production geo-server: the model chose the dataset, columns and breaks, and the host drew the totals and the bar chart around the map.
+
+![A LevDex dashboard with three totals, a bar chart of area by province and below it the map of Kenya's provinces shaded by area, with a legend from 0 to 200,000 square kilometres](design/examples/levdex-kenya-provinces-dashboard.png)
+
 Choosing how the colours work:
 
 - **`scale`** is `sequential` (low to high), `diverging` (centred on 0, for change) or `categorical` (named groups).
