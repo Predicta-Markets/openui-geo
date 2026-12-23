@@ -18,26 +18,17 @@ Host tools keep their own LLM, RAG and prompting. The model sends dataset IDs an
 
 ## Quick start
 
-Run the published geo-server image, then point a host app at it. The [integration guide](docs/integration.md)
-has every step, with the code that the example host app typechecks.
+Start geo-server with a database and storage, then register a sample file:
 
 ```sh
-docker pull ghcr.io/predicta-markets/geo-server:0.4.4
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -v geo-server-data:/var/lib/geo-server \
-  -e GEO_SERVER_TOKEN=levdex=<token> \
-  -e GEO_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<db> \
-  -e GEO_TILE_SIGNING_SECRET=<random-secret> \
-  ghcr.io/predicta-markets/geo-server:0.4.4
-curl -s http://127.0.0.1:8080/health
+curl -O https://openuigeo.levdex.io/quickstart/compose.yml
+docker compose up -d
+curl -O https://openuigeo.levdex.io/quickstart/kenya-counties.geojson
+curl http://localhost:8080/v1/datasets -H "Authorization: Bearer demo-token" \
+  -F kind=vector -F file=@kenya-counties.geojson
 ```
 
-Then install the package and merge its components into your OpenUI library:
-
-```sh
-pnpm add @levdex/openui-geo @openuidev/react-lang@1.3.0 zod@^4
-```
-
+[Getting started](docs/integration.md) has the rest: drawing that file in a React app, and letting your model write the map.
 
 ## Try it from source
 
@@ -66,7 +57,7 @@ up, what the checks are and how to open a pull request. The [threat model](docs/
 
 ## Docs
 
-- Host guides: [integration](docs/integration.md) (five steps), [use with OpenUI](docs/use-with-openui.md),
+- Host guides: [getting started](docs/integration.md), [use with OpenUI](docs/use-with-openui.md),
   [use in your app](docs/use-in-your-app.md), [use with agents](docs/use-with-agents.md), [storage](docs/storage.md),
   [geographies](docs/geographies.md), [projection contract](docs/projection-contract.md)
 - Reference: [components](docs/components.md) (generated from the contract), [API](docs/api.md)

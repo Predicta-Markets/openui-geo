@@ -3,6 +3,7 @@
 /content/release.json
 /public/design/
 /public/files/
+/public/quickstart/
 .source
 .next/
 out/
