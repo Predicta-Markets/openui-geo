@@ -148,6 +148,27 @@ function styleIsIn(map: maplibregl.Map): boolean {
   }
 }
 
+/**
+ * deck.gl's MapLibre overlay (9.x) reads `map.transform.height`, `.elevation` and `._nearZ` to scale
+ * the near and far planes. maplibre-gl 6 removed `map.transform`, so an interleaved deck layer such
+ * as PointLayer or HexLayer threw "Cannot read properties of undefined (reading 'height')" on every
+ * frame. When the map has no `transform`, this adds the few fields deck reads. `height` is the
+ * canvas height in CSS pixels, which is what maplibre-gl 5's transform held.
+ */
+export function patchTransform(map: maplibregl.Map): void {
+  const m = map as unknown as { transform?: unknown };
+  if (m.transform !== undefined) return;
+  Object.defineProperty(m, "transform", {
+    configurable: true,
+    value: {
+      get height() {
+        return map.getCanvas().clientHeight;
+      },
+      elevation: 0,
+    },
+  });
+}
+
 function childName(child: ReactNode): string {
   if (isValidElement(child) && typeof child.type !== "string") {
     const t = child.type as { displayName?: string; name?: string };
@@ -287,6 +308,7 @@ export function GeoMap({
       m.keyboard.disableRotation();
     }
     styleReady.current = false;
+    patchTransform(m);
     const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     m.addControl(overlay as unknown as maplibregl.IControl);
     overlayRef.current = overlay;
