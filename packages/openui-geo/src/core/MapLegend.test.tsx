@@ -50,6 +50,15 @@ describe("MapLegend", () => {
     expect(labels).toEqual(expect.arrayContaining(["−20%", "−5", "0", "+15", "+30%"]));
   });
 
+  it("grows with its labels instead of letting the last one run out of the card", () => {
+    // A fixed 212 px card clipped "6,000/km²" on the right. The card now has a minimum width and sizes to its labels.
+    const h = show({ layer: "change", units: "/km²" }, { change: diverging });
+    const card = h.querySelector('[role="region"]') as HTMLElement;
+    expect(card.style.minWidth).toBe("212px");
+    expect(card.style.width).toBe("max-content");
+    expect(card.style.maxWidth).toBe("calc(100% - 32px)");
+  });
+
   it("shows units only when they are set", () => {
     const without = show({ layer: "change" }, { change: diverging });
     expect(without.textContent).not.toContain("%");

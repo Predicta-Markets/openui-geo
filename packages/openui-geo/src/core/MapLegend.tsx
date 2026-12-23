@@ -48,7 +48,11 @@ const frame: CSSProperties = {
   position: "absolute",
   right: 16,
   bottom: LEGEND_BOTTOM,
-  width: LEGEND_WIDTH,
+  // At least LEGEND_WIDTH, and as wide as its labels need: a long last label with units
+  // ("6,000/km²") must not run out of the card.
+  minWidth: LEGEND_WIDTH,
+  width: "max-content",
+  maxWidth: "calc(100% - 32px)",
   boxSizing: "border-box",
   zIndex: 2,
   background: "#ffffff",
