@@ -1,6 +1,6 @@
 {
   "name": "@levdex/openui-geo",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Map components for OpenUI, backed by geo-server.",
   "license": "MIT",
   "type": "module",
