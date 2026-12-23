@@ -444,7 +444,7 @@ pub trait FileStore: Send + Sync {
 
     /// Stores a dataset file under `key`, which must start with [`MANAGED_PREFIX`].
     async fn put_file(&self, _key: &str, _path: &std::path::Path) -> Result<String, String> {
-        Err("this file store keeps no files".into())
+        Err(NO_FILE_STORE.into())
     }
 
     /// Removes objects by `s3://` location (used to undo a failed registration).
@@ -467,6 +467,9 @@ pub trait FileStore: Send + Sync {
 }
 
 /// Said when a registration needs managed storage that is not configured.
+/// What a store that keeps no files answers to `put_file`.
+pub const NO_FILE_STORE: &str = "this file store keeps no files";
+
 pub const NOT_CONFIGURED: &str = "managed storage is not configured: set GEO_S3_ENDPOINT_URL, GEO_S3_BUCKET, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
 
 /// A store that only logs, used until managed storage exists.

@@ -41,6 +41,10 @@ impl FileStore for Recording {
         self.0.lock().unwrap().push(d.id.clone());
         Ok(())
     }
+
+    async fn put_file(&self, key: &str, _path: &std::path::Path) -> Result<String, String> {
+        Ok(format!("s3://test-bucket/{key}"))
+    }
 }
 
 fn dataset(id: &str, kind: Kind, owner: &str, location: String) -> NewDataset {
@@ -74,6 +78,16 @@ struct Env {
 /// Wards (owned by levdex) plus datasets that exercise each refusal. `local_root` sets
 /// GEO_LOCAL_DATA_DIR to testdata/.
 async fn setup(with_root: bool, extra: &[(&str, &str)], files: Vec<(&str, Vec<u8>)>) -> Env {
+    setup_store(with_root, extra, files, false).await
+}
+
+/// As `setup`; `no_files` swaps in a store that keeps no files, as a server without S3 settings has.
+async fn setup_store(
+    with_root: bool,
+    extra: &[(&str, &str)],
+    files: Vec<(&str, Vec<u8>)>,
+    no_files: bool,
+) -> Env {
     let db = TestDb::new().await;
     let wards = canonical("nairobi_wards_sample.geoparquet");
     let rows = vec![
@@ -112,10 +126,15 @@ async fn setup(with_root: bool, extra: &[(&str, &str)], files: Vec<(&str, Vec<u8
     let source = FixtureSource {
         files: files.into_iter().map(|(u, b)| (u.to_string(), b)).collect(),
     };
+    let served: Arc<dyn FileStore> = if no_files {
+        Arc::new(geo_registry::LoggingFileStore)
+    } else {
+        store.clone()
+    };
     let app = router_with_sources(
         config_with(&pairs),
         db.pool.clone(),
-        store.clone(),
+        served,
         Arc::new(source),
     );
     Env { db, app, store }
@@ -218,8 +237,11 @@ async fn registers_the_fixture_and_stores_the_contract_fields() {
     let d = geo_registry::get(&env.db.pool, &id).await.unwrap().unwrap();
     assert_eq!(d.kind, Kind::Projection);
     assert_eq!(d.source, Source::Duckdb);
-    assert_eq!(d.location, PROJ_URL);
-    assert!(!d.managed);
+    assert_eq!(
+        d.location,
+        format!("s3://test-bucket/datasets/{id}/data.parquet")
+    );
+    assert!(d.managed);
     assert!(!d.pinned);
     assert_eq!(d.owner_host, "levdex");
     assert_eq!(
@@ -232,6 +254,7 @@ async fn registers_the_fixture_and_stores_the_contract_fields() {
     assert_eq!(d.provenance["method"], "synthetic growth");
     assert_eq!(d.provenance["parameters"]["growth"], 0.04);
     assert_eq!(d.provenance["run_reference"], "run-123");
+    assert_eq!(d.provenance["source_url"], PROJ_URL);
     let schema_value = d.schema["columns"]
         .as_array()
         .unwrap()
@@ -673,4 +696,24 @@ async fn non_owner_cannot_pin_a_projection() {
 async fn send_status(env: &Env, req: Request<Body>) -> (StatusCode, Vec<u8>) {
     let (res, bytes) = send(&env.app, req).await;
     (res.status(), bytes)
+}
+
+#[tokio::test]
+async fn registration_needs_managed_storage() {
+    let env = setup_store(
+        true,
+        &[],
+        vec![(PROJ_URL, fixture_bytes("projection_sample.parquet"))],
+        true,
+    )
+    .await;
+    let (status, v) = register(&env, "tok-levdex", &body(json!({}))).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("managed storage is not configured"),
+        "{v}"
+    );
 }

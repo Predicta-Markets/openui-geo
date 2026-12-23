@@ -12,7 +12,7 @@ Register a file with `POST /v1/projections`. The machine-readable form of this c
 
 *Real rows from the Kenya example (2020 observed counts, illustrative growth to 2030), beside the map the change and uncertainty layers draw from them.*
 
-geo-server keeps a Parquet copy of every registered file under managed storage, so `POST /v1/query` can read a `proj_` dataset with `SELECT`, like any other dataset. Without managed storage the projection registers but cannot be queried.
+geo-server keeps a Parquet copy of every registered file under managed storage, so `POST /v1/query` can read a `proj_` dataset with `SELECT`, like any other dataset. Registration needs managed storage (the `GEO_S3_*` settings): a server without it answers 503 "managed storage is not configured". The URL the file came from is kept as `source_url` in the provenance.
 
 ## Shape
 
