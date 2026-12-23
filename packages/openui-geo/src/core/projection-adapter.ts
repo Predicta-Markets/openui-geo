@@ -26,6 +26,9 @@ export interface GeometryRef {
 /** Defaults for a boundary set that names only its ID: the columns the Nairobi wards fixture carries. */
 const DEFAULT_KEY = "pcode";
 const DEFAULT_LABEL = "ward_name";
+/** A catalogue boundary names its code column in `join_key`; its display name column is `name`. */
+const BOUNDARY_KEY = "code";
+const BOUNDARY_LABEL = "name";
 
 /** The values one area has for the baseline and the shown period. */
 export interface AreaValues {
@@ -215,8 +218,9 @@ export async function readProjectionAreas(
 
 /**
  * The boundary set a projection joins to, from its record. `geometry_ref` is a boundary dataset ID,
- * or an object `{ dataset, code_field?, name_field? }`. Until OUG-16 fixes the shape, this is the
- * one place that reads it.
+ * an object `{ dataset, code_field?, name_field? }`, or the shape geo-server stores when the
+ * projection joins to a catalogue boundary: `{ boundary, join_key }`. This is the one place that
+ * reads it.
  */
 export function geometryRefOf(record: DatasetRecord): GeometryRef {
   const ref = record.geometry_ref;
@@ -230,6 +234,16 @@ export function geometryRefOf(record: DatasetRecord): GeometryRef {
         dataset: r.dataset,
         key: typeof r.code_field === "string" && r.code_field ? r.code_field : DEFAULT_KEY,
         label: typeof r.name_field === "string" && r.name_field ? r.name_field : DEFAULT_LABEL,
+      };
+    }
+  }
+  if (ref && typeof ref === "object") {
+    const r = ref as Record<string, unknown>;
+    if (typeof r.boundary === "string" && r.boundary.length > 0) {
+      return {
+        dataset: r.boundary,
+        key: typeof r.join_key === "string" && r.join_key ? r.join_key : BOUNDARY_KEY,
+        label: BOUNDARY_LABEL,
       };
     }
   }
