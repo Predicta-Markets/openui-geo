@@ -20,6 +20,7 @@ from geo_raster.app import create_app
 from geo_raster.stats import (
     S3Access,
     StatsLimits,
+    gdal_options,
     limits_from_env,
     s3_access_from_env,
 )
@@ -329,3 +330,27 @@ def test_the_sidecar_s3_endpoint_wins_over_the_shared_one() -> None:
     }
     assert s3_access_from_env(env).endpoint == "http://sidecar-s3:9000"
     assert s3_access_from_env({"GEO_S3_ENDPOINT_URL": "http://rustfs:9000"}).region == "us-east-1"
+
+
+def test_gdal_reads_an_s3_raster_from_the_configured_endpoint() -> None:
+    s3 = S3Access(endpoint="http://rustfs:9000", region="eu-west-1", access_key="k", secret_key="s")
+    options = gdal_options("s3://openui-geo/datasets/ds_x/rain.tif", s3)
+    assert options["AWS_S3_ENDPOINT"] == "rustfs:9000"
+    assert options["AWS_HTTPS"] == "NO"
+    assert options["AWS_VIRTUAL_HOSTING"] == "FALSE"
+    assert options["AWS_REGION"] == "eu-west-1"
+    # rasterio refuses the keys as options; GDAL takes them from the environment.
+    assert "AWS_ACCESS_KEY_ID" not in options and "AWS_SECRET_ACCESS_KEY" not in options
+    with rasterio.Env(**options):
+        pass
+
+
+def test_gdal_uses_https_for_an_https_endpoint() -> None:
+    s3 = S3Access(endpoint="https://bucket.example.com", access_key="k", secret_key="s")
+    assert gdal_options("s3://b/r.tif", s3)["AWS_HTTPS"] == "YES"
+
+
+def test_gdal_options_are_empty_for_a_local_raster_or_an_unconfigured_store() -> None:
+    configured = S3Access(endpoint="http://rustfs:9000", access_key="k", secret_key="s")
+    assert gdal_options(str(RAINFALL), configured) == {}
+    assert gdal_options("s3://b/r.tif", S3Access()) == {}
