@@ -5,13 +5,20 @@
 
 Every component the map library registers, with its props. The props come from
 [`contract/components.schema.json`](../packages/openui-geo/contract/components.schema.json), the public contract,
-and each example is a fixture that the test suite validates. The component sheet shows how the components look:
+and each example is a fixture that the test suite validates.
 
-![Component sheet](design/mockups/component-sheet.png)
+The pictures are real renders of these components, made with the package against a running geo-server and real data:
+WorldPop 2020 population counts (CC BY 4.0), geoBoundaries Kenya counties (public domain) and Natural Earth populated places
+(public domain). The basemap tiles are left out so the data is easy to read. The projection values are illustrative: a
+synthetic growth rate applied to the 2020 observed counts, to show how projected values look.
 
 ## ChangeLayer
 
 Colours each area of a projection by its change between baselinePeriod and period (or the map's period), on a blue-orange ramp centred on 0, with signed labels. measure is absolute or percent. Dataset is a projection ID (proj_), never coordinates. Projected values are dashed and marked Projected.
+
+![ChangeLayer: Kenya counties, 2026 against 2020. Dashed outlines and the Projected tag mark values that are not observed.](design/examples/component-ChangeLayer.png)
+
+*Kenya counties, 2026 against 2020. Dashed outlines and the Projected tag mark values that are not observed.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -40,6 +47,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [change, years])
 
 A table of numbers behind a map: a dataset or a SQL query, with formatted columns, sorted and limited (10 rows by default). Rows link to the map features of the same dataset in the same answer: hovering one highlights the other. A click on a map feature sends the action geo.select: event.type is "geo.select" and event.params is {dataset, feature_id, period?, scenario?}, with period and scenario absent until those controls exist.
 
+![FeatureTable: A county table from the same dataset the map draws, sorted by population.](design/examples/component-FeatureTable.png)
+
+*A county table from the same dataset the map draws, sorted by population.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `columns` | array of object | yes | at least 1 items | Columns to show, in order. Only listed columns are read from the rows. |
@@ -58,6 +69,10 @@ root = FeatureTable("ds_wards", "SELECT ward_id, ward_name, change_pct FROM ds_w
 ## GeoMap
 
 A map card that holds layers and controls (never tables or charts). Takes at most 8 layers; controls are not counted.
+
+![GeoMap: A map with one layer and its legend. The basemap is blank in this capture.](design/examples/component-GeoMap.png)
+
+*A map with one layer and its legend. The basemap is blank in this capture.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -78,6 +93,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [wards, legend])
 
 Rows of a column that did not match a code of the geography (for example ward names), with a suggestion and a confidence. The user accepts, picks a code, or leaves a row out; the source data is not changed. Takes a join ID from match_geography only.
 
+![GeographyMatchReview: A survey spreadsheet checked against the county boundaries: matches, and suggestions for the rest.](design/examples/component-GeographyMatchReview.png)
+
+*A survey spreadsheet checked against the county boundaries: matches, and suggestions for the rest.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `join` | string | yes | pattern `^ds_[a-z0-9_]+$` | Dataset ID of a geography join, as returned by match_geography. |
@@ -91,6 +110,10 @@ root = GeographyMatchReview("ds_3f2a9c")
 ## HexLayer
 
 Points aggregated into H3 hexagon cells, from a dataset (dataset ID) or a SQL query (query). Set resolution (4 to 10, default 8), metric and aggregation (count, sum, mean or max). Give exactly one of dataset or query. Never pass coordinates.
+
+![HexLayer: Population of East African places summed per H3 cell, over county density.](design/examples/component-HexLayer.png)
+
+*Population of East African places summed per H3 cell, over county density.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -118,6 +141,10 @@ root = GeoMap([36.8, -1.3], 10, "light", [density])
 
 A panel on the map to show, hide, fade and reorder its layers. Works locally in the browser and never calls the model. Place it inside a GeoMap.
 
+![LayerControl: Layers on and off, with an opacity slider for each.](design/examples/component-LayerControl.png)
+
+*Layers on and off, with an opacity slider for each.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `allowReorder` | boolean or null | no |  | Whether users can reorder layers. Default true. |
@@ -136,6 +163,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [wards, controls])
 
 A key for one VectorLayer's colours or one RasterLayer's gradient, placed bottom-right on the map. Names the layer by its id.
 
+![MapLegend: A legend for the raster layer, with its units.](design/examples/component-MapLegend.png)
+
+*A legend for the raster layer, with its units.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `layer` | string | yes | pattern `^[a-z][a-z0-9_-]{0,63}$` | The VectorLayer's or RasterLayer's id. The legend reads that layer's colours or range. |
@@ -153,6 +184,10 @@ root = GeoMap([36.8, -1.3], 6, "light", [rain, legend])
 ## PointLayer
 
 Points from a dataset (dataset ID) or a SQL query (query), sized by radiusBy and coloured by colorBy. Give exactly one of dataset or query. Never pass coordinates.
+
+![PointLayer: East African populated places, sized by population.](design/examples/component-PointLayer.png)
+
+*East African populated places, sized by population.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -181,6 +216,10 @@ root = GeoMap([36.8, -1.3], 10, "light", [stages])
 
 Draws a raster dataset (imagery, rainfall, elevation) with a named colormap and a fixed range, with a continuous legend via MapLegend. The dataset is a dataset ID, never coordinates or a URL.
 
+![RasterLayer: A population grid for Kenya, one square kilometre per cell.](design/examples/component-RasterLayer.png)
+
+*A population grid for Kenya, one square kilometre per cell.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `bandExpression` | string or null | no |  |  |
@@ -206,6 +245,10 @@ root = GeoMap([36.8, -1.3], 6, "light", [rain])
 ## ScenarioCompare
 
 Compares two views of the same or different datasets on one map: swipe with a draggable divider, or two maps side by side with a shared view. Each side is a dataset ID with a scenario (low, baseline, high or a named one) or a period (a year or date). Switching is local: it never calls the model and never registers a dataset. Top level: not inside a GeoMap.
+
+![ScenarioCompare: Low growth and high growth, 2030, with a draggable divider.](design/examples/component-ScenarioCompare.png)
+
+*Low growth and high growth, 2030, with a draggable divider.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -233,6 +276,10 @@ root = ScenarioCompare({"dataset": "proj_population", "scenario": "low"}, {"data
 
 A Low / Baseline / High switch placed inside a GeoMap. Projection layers on the map redraw for the scenario the user picks. Works locally in the browser and never calls the model. Place it inside a GeoMap, not on its own.
 
+![ScenarioControl: Switch between the low, projected and high scenarios.](design/examples/component-ScenarioControl.png)
+
+*Switch between the low, projected and high scenarios.*
+
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
 | `defaultValue` | string or null | no |  | The scenario the map starts on: low, baseline, high or a named scenario. Default baseline. |
@@ -248,6 +295,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [change, scenario])
 ## TimeSlider
 
 A slider on the map that steps through a dataset's periods (years, or ISO dates) and sets the period on every layer bound to that dataset. Observed periods are solid and projected ones dashed. Works locally in the browser and never calls the model. Place it inside a GeoMap.
+
+![TimeSlider: Step through 2020 to 2030. Years after 2020 are projected.](design/examples/component-TimeSlider.png)
+
+*Step through 2020 to 2030. Years after 2020 are projected.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -268,6 +319,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [change, years])
 ## UncertaintyLayer
 
 Shows where a projection is uncertain: areas whose low-to-high range is wide relative to their value are hatched (style hatch) or faded (style fade). threshold sets what counts as wide; the default is the 75th percentile of the areas' widths. Follows the period and scenario. Draws nothing for an observed period with no range. Dataset is a projection ID (proj_), never coordinates. Its key, Wide scenario range, appears in MapLegend.
+
+![UncertaintyLayer: The range around each projected value, drawn as hatching.](design/examples/component-UncertaintyLayer.png)
+
+*The range around each projected value, drawn as hatching.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |
@@ -297,6 +352,10 @@ root = GeoMap([36.9, -1.3], 9, "light", [change, range])
 ## VectorLayer
 
 Colours an area dataset by a column (numeric: sequential or diverging, centred on 0; or categorical) on a map. The dataset is a dataset ID, never coordinates. Projection datasets draw with dashed outlines.
+
+![VectorLayer: Population density for Kenya counties, in five classes.](design/examples/component-VectorLayer.png)
+
+*Population density for Kenya counties, in five classes.*
 
 | Prop | Type | Required | Limits | Notes |
 | --- | --- | --- | --- | --- |

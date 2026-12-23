@@ -102,6 +102,24 @@ function propsTable(component: ContractComponent): string {
   return ["| Prop | Type | Required | Limits | Notes |", "| --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
 }
 
+/* One real render per component, in docs/design/examples. A component without one shows no image. */
+const RENDERS: Record<string, string> = {
+  ChangeLayer: "Kenya counties, 2026 against 2020. Dashed outlines and the Projected tag mark values that are not observed.",
+  FeatureTable: "A county table from the same dataset the map draws, sorted by population.",
+  GeoMap: "A map with one layer and its legend. The basemap is blank in this capture.",
+  GeographyMatchReview: "A survey spreadsheet checked against the county boundaries: matches, and suggestions for the rest.",
+  HexLayer: "Population of East African places summed per H3 cell, over county density.",
+  LayerControl: "Layers on and off, with an opacity slider for each.",
+  MapLegend: "A legend for the raster layer, with its units.",
+  PointLayer: "East African populated places, sized by population.",
+  RasterLayer: "A population grid for Kenya, one square kilometre per cell.",
+  ScenarioCompare: "Low growth and high growth, 2030, with a draggable divider.",
+  ScenarioControl: "Switch between the low, projected and high scenarios.",
+  TimeSlider: "Step through 2020 to 2030. Years after 2020 are projected.",
+  UncertaintyLayer: "The range around each projected value, drawn as hatching.",
+  VectorLayer: "Population density for Kenya counties, in five classes.",
+};
+
 export function renderComponentsDoc(components: ContractComponent[], fixtures: Fixture[]): string {
   const byName = new Map(fixtures.map((f) => [f.name, f.source.trimEnd()]));
   const sections = [...components]
@@ -114,6 +132,9 @@ export function renderComponentsDoc(components: ContractComponent[], fixtures: F
         "",
         sentence(component.description),
         "",
+        ...(RENDERS[component.name]
+          ? [`![${component.name}: ${RENDERS[component.name]}](design/examples/component-${component.name}.png)`, "", `*${RENDERS[component.name]}*`, ""]
+          : []),
         propsTable(component),
         "Example, from `examples/host-app/fixtures/" + component.name + ".oui`:",
         "",
@@ -131,9 +152,12 @@ export function renderComponentsDoc(components: ContractComponent[], fixtures: F
     "",
     "Every component the map library registers, with its props. The props come from",
     "[`contract/components.schema.json`](../packages/openui-geo/contract/components.schema.json), the public contract,",
-    "and each example is a fixture that the test suite validates. The component sheet shows how the components look:",
+    "and each example is a fixture that the test suite validates.",
     "",
-    "![Component sheet](design/mockups/component-sheet.png)",
+    "The pictures are real renders of these components, made with the package against a running geo-server and real data:",
+    "WorldPop 2020 population counts (CC BY 4.0), geoBoundaries Kenya counties (public domain) and Natural Earth populated places",
+    "(public domain). The basemap tiles are left out so the data is easy to read. The projection values are illustrative: a",
+    "synthetic growth rate applied to the 2020 observed counts, to show how projected values look.",
     "",
     ...sections,
   ].join("\n");

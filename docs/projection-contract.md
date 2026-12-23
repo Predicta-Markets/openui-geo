@@ -8,6 +8,10 @@ Register a file with `POST /v1/projections`. The machine-readable form of this c
 [`projection-contract.schema.json`](projection-contract.schema.json), and
 [`projection-contract.example.csv`](projection-contract.example.csv) is a valid file.
 
+![A projection file and the map it becomes: five rows for Nairobi on the left, the Kenya county map on the right with dashed outlines, a Projected tag and hatching for the range.](design/examples/projection-contract-example.png)
+
+*Real rows from the Kenya example (2020 observed counts, illustrative growth to 2030), beside the map the change and uncertainty layers draw from them.*
+
 ## Shape
 
 One row per feature, period and scenario. The format is long, so a file can hold any number of
