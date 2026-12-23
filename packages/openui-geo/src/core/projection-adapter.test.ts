@@ -160,6 +160,17 @@ describe("geometryRefOf", () => {
     ).toEqual({ dataset: "ds_wards", key: "ward_code", label: "ward" });
   });
 
+  it("reads the shape geo-server stores for a projection joined to a catalogue boundary", () => {
+    expect(
+      geometryRefOf({
+        id: "proj_a",
+        name: "A",
+        kind: "projection",
+        geometry_ref: { boundary: "bnd_ke_counties_2020", join_key: "code" },
+      }),
+    ).toEqual({ dataset: "bnd_ke_counties_2020", key: "code", label: "name" });
+  });
+
   it("rejects a record with no boundary set", () => {
     expect(() => geometryRefOf({ id: "proj_a", name: "A", kind: "projection" })).toThrow(/names no boundary set/);
   });
