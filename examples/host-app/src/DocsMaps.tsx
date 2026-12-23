@@ -10,6 +10,13 @@ import { GeoMap, GeoProvider, MapLegend, RasterLayer, VectorLayer } from "@levde
 setWorkerUrl(new URL(workerUrl, location.href).href);
 const BLANK = `${location.origin}/blank-style.json`;
 
+/** A comma-separated list of numbers from a query parameter, or the fallback. */
+function numbers(raw: string | null, fallback: number[]): number[] {
+  if (!raw) return fallback;
+  const parsed = raw.split(",").map(Number);
+  return parsed.every(Number.isFinite) ? parsed : fallback;
+}
+
 export function DocsMaps() {
   const q = new URLSearchParams(location.search);
   const endpoint = q.get("endpoint") ?? "http://localhost:8080";
@@ -30,6 +37,33 @@ export function DocsMaps() {
               label="province"
             />
             <MapLegend title="Area of each province" layer="provinces" units="km²" />
+          </GeoMap>
+        )}
+        {map === "choropleth" && (
+          // Any area dataset coloured by one column. `centre` is "lng,lat"; `breaks` a comma list.
+          <GeoMap center={numbers(q.get("centre"), [37.9, 0.2]) as [number, number]} zoom={Number(q.get("zoom") ?? 5)} height={Number(q.get("height") ?? 520)} basemap={BLANK}>
+            <VectorLayer
+              id="areas"
+              dataset={q.get("vector") ?? ""}
+              colorBy={q.get("colorBy") ?? "value"}
+              scale="sequential"
+              breaks={numbers(q.get("breaks"), [])}
+              label={q.get("label") ?? undefined}
+            />
+            <MapLegend title={q.get("title") ?? ""} layer="areas" units={q.get("units") ?? undefined} />
+          </GeoMap>
+        )}
+        {map === "grid" && (
+          // Any raster dataset with a named colormap and a fixed range.
+          <GeoMap center={numbers(q.get("centre"), [37.9, 0.2]) as [number, number]} zoom={Number(q.get("zoom") ?? 5)} height={Number(q.get("height") ?? 520)} basemap={BLANK}>
+            <RasterLayer
+              id="grid"
+              dataset={q.get("raster") ?? ""}
+              colormap={(q.get("colormap") ?? "viridis") as "blues" | "viridis" | "rdbu" | "openui"}
+              range={numbers(q.get("range"), [0, 100]) as [number, number]}
+              units={q.get("units") ?? undefined}
+            />
+            <MapLegend title={q.get("title") ?? ""} layer="grid" units={q.get("units") ?? undefined} />
           </GeoMap>
         )}
         {map === "rain" && (

@@ -156,6 +156,72 @@ To summarise a raster per area, for example average rainfall per ward, ask for z
 over a set of areas. The result is a new dataset keyed by the area code, which a `VectorLayer` can colour. See
 [LLM surface](llm-surface.md#zonal-statistics) for the limits.
 
+## A worked example: population by area in four countries
+
+This puts both halves together with public data: a country's areas, and a population grid summarised over them. The
+images below were drawn by the example app from a running geo-server, with the steps in this section.
+
+**1. Register the areas.** One boundary for each country, with its source and licence recorded:
+
+```sh
+curl -s -X POST https://geo.example.com/v1/boundaries \
+  -H "Authorization: Bearer <token>" \
+  -F id=bnd_ug_districts_2020 -F level=adm2 -F vintage=2020 \
+  -F code_field=code -F code_system=custom -F name_field=name -F unit_label=district \
+  -F source="geoBoundaries" -F licence="Public Domain" \
+  -F file=@uganda-districts.geojson
+```
+
+**2. Register the grid.** A WorldPop 1 km population-count GeoTIFF, uploaded as `kind=raster` as in
+[Add a raster map](#add-a-raster-map). Each cell holds people per square kilometre.
+
+**3. Summarise the grid over the areas.** Ask for the mean cell value of each area, which is its population density:
+
+```sh
+curl -s -X POST https://geo.example.com/v1/raster/<raster id>/stats \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"zones": "bnd_ug_districts_2020", "stats": ["mean", "sum"]}'
+```
+
+The answer is a table dataset with a `code`, a `mean` and a `sum` for each area, joined to the boundary. Population
+is the `sum`, density is the `mean`.
+
+**4. Draw it.**
+
+```text
+density = VectorLayer("density", "<stats dataset id>", "mean", "sequential", [0, 100, 200, 300, 500, 7600])
+legend = MapLegend("Population density, 2020", "density", "/km²")
+root = GeoMap([32.3, 1.3], 6, "light", [density, legend])
+```
+
+Uganda, by district (151 areas):
+
+![Uganda's districts shaded by population density, from under 100 to 7,600 people per square kilometre, densest around Kampala and the east](design/examples/population-density-uganda-districts.png)
+
+Kenya, by county:
+
+![Kenya's 47 counties shaded by population density, densest in Nairobi, Mombasa and the western highlands](design/examples/population-density-kenya-counties.png)
+
+Tanzania, by region:
+
+![Tanzania's regions shaded by population density, densest around Dar es Salaam and Zanzibar](design/examples/population-density-tanzania-regions.png)
+
+Nigeria, by state:
+
+![Nigeria's 37 states shaded by population density, densest in Lagos and the south east](design/examples/population-density-nigeria-states.png)
+
+The grid itself is a `RasterLayer` over the same data, with `colormap` `viridis` and `range` `[0, 300]`. Cells above the
+range take the end colour:
+
+![Kenya's population grid, with dense yellow areas around Lake Victoria, Nairobi and the coast](design/examples/population-grid-kenya.png)
+
+**Data and licences.** These come from the sources' own terms, so check them again for any other use:
+
+- Population: [WorldPop](https://www.worldpop.org), 2020 1 km population counts (`ppp_2020_1km_Aggregated`), CC BY 4.0.
+- Boundaries: [geoBoundaries](https://www.geoboundaries.org) (gbOpen). Kenya counties: Public Domain (RCMRD GeoPortal).
+  Uganda districts: Public Domain. Tanzania regions: ODbL 1.0, © OpenStreetMap contributors. Nigeria states: CC BY 4.0 (GRID3).
+- Basemap: none. These images draw on a blank background, so there is no map-tile licence to credit.
+
 ## When it does not draw
 
 A layer that cannot load shows a small error card on the map instead of failing the whole answer, with an "Ask again"
