@@ -118,22 +118,12 @@ function rewrite(href, sourceDir, isImage) {
   return `${repoUrl}/${repoPath}${suffix}`;
 }
 
-/**
- * The README without what only helps people reading the repository: its status badges, the chat mockup (a picture of
- * a design, not of the product), and the sections the site's own navigation replaces.
- */
-function forSite(readme) {
-  return readme
-    .replace(/^!\[Map answer in chat\]\([^)]*\)\n+/m, '')
-    .replace(/^\[!\[.*\n/gm, '')
-    .split(/^(?=## )/m)
-    .filter((section) => !/^## (Status|Contributing|Docs)\n/.test(section))
-    .join('');
-}
+/** The README without what only helps on GitHub: the parts between `<!-- github-only -->` markers, which the site shows its own way. */
+const forSite = (readme) => readme.replace(/<!-- github-only -->[\s\S]*?<!-- \/github-only -->\n*/g, '');
 
 function write(slug, source, sourceDir, titleOverride) {
-  const { title, body: raw } = convert(readFileSync(source, 'utf8'), sourceDir);
-  const text = slug === 'index' ? forSite(raw) : raw;
+  const markdown = readFileSync(source, 'utf8');
+  const { title, body: text } = convert(slug === 'index' ? forSite(markdown) : markdown, sourceDir);
   const body = withRelease(text);
   const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\n---\n\n`;
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);
