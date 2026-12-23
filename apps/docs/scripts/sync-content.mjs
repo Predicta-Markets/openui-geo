@@ -15,6 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const siteDir = resolve(here, '..');
 const repoRoot = resolve(siteDir, '../..');
 const docsDir = join(repoRoot, 'docs');
+const { version } = JSON.parse(readFileSync(join(repoRoot, 'packages/openui-geo/package.json'), 'utf8'));
 const outDir = join(siteDir, 'content/docs');
 const repoUrl = 'https://github.com/Predicta-Markets/openui-geo/blob/main';
 
@@ -93,10 +94,24 @@ function rewrite(href, sourceDir, isImage) {
   return `${repoUrl}/${repoPath}${suffix}`;
 }
 
+/**
+ * The README without what only helps people reading the repository: its status badges, the chat mockup (a picture of
+ * a design, not of the product), and the sections the site's own navigation replaces.
+ */
+function forSite(readme) {
+  return readme
+    .replace(/^!\[Map answer in chat\]\([^)]*\)\n+/m, '')
+    .replace(/^\[!\[.*\n/gm, '')
+    .split(/^(?=## )/m)
+    .filter((section) => !/^## (Status|Contributing|Docs)\n/.test(section))
+    .join('');
+}
+
 function write(slug, source, sourceDir, titleOverride) {
   const { title, body: raw } = convert(readFileSync(source, 'utf8'), sourceDir);
-  // The README's chat mockup is a picture of a design, not of the product, so the site leaves it out.
-  const body = slug === 'index' ? raw.replace(/^!\[Map answer in chat\]\([^)]*\)\n+/m, '') : raw;
+  const text = slug === 'index' ? forSite(raw) : raw;
+  // The image is released with the package, so the site always shows the current version's tag.
+  const body = text.replace(/(ghcr\.io\/predicta-markets\/geo-server:)\d+\.\d+\.\d+/g, `$1${version}`);
   const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\n---\n\n`;
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);
 }
