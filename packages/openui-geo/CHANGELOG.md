@@ -1,5 +1,15 @@
 # @levdex/openui-geo
 
+## 0.6.0
+
+### Minor Changes
+
+- 62a8049: geo-server: `POST /v1/query` accepts `geometry_ref: {boundary, join_key}` together with `materialize: true`. The written table is registered keyed to that boundary, so a table that already holds the boundary's codes can go straight to `VectorLayer` as its `dataset`. Every value of `join_key` must be a code of the boundary, or the answer is `422` `unknown_boundary_codes` and nothing is written.
+
+### Patch Changes
+
+- 0504f0c: geo-server: `POST /v1/geographies/match` now matches a value that is the boundary's own code, such as `KEN-890`, exactly (status `auto`, confidence 1). It used to look at names only, so a column that already held the codes came back with every row unmatched. Codes are exact only: a near miss on a code is never suggested.
+
 ## 0.5.0
 
 ### Minor Changes
