@@ -5,6 +5,7 @@ Rust server behind them). Bug reports, fixes, docs and new components are all we
 open an issue first so we can agree on the approach before you write code.
 
 The project is licensed under the [MIT licence](LICENSE). By contributing, you agree that your contribution is released under it.
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Read this first
 
@@ -95,7 +96,7 @@ The badges in the [README](README.md) show the state of `main`. The workflows ar
 4. If your change affects the published package or the contract, add a changeset: `pnpm changeset`. Choose `major` for a breaking schema change,
    `minor` for a new component or optional prop, and `patch` for a fix. Maintainers merge the generated "Version packages" pull request to release; you do not bump versions yourself.
 5. If you add a page to `docs/`, list it in the `nav` (or `repoOnly`) list in `apps/docs/scripts/sync-content.mjs`. [docs/docs-site.md](docs/docs-site.md) explains.
-6. Open the pull request and wait for CI. Explain what changed and why, and say how you checked it.
+6. Open the pull request and wait for CI. The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) asks what changed and why, and how you checked it.
 
 ## Rules for dependencies and data
 
@@ -106,4 +107,4 @@ The badges in the [README](README.md) show the state of `main`. The workflows ar
 
 ## Questions
 
-Open an issue, or read the [documentation](https://openuigeo.levdex.io).
+Open an issue (there are templates for bug reports and feature requests), or read the [documentation](https://openuigeo.levdex.io).
