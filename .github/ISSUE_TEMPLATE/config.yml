@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://openuigeo.levdex.io
+    about: Guides, component reference and server settings. Check here before opening an issue.
