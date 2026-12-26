@@ -264,9 +264,9 @@ describe("ScenarioCompare", () => {
     const handle = slider.querySelector<HTMLElement>('span[aria-hidden="true"]')!;
     expect(handle.style.boxShadow).not.toContain("#3b4fd8");
     await act(async () => slider.focus());
-    expect(handle.style.boxShadow).toMatch(/3px (#3b4fd8|rgb\(59, 79, 216\))/);
+    expect(handle.style.boxShadow).toMatch(/(#3b4fd8|rgb\(59, 79, 216\)) 0px 0px 0px 3px|0 0 0 3px (#3b4fd8|rgb\(59, 79, 216\))|3px (#3b4fd8|rgb\(59, 79, 216\))/);
     await act(async () => slider.blur());
-    expect(handle.style.boxShadow).not.toMatch(/3px (#3b4fd8|rgb\(59, 79, 216\))/);
+    expect(handle.style.boxShadow).not.toMatch(/(#3b4fd8|rgb\(59, 79, 216\)) 0px 0px 0px 3px|0 0 0 3px (#3b4fd8|rgb\(59, 79, 216\))|3px (#3b4fd8|rgb\(59, 79, 216\))/);
   });
 
   it("switches between swipe and side by side from the mode toggle", async () => {

@@ -149,8 +149,8 @@ describe("MapLegend for a RasterLayer", () => {
     const h = show({ layer: "rain" }, { rain });
     const bar = h.querySelector<HTMLElement>('[aria-hidden="true"][style*="linear-gradient"]');
     expect(bar).not.toBeNull();
-    expect(bar!.style.background).toContain("#08306b");
-    expect(bar!.style.background).toContain("#f7fbff");
+    expect(bar!.style.background).toMatch(/#08306b|rgb\(8, 48, 107\)/);
+    expect(bar!.style.background).toMatch(/#f7fbff|rgb\(247, 251, 255\)/);
   });
 
   it("lets the legend's units override the layer's", () => {
