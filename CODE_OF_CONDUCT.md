@@ -45,7 +45,8 @@ documentation site.
 ## Enforcement
 
 Instances of abusive, harassing or otherwise unacceptable behaviour may be reported to the community leaders responsible for
-enforcement at **[REPORTING CONTACT TO BE CONFIRMED]**. All complaints will be reviewed and investigated promptly and fairly.
+enforcement by [opening a private report](https://github.com/Predicta-Markets/openui-geo/security/advisories/new) on this repository.
+Only the maintainers can see it. Please say that it is a code of conduct report in the title. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
