@@ -42,5 +42,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const { slug } = await props.params;
   const page = source.getPage(slug);
   if (!page) notFound();
-  return { title: page.data.title, description: page.data.description };
+  return { title: page.data.title, description: page.data.description, alternates: { canonical: page.url } };
 }

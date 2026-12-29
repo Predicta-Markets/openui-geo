@@ -46,6 +46,24 @@ const repoOnly = new Set(['versioning', 'docs-site', 'decisions', 'design', 'imp
 
 // Page titles that differ from the Markdown's own first heading.
 const titles = { index: 'Introduction', integration: 'Getting started' };
+
+// What each page is about, for search results and shared links. Every published page needs one.
+const descriptions = {
+  index: 'Open UI Geo adds map components to OpenUI and one server behind them, so your model can answer a question with a map.',
+  integration: 'Start geo-server, give it a file and draw it on a map in a React app. It takes about ten minutes, with commands to paste.',
+  'vector-and-raster-maps': 'Draw areas, points and grids from GeoParquet, PMTiles, GeoTIFF or PostGIS: register a file once, then give its ID to a layer.',
+  'use-with-openui': 'Add map layers and controls to an OpenUI app you already have, so your model can write maps as OpenUI Lang.',
+  'use-in-your-app': 'Use the map components as plain React elements, without OpenUI or a model, for a fixed map page or a map your code builds.',
+  'use-with-agents': 'Let Claude, an OpenAI-compatible model or an MCP client find your datasets, query them and compose maps.',
+  components: 'Every map component with its props, an example and a picture: raster, hexagon and point layers, legends, time slider and more.',
+  api: 'Every geo-server HTTP route: datasets, read-only SQL queries, map tiles, boundaries, projections and briefs for a model.',
+  'llm-surface': 'The routes that give your model the prompt fragment, the dataset briefs and the tools it needs to draw maps.',
+  'projection-contract': 'The file format for forecasts you computed yourself, so maps can show years, scenarios and uncertainty.',
+  geographies: 'How boundaries such as counties, wards and H3 cells are stored, and how your data joins to them by code instead of by name.',
+  storage: 'Where map files live: keep them in your own S3-compatible storage and register them by URL, or let geo-server keep a copy.',
+  tiles: 'How geo-server serves vector tiles from PMTiles files and PostGIS tables, with the routes and their answers.',
+  security: 'The threat model of geo-server: what it protects, what it does not, and the settings an operator controls.',
+};
 const published = new Set(nav.filter((n) => !n.startsWith('---')));
 
 rmSync(outDir, { recursive: true, force: true });
@@ -125,7 +143,11 @@ function write(slug, source, sourceDir, titleOverride) {
   const markdown = readFileSync(source, 'utf8');
   const { title, body: text } = convert(slug === 'index' ? forSite(markdown) : markdown, sourceDir);
   const body = withRelease(text);
-  const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\n---\n\n`;
+  if (!descriptions[slug]) {
+    console.error(`sync-content: ${slug} has no description in apps/docs/scripts/sync-content.mjs`);
+    process.exit(1);
+  }
+  const frontmatter = `---\ntitle: ${JSON.stringify(titleOverride ?? title)}\ndescription: ${JSON.stringify(descriptions[slug])}\n---\n\n`;
   writeFileSync(join(outDir, `${slug}.md`), frontmatter + body);
 }
 

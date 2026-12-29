@@ -1,6 +1,8 @@
 export const appName = 'Open UI Geo';
 export const appDescription =
-  'Map components for OpenUI and geo-server, the one server behind them. Documentation for hosts that let their model compose maps.';
+  'Open source map components for OpenUI and React, with one server behind them. Your model picks a dataset and answers with a map.';
+/** The site's address, for the sitemap and for each page's canonical link. */
+export const siteUrl = 'https://openuigeo.levdex.io';
 export const docsRoute = '/docs';
 
 export const gitConfig = {

@@ -1,4 +1,5 @@
 import { HomeLayout } from 'fumadocs-ui/layouts/home';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Goals } from '@/components/goals';
@@ -6,6 +7,8 @@ import { SystemDiagram } from '@/components/system-diagram';
 import release from '@/content/release.json';
 import { baseOptions } from '@/lib/layout.shared';
 import { appName, basePath } from '@/lib/shared';
+
+export const metadata: Metadata = { alternates: { canonical: '/' } };
 
 const renders = [
   ['RasterLayer', 'Raster grid', 'Population per square kilometre'],
