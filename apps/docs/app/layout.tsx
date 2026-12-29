@@ -1,12 +1,15 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Provider } from '@/components/provider';
-import { appDescription, appName } from '@/lib/shared';
+import { appDescription, appName, siteUrl } from '@/lib/shared';
 import './global.css';
 
 export const metadata: Metadata = {
-  title: { default: appName, template: `%s | ${appName}` },
+  metadataBase: new URL(siteUrl),
+  title: { default: `${appName}: let your model answer with a map`, template: `%s | ${appName}` },
   description: appDescription,
+  openGraph: { siteName: appName, type: 'website', images: '/design/examples/levdex-kenya-provinces-dashboard.png' },
+  twitter: { card: 'summary_large_image' },
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
