@@ -27,7 +27,7 @@ them. Your model picks a dataset and writes a few lines. The components fetch th
   that a model can compose through OpenUI. It has the map, its layers and legends, controls such as a time slider and
   scenario comparison, and a feature table.
 - **`geo-server`**, one Docker image next to your data: a registry that gives each file an ID, vector and raster tiles,
-  read-only SQL, place boundaries, checks for forecasts you computed, and the prompt and tools your model needs.
+  read-only SQL, place boundaries with roll-ups and weighted crosswalks between geographies, checks for forecasts you computed, and the prompt and tools your model needs.
 
 You keep your own model, retrieval and prompts. The model only sends dataset IDs and short SQL, never coordinates or raw rows.
 
@@ -128,6 +128,8 @@ To run geo-server and its dependencies (PostGIS and an S3 store) locally, use `c
 Bug reports, fixes, docs and new components are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up, what the
 checks are and how to open a pull request. The [design](docs/design.md) and the [decisions](docs/decisions.md) say why things are
 the way they are.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 The package and the server image are released together under one version ([versioning](docs/versioning.md)).
 <!-- /github-only -->
