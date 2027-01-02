@@ -74,15 +74,31 @@ A ZIP code is a USPS delivery route, not a polygon, and ZIP codes change as rout
 Tabulation Area) is the Census Bureau's polygon for each ZIP code, so it can be drawn and joined. Register ZCTAs
 as a boundary with `level` `zcta`, and key the data by ZCTA code.
 
-If your data is keyed by ZIP code, convert it to ZCTAs before it can be mapped. geo-server does not convert it
-yet: a crosswalk that turns one geography's values into another's is planned, and it is not in the server today.
+If your data is keyed by ZIP code, convert it to ZCTAs before it can be mapped. geo-server does not ship a
+ZIP-to-ZCTA table and never guesses one. Register your own as a crosswalk (see below), then move the data with
+`POST /v1/geographies/reaggregate`.
 
-## Crosswalks (planned)
+## Moving data to another geography
 
-Some data is keyed by a unit that does not match the boundary you want to draw: old district boundaries, or
-ZCTAs where the data is by county. A crosswalk is a weighted table between two geographies, and it moves a
-value from one to the other. It is planned, not in geo-server yet. Until it lands, convert such data in your
-own code, and say on the map that the values were moved.
+Some data is keyed by a unit that does not match the boundary you want to draw: old district boundaries, ZIP
+codes, or ZCTAs where the data is by county. Two routes move it. Both make a new dataset keyed to the target
+boundary, and it expires after `GEO_QUERY_DERIVED_TTL_DAYS`.
+
+- **Rolling up.** `POST /v1/boundaries/{id}/rollup` sums count columns from a finer boundary to its parent, using
+  the parent links of the catalogue. The sums are exact, and the result is labelled "Rolled up". Rates are not
+  rolled up.
+- **Reaggregating through a crosswalk.** A crosswalk is a weighted table between two boundaries.
+  `POST /v1/crosswalks` registers one. With `weights` `area`, the server computes it from the two boundaries'
+  geometry. With `population` or `custom`, you send a file of `from_code,to_code,weight` rows, where `weight` is
+  the share of the source code that lands in the target. A source whose shares add up to more than 1 is refused,
+  and the server never rescales your file. `POST /v1/geographies/reaggregate` then moves a dataset through it:
+  `method` `sum` for counts, `mean` for rates (area crosswalks only).
+
+A reaggregated dataset is an estimate, and it says so: it is flagged `estimated`, and its label reads
+`Estimated (area-weighted)`, `Estimated (population-weighted)` or `Estimated (custom weights)`. The response
+reports `unmatched` source rows and the `uncovered` part of each column. Area crosswalks are approximate: their
+areas come from boundary tiles at the zoom recorded on the crosswalk, so small units are rougher than large ones.
+Say on the map that the values were moved.
 
 ## Limits
 
